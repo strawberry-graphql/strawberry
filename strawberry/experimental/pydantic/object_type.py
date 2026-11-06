@@ -8,6 +8,8 @@ from typing import (
     cast,
 )
 
+from graphql import get_named_type, is_abstract_type
+
 from strawberry.annotation import StrawberryAnnotation
 from strawberry.experimental.pydantic._compat import (
     CompatModelField,
@@ -26,6 +28,7 @@ from strawberry.experimental.pydantic.utils import (
     get_private_fields,
 )
 from strawberry.types.auto import StrawberryAuto
+from strawberry.types.base import get_object_definition
 from strawberry.types.cast import get_strawberry_type_cast
 from strawberry.types.field import StrawberryField
 from strawberry.types.object_type import _process_type, _wrap_dataclass
@@ -36,7 +39,7 @@ if TYPE_CHECKING:
     import builtins
     from collections.abc import Callable, Sequence
 
-    from graphql import GraphQLResolveInfo
+    from graphql import GraphQLAbstractType, GraphQLResolveInfo
 
 
 def get_type_for_field(field: CompatModelField, is_input: bool, compat: PydanticCompat):  # noqa: ANN201
@@ -110,6 +113,24 @@ if TYPE_CHECKING:
     from strawberry.experimental.pydantic.conversion_types import (
         PydanticModel,
         StrawberryTypeFromPydantic,
+    )
+
+
+def _is_possible_type(
+    type_: builtins.type,
+    abstract_type: GraphQLAbstractType,
+    info: GraphQLResolveInfo,
+) -> bool:
+    """Whether `type_` is one of the object types `abstract_type` can be."""
+    # this module is imported by the ones the schema is made of
+    from strawberry.schema.schema_converter import GraphQLCoreConverter
+
+    definition = get_object_definition(type_)
+
+    return definition is not None and any(
+        possible_type.extensions.get(GraphQLCoreConverter.DEFINITION_BACKREF)
+        is definition
+        for possible_type in info.schema.get_possible_types(abstract_type)
     )
 
 
@@ -214,11 +235,49 @@ def type(
         # Implicitly define `is_type_of` to support interfaces/unions that use
         # pydantic objects (not the corresponding strawberry type)
         @classmethod  # type: ignore
-        def is_type_of(cls: builtins.type, obj: Any, _info: GraphQLResolveInfo) -> bool:
+        def is_type_of(cls: builtins.type, obj: Any, info: GraphQLResolveInfo) -> bool:
             if (type_cast := get_strawberry_type_cast(obj)) is not None:
                 return type_cast is cls
 
-            return isinstance(obj, (cls, model))
+            if isinstance(obj, cls):
+                return True
+
+            if not isinstance(obj, model):
+                return False
+
+            # a field declared with this type can return any instance of `model`,
+            # including instances of models extending it
+            abstract_type = get_named_type(info.return_type)
+
+            if not is_abstract_type(abstract_type):
+                return True
+
+            # when a union or an interface is resolved, the first type accepting
+            # the object wins, so the class the decorator built for `model`
+            # claims its instances over a plain subclass of it inheriting this
+            # method. The subclass only claims them where that class isn't a
+            # possible type, like in a union of the subclass and other types
+            if "_pydantic_type" not in vars(cls):
+                model_type = next(
+                    base for base in cls.__mro__ if "_pydantic_type" in vars(base)
+                )
+
+                if _is_possible_type(model_type, abstract_type, info):
+                    return False
+
+            registered_type = getattr(obj.__class__, "_strawberry_type", None)
+
+            if (
+                registered_type is None
+                or getattr(registered_type, "_pydantic_type", None) is model
+            ):
+                return True
+
+            # an instance of a model extending `model` that has a type of its
+            # own belongs to that type, like in `from_pydantic`, when the union
+            # or the interface can be of that type. Otherwise it's an instance
+            # of `model` like any other
+            return not _is_possible_type(registered_type, abstract_type, info)
 
         namespace = {"is_type_of": is_type_of}
         # We need to tell the difference between a from_pydantic method that is
