@@ -10,7 +10,7 @@ from typer.testing import CliRunner
 
 # UTF-8 chars are not supported by default console on Windows
 BOOT_MSG_END = " 🍓\n" if sys.platform != "win32" else "\n"
-BOOT_MSG = f"Running strawberry on http://0.0.0.0:8000/graphql{BOOT_MSG_END}"
+BOOT_MSG = f"Running strawberry on http://127.0.0.1:8000/graphql{BOOT_MSG_END}"
 
 cli_runner = CliRunner()
 
@@ -30,7 +30,21 @@ def test_without_options(cli_app: Typer, uvicorn_run_mock: MagicMock):
 
     assert result.exit_code == 0, result.stdout
     assert uvicorn_run_mock.call_count == 1
+    assert uvicorn_run_mock.call_args.kwargs["host"] == "127.0.0.1"
+    assert uvicorn_run_mock.call_args.kwargs["port"] == 8000
     assert re.match(BOOT_MSG, result.stdout)
+
+
+def test_host_option(cli_app: Typer, uvicorn_run_mock: MagicMock):
+    schema = "tests.fixtures.sample_package.sample_module"
+    all_interfaces = "0.0.0.0"  # noqa: S104
+    result = cli_runner.invoke(cli_app, ["dev", "--host", all_interfaces, schema])
+
+    assert result.exit_code == 0, result.stdout
+    assert uvicorn_run_mock.call_args.kwargs["host"] == all_interfaces
+    assert f"Running strawberry on http://{all_interfaces}:8000/graphql" in (
+        result.stdout
+    )
 
 
 def test_app_dir_option(cli_app: Typer, uvicorn_run_mock: MagicMock):
