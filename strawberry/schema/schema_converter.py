@@ -43,6 +43,7 @@ from graphql.language.directive_locations import DirectiveLocation
 
 from strawberry.annotation import StrawberryAnnotation
 from strawberry.exceptions import (
+    AmbiguousSpecializationError,
     DuplicatedTypeName,
     InvalidOneOfInputFieldError,
     InvalidTypeInputForUnion,
@@ -73,6 +74,7 @@ from strawberry.types.base import (
     check_is_not_undecorated_subclass,
     get_implemented_type,
     get_object_definition,
+    get_specializations,
     has_object_definition,
 )
 from strawberry.types.cast import get_cast_type_name, get_strawberry_type_cast
@@ -983,6 +985,44 @@ class GraphQLCoreConverter:
 
                         return return_type.name
 
+                    # the values of the object match none of the specializations,
+                    # e.g. because they're ORM objects. The `is_type_of` of the
+                    # specializations accepts any instance of the generic type, so
+                    # it can only decide between them when there's a single one
+                    specializations = get_specializations(
+                        obj,
+                        (
+                            self.type_map[possible_type.name]
+                            for possible_type in info.schema.get_possible_types(
+                                abstract_type
+                            )
+                        ),
+                    )
+
+                    if not specializations:
+                        return None
+
+                    possible_types = [
+                        cast("GraphQLObjectType", x.implementation)
+                        for x in specializations
+                    ]
+
+                    if len(possible_types) > 1:
+                        raise AmbiguousSpecializationError(
+                            info.field_name,
+                            type(obj),
+                            [x.name for x in possible_types],
+                        )
+
+                    specialization = possible_types[0]
+
+                    if specialization.is_type_of is None or specialization.is_type_of(
+                        obj, info
+                    ):
+                        return specialization.name
+
+                    return None
+
                 # Revert to calling is_type_of for cases where a direct subclass
                 # of the interface is not returned (i.e. an ORM object)
                 return default_type_resolver(obj, info, abstract_type)
@@ -1042,14 +1082,22 @@ class GraphQLCoreConverter:
             # objects can be cast to a generic type, like `strawberry.cast(Edge, row)`,
             # to return them as one of its specializations
             possible_cast_types = (
-                (*possible_types, object_type.concrete_of.origin)
+                (object_type.origin, object_type.concrete_of.origin)
                 if object_type.concrete_of
-                else possible_types
+                else (object_type.origin,)
             )
+            interface_origins = possible_types[:-1]
 
             def is_type_of(obj: Any, _info: GraphQLResolveInfo) -> bool:
                 if (type_cast := get_strawberry_type_cast(obj)) is not None:
-                    return type_cast in possible_cast_types
+                    if type_cast in possible_cast_types:
+                        return True
+
+                    # a cast to one of the type's interfaces names no object
+                    # type, so the object is checked like one that isn't cast,
+                    # instead of matching every type implementing the interface
+                    if type_cast not in interface_origins:
+                        return False
 
                 if object_type.concrete_of and (
                     has_object_definition(obj)

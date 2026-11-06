@@ -12,10 +12,11 @@ from typing import (
     get_origin,
 )
 
-from graphql import GraphQLNamedType, GraphQLUnionType
+from graphql import GraphQLNamedType, GraphQLObjectType, GraphQLUnionType
 
 from strawberry.annotation import StrawberryAnnotation
 from strawberry.exceptions import (
+    AmbiguousSpecializationError,
     InvalidTypeForUnionMergeError,
     UnallowedReturnTypeForUnion,
     WrongReturnTypeForUnion,
@@ -25,6 +26,7 @@ from strawberry.types.base import (
     StrawberryOptional,
     StrawberryType,
     get_implemented_type,
+    get_specializations,
     has_object_definition,
 )
 from strawberry.types.cast import get_cast_type_name
@@ -218,7 +220,30 @@ class StrawberryUnion(StrawberryType):
 
             # If we couldn't resolve from type matching, try using is_type_of
             if return_type is None:
-                for inner_type in type_.types:
+                possible_types: Iterable[GraphQLObjectType] = type_.types
+
+                # the values of an instance of a generic type match none of its
+                # specializations in the union, e.g. because they're ORM objects.
+                # Their `is_type_of` accepts any instance of the generic type, so
+                # it can only decide when there's a single one
+                specializations = get_specializations(
+                    root, (type_map[x.name] for x in type_.types)
+                )
+
+                if specializations is not None:
+                    possible_types = [
+                        cast("GraphQLObjectType", x.implementation)
+                        for x in specializations
+                    ]
+
+                    if len(possible_types) > 1:
+                        raise AmbiguousSpecializationError(
+                            info.field_name,
+                            type(root),
+                            [x.name for x in possible_types],
+                        )
+
+                for inner_type in possible_types:
                     if inner_type.is_type_of is not None and inner_type.is_type_of(
                         root, info
                     ):

@@ -278,6 +278,49 @@ def test_ambiguous_casts_to_a_generic_type_in_interfaces():
     )
 
 
+@pytest.mark.parametrize("field", ["node", "member"])
+def test_objects_cast_to_an_interface_are_not_resolved_to_its_first_implementer(
+    field: str,
+):
+    @strawberry.interface
+    class Node:
+        id: int
+
+    @strawberry.type
+    class User(Node):
+        name: str
+        email: str
+
+    @strawberry.type
+    class PublicUser(Node):
+        name: str
+
+    class Row:
+        id = 1
+        name = "Ada"
+        email = "ada@example.com"
+
+    @strawberry.type
+    class Query:
+        @strawberry.field
+        def node(self) -> Node:
+            return strawberry.cast(Node, Row())
+
+        @strawberry.field
+        def member(self) -> User | PublicUser:
+            return strawberry.cast(Node, Row())
+
+    schema = strawberry.Schema(query=Query, types=[User, PublicUser])
+
+    result = schema.execute_sync(
+        f"{{ {field} {{ __typename ... on User {{ email }} }} }}"
+    )
+
+    assert result.data is None
+    assert result.errors is not None
+    assert "ada@example.com" not in str(result)
+
+
 def test_objects_cast_to_a_type_are_resolved_through_interfaces():
     @strawberry.interface
     class Node:

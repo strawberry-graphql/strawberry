@@ -7,7 +7,7 @@ values of its generic fields with the type arguments of each specialization.
 
 import abc
 import dataclasses
-from typing import Any, Generic, TypeVar
+from typing import Annotated, Any, Generic, TypeVar
 
 import pytest
 
@@ -218,13 +218,20 @@ def test_fields_with_resolvers_do_not_decide_the_type():
 
     schema = strawberry.Schema(query=Query)
 
-    result = schema.execute_sync("{ edge { __typename } emptyEdge { __typename } }")
+    result = schema.execute_sync("{ edge { __typename } }")
 
     assert not result.errors
-    assert result.data == {
-        "edge": {"__typename": "MemoEdge"},
-        "emptyEdge": {"__typename": "ArticleEdge"},
-    }
+    assert result.data == {"edge": {"__typename": "MemoEdge"}}
+
+    # the resolver can return a value of either type argument, and nothing
+    # stored tells which one
+    result = schema.execute_sync("{ emptyEdge { __typename } }")
+
+    assert result.data is None
+    assert result.errors is not None
+    assert "more than one is possible: ArticleEdge, MemoEdge" in (
+        result.errors[0].message
+    )
 
 
 def test_type_arguments_that_cannot_be_checked_are_undecided():
@@ -520,3 +527,621 @@ def test_virtual_subclasses_resolve_to_their_own_specialization():
         "hit": {"__typename": "SquareHit"},
         "shapeHit": {"__typename": "ShapeHit"},
     }
+
+
+@dataclasses.dataclass
+class MemoRow:
+    body: str
+
+
+@strawberry.interface
+class SearchResult:
+    score: float
+
+
+@strawberry.type
+class Hit(SearchResult, Generic[T]):
+    item: T
+
+
+@pytest.mark.parametrize("field", ["union", "interface"])
+def test_objects_matching_no_specialization_are_not_resolved_to_the_first_one(
+    field: str,
+):
+    @strawberry.type
+    class Query:
+        @strawberry.field
+        def union(self) -> Hit[Article] | Hit[Memo]:
+            return Hit(score=1.0, item=MemoRow(body="secret"))
+
+        @strawberry.field
+        def interface(self) -> SearchResult:
+            return Hit(score=1.0, item=MemoRow(body="secret"))
+
+    schema = strawberry.Schema(query=Query, types=[Hit[Article], Hit[Memo]])
+
+    result = schema.execute_sync(
+        f"""{{
+            {field} {{
+                __typename
+                ... on ArticleHit {{ item {{ body }} }}
+                ... on MemoHit {{ item {{ body }} }}
+            }}
+        }}"""
+    )
+
+    assert result.data is None
+    assert result.errors is not None
+    assert result.errors[0].message == (
+        f'The object returned for the field "{field}" is an instance of the '
+        'generic type "Hit", but its values don\'t tell which of its '
+        "specializations it belongs to, and more than one is possible: "
+        "ArticleHit, MemoHit. Create the object from its specialization, like "
+        "`Hit[...](...)`, return instances of the type arguments, or cast the "
+        "values with `strawberry.cast`."
+    )
+    assert "secret" not in str(result)
+
+
+@pytest.mark.parametrize("field", ["union", "interface"])
+def test_fields_with_resolvers_matching_no_specialization_are_ambiguous(
+    field: str,
+):
+    @strawberry.type
+    class LazyHit(SearchResult, Generic[T]):
+        @strawberry.field
+        def item(self) -> T:
+            return Memo(body="secret")  # type: ignore[return-value]
+
+    @strawberry.type
+    class Query:
+        @strawberry.field
+        def union(self) -> LazyHit[Article] | LazyHit[Memo]:
+            return LazyHit(score=1.0)
+
+        @strawberry.field
+        def interface(self) -> SearchResult:
+            return LazyHit(score=1.0)
+
+    schema = strawberry.Schema(query=Query, types=[LazyHit[Article], LazyHit[Memo]])
+
+    result = schema.execute_sync(f"{{ {field} {{ __typename }} }}")
+
+    assert result.data is None
+    assert result.errors is not None
+    assert "more than one is possible: ArticleLazyHit, MemoLazyHit" in (
+        result.errors[0].message
+    )
+
+
+@pytest.mark.parametrize("field", ["union", "interface"])
+def test_a_single_specialization_accepts_alike_objects(field: str):
+    @strawberry.type
+    class Other(SearchResult):
+        name: str
+
+    @strawberry.type
+    class Query:
+        @strawberry.field
+        def union(self) -> Hit[Memo] | Other:
+            return Hit(score=1.0, item=MemoRow(body="secret"))
+
+        @strawberry.field
+        def interface(self) -> SearchResult:
+            return Hit(score=1.0, item=MemoRow(body="secret"))
+
+    schema = strawberry.Schema(query=Query, types=[Hit[Memo], Other])
+
+    result = schema.execute_sync(f"{{ {field} {{ __typename }} }}")
+
+    assert not result.errors
+    assert result.data == {field: {"__typename": "MemoHit"}}
+
+
+def test_fields_typed_with_a_specialization_accept_alike_objects():
+    @strawberry.type
+    class Query:
+        @strawberry.field
+        def hit(self) -> Hit[Article]:
+            return Hit(score=1.0, item=MemoRow(body="public"))
+
+    schema = strawberry.Schema(query=Query)
+
+    result = schema.execute_sync("{ hit { __typename item { body } } }")
+
+    assert not result.errors
+    assert result.data == {
+        "hit": {"__typename": "ArticleHit", "item": {"body": "public"}}
+    }
+
+
+def test_generic_objects_are_not_resolved_to_decorated_subclasses():
+    @strawberry.type
+    class ArticleHit(Hit[Article]): ...
+
+    @strawberry.type
+    class MemoHit(Hit[Memo]): ...
+
+    @strawberry.type
+    class Query:
+        @strawberry.field
+        def result(self) -> SearchResult:
+            return Hit(score=1.0, item=Memo(body="secret"))
+
+    schema = strawberry.Schema(query=Query, types=[ArticleHit, MemoHit])
+
+    result = schema.execute_sync("{ result { __typename } }")
+
+    assert result.data is None
+    assert result.errors is not None
+    assert "must resolve to an Object type at runtime" in result.errors[0].message
+
+
+@strawberry.type
+class Box(Result, Generic[T]):
+    value: T
+
+
+def _resolve_box(
+    value: object, first: Any, second: Any, field: str, selection: str = ""
+) -> strawberry.types.ExecutionResult:
+    """Return `Box(value=value)` from a union or an interface of two specializations."""
+
+    @strawberry.type
+    class Query:
+        @strawberry.field
+        def union(self) -> Box[first] | Box[second]:  # type: ignore[valid-type]
+            return Box(value=value)
+
+        @strawberry.field
+        def interface(self) -> Result:
+            return Box(value=value)
+
+    schema = strawberry.Schema(query=Query, types=[Box[first], Box[second]])
+
+    return schema.execute_sync(f"{{ {field} {{ __typename {selection} }} }}")
+
+
+@pytest.mark.parametrize("field", ["union", "interface"])
+@pytest.mark.parametrize("scalar", [strawberry.ID, JSON])
+@pytest.mark.parametrize("scalar_first", [True, False])
+def test_objects_are_not_resolved_to_a_specialization_over_a_scalar(
+    field: str, scalar: Any, scalar_first: bool
+):
+    first, second = (scalar, Memo) if scalar_first else (Memo, scalar)
+
+    result = _resolve_box(
+        Memo(body="secret"),
+        first,
+        second,
+        field,
+        selection=f"""
+            ... on MemoBox {{ memo: value {{ body }} }}
+            ... on {"IDBox" if scalar is strawberry.ID else "JSONBox"} {{ value }}
+        """,
+    )
+
+    # the object isn't served as the value of the scalar, which would skip the
+    # permissions of its fields
+    assert result.data is None
+    assert result.errors is not None
+    assert [error.message for error in result.errors] == ["Not authorized"]
+    assert result.errors[0].path == [field, "memo", "body"]
+    assert "secret" not in str(result)
+
+
+@pytest.mark.parametrize("field", ["union", "interface"])
+@pytest.mark.parametrize("scalar", [strawberry.ID, JSON])
+@pytest.mark.parametrize("scalar_first", [True, False])
+def test_compared_type_arguments_win_over_the_ones_that_cannot_be_checked(
+    field: str, scalar: Any, scalar_first: bool
+):
+    first, second = (scalar, str) if scalar_first else (str, scalar)
+
+    result = _resolve_box("text", first, second, field)
+
+    assert not result.errors
+    assert result.data == {field: {"__typename": "StrBox"}}
+
+
+@pytest.mark.parametrize("field", ["union", "interface"])
+@pytest.mark.parametrize("scalar_first", [True, False])
+def test_every_field_is_compared_before_the_ones_that_cannot_be_checked(
+    field: str, scalar_first: bool
+):
+    @strawberry.type
+    class Change(Result, Generic[A, B]):
+        actor: A
+        subject: B
+
+    unchecked, compared = Change[User, strawberry.ID], Change[User, str]
+    first, second = (unchecked, compared) if scalar_first else (compared, unchecked)
+
+    @strawberry.type
+    class Query:
+        @strawberry.field
+        def union(self) -> first | second:  # type: ignore[valid-type]
+            return Change(actor=User(name="ada"), subject="text")
+
+        @strawberry.field
+        def interface(self) -> Result:
+            return Change(actor=User(name="ada"), subject="text")
+
+    schema = strawberry.Schema(query=Query, types=[first, second])
+
+    result = schema.execute_sync(f"{{ {field} {{ __typename }} }}")
+
+    assert not result.errors
+    assert result.data == {field: {"__typename": "UserStrChange"}}
+
+
+@pytest.mark.parametrize("field", ["union", "interface"])
+@pytest.mark.parametrize("scalar_first", [True, False])
+def test_nested_specializations_over_a_scalar_do_not_win(
+    field: str, scalar_first: bool
+):
+    @strawberry.type
+    class Item(Generic[T]):
+        node: T
+
+    unchecked, compared = Item[strawberry.ID], Item[Memo]
+    first, second = (unchecked, compared) if scalar_first else (compared, unchecked)
+
+    result = _resolve_box(Item(node=Memo(body="secret")), first, second, field)
+
+    assert not result.errors
+    assert result.data == {field: {"__typename": "MemoItemBox"}}
+
+
+@pytest.mark.parametrize("field", ["union", "interface"])
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        # `None` is not a value of a type argument that isn't optional
+        (None, "MemoOptionalBox"),
+        ("text", "IDBox"),
+    ],
+)
+@pytest.mark.parametrize("scalar_first", [True, False])
+def test_none_is_not_the_value_of_a_scalar(
+    field: str, value: object, expected: str, scalar_first: bool
+):
+    first, second = (
+        (strawberry.ID, Memo | None) if scalar_first else (Memo | None, strawberry.ID)
+    )
+
+    result = _resolve_box(value, first, second, field)
+
+    assert not result.errors
+    assert result.data == {field: {"__typename": expected}}
+
+
+@pytest.mark.parametrize("field", ["union", "interface"])
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        # strings and mappings are never served as lists
+        ("text", "IDBox"),
+        ({"key": "value"}, "IDBox"),
+        ([Memo(body="secret")], "MemoListBox"),
+    ],
+)
+@pytest.mark.parametrize("scalar_first", [True, False])
+def test_values_that_are_not_lists_do_not_match_a_list(
+    field: str, value: object, expected: str, scalar_first: bool
+):
+    first, second = (
+        (strawberry.ID, list[Memo]) if scalar_first else (list[Memo], strawberry.ID)
+    )
+
+    result = _resolve_box(value, first, second, field)
+
+    assert not result.errors
+    assert result.data == {field: {"__typename": expected}}
+
+
+@pytest.mark.parametrize("field", ["union", "interface"])
+def test_iterators_are_not_consumed_to_decide_the_type(field: str):
+    result = _resolve_box(
+        (memo for memo in [Memo(body="secret")]), strawberry.ID, list[Memo], field
+    )
+
+    # the first of the specializations the value can be of
+    assert not result.errors
+    assert result.data == {field: {"__typename": "IDBox"}}
+
+
+@pytest.mark.parametrize("field", ["union", "interface"])
+@pytest.mark.parametrize("scalar", [strawberry.ID, JSON, list[strawberry.ID]])
+@pytest.mark.parametrize(
+    "value", [Memo(body="secret"), [Memo(body="secret")]], ids=["object", "list"]
+)
+def test_a_single_specialization_over_a_scalar_does_not_accept_objects(
+    field: str, scalar: Any, value: object
+):
+    @strawberry.type
+    class Query:
+        @strawberry.field
+        def union(self) -> Box[scalar] | User:  # type: ignore[valid-type]
+            return Box(value=value)
+
+        @strawberry.field
+        def interface(self) -> Result:
+            return Box(value=value)
+
+    schema = strawberry.Schema(query=Query, types=[Box[scalar]])
+
+    result = schema.execute_sync(f"{{ {field} {{ __typename }} }}")
+
+    assert result.data is None
+    assert result.errors is not None
+    assert "secret" not in str(result)
+
+
+LazyMemo = Annotated[
+    "Memo", strawberry.lazy("tests.schema.test_generics_type_resolution")
+]
+
+
+@pytest.mark.parametrize("field", ["union", "interface"])
+@pytest.mark.parametrize(
+    ("argument", "expected"),
+    [(LazyMemo, "MemoBox"), (Article | Memo, "ArticleMemoBox")],
+)
+def test_a_single_specialization_over_objects_accepts_alike_objects(
+    field: str, argument: Any, expected: str
+):
+    @strawberry.type
+    class Query:
+        @strawberry.field
+        def union(self) -> Box[argument] | User:  # type: ignore[valid-type]
+            return Box(value=MemoRow(body="public"))
+
+        @strawberry.field
+        def interface(self) -> Result:
+            return Box(value=MemoRow(body="public"))
+
+    schema = strawberry.Schema(query=Query, types=[Box[argument]])
+
+    result = schema.execute_sync(f"{{ {field} {{ __typename }} }}")
+
+    assert not result.errors
+    assert result.data == {field: {"__typename": expected}}
+
+
+@strawberry.type
+class Page(Result, Generic[T]):
+    items: list[T]
+
+    @strawberry.field
+    def first(self) -> T | None:
+        return self.items[0] if self.items else None
+
+
+@pytest.mark.parametrize("field", ["union", "interface"])
+@pytest.mark.parametrize(
+    ("specialization", "expected"),
+    [(Page[Article], "ArticlePage"), (Page[Memo], "MemoPage")],
+)
+def test_objects_created_from_a_specialization_resolve_to_it(
+    field: str, specialization: Any, expected: str
+):
+    @strawberry.type
+    class Query:
+        @strawberry.field
+        def union(self) -> Page[Article] | Page[Memo]:
+            return specialization(items=[])
+
+        @strawberry.field
+        def interface(self) -> Result:
+            return specialization(items=[])
+
+    schema = strawberry.Schema(query=Query, types=[Page[Article], Page[Memo]])
+
+    # no value tells the type, as the list is empty and `first` has a resolver
+    result = schema.execute_sync(f"{{ {field} {{ __typename }} }}")
+
+    assert not result.errors
+    assert result.data == {field: {"__typename": expected}}
+
+
+@pytest.mark.parametrize("field", ["union", "interface"])
+@pytest.mark.parametrize("scalar_first", [True, False])
+def test_objects_created_from_a_specialization_over_a_scalar_resolve_to_it(
+    field: str, scalar_first: bool
+):
+    first, second = (strawberry.ID, str) if scalar_first else (str, strawberry.ID)
+
+    @strawberry.type
+    class Query:
+        @strawberry.field
+        def union(self) -> Box[first] | Box[second]:  # type: ignore[valid-type]
+            return Box[strawberry.ID](value=strawberry.ID("1"))
+
+        @strawberry.field
+        def interface(self) -> Result:
+            return Box[strawberry.ID](value=strawberry.ID("1"))
+
+    schema = strawberry.Schema(query=Query, types=[Box[first], Box[second]])
+
+    # the value alone, a `str`, is closer to `Box[str]`
+    result = schema.execute_sync(f"{{ {field} {{ __typename }} }}")
+
+    assert not result.errors
+    assert result.data == {field: {"__typename": "IDBox"}}
+
+
+@strawberry.type
+class Item(Generic[T]):
+    node: T
+
+
+@pytest.mark.parametrize("field", ["union", "interface"])
+@pytest.mark.parametrize(
+    ("specialization", "expected"),
+    [
+        (Page[Item[Article]], "ArticleItemPage"),
+        (Page[Item[Memo]], "MemoItemPage"),
+        (Page[list[Item[Memo]]], "MemoItemListPage"),
+    ],
+)
+def test_objects_created_from_a_nested_specialization_resolve_to_it(
+    field: str, specialization: Any, expected: str
+):
+    @strawberry.type
+    class Query:
+        @strawberry.field
+        def union(
+            self,
+        ) -> Page[Item[Article]] | Page[Item[Memo]] | Page[list[Item[Memo]]]:
+            return specialization(items=[])
+
+        @strawberry.field
+        def interface(self) -> Result:
+            return specialization(items=[])
+
+    schema = strawberry.Schema(
+        query=Query,
+        types=[Page[Item[Article]], Page[Item[Memo]], Page[list[Item[Memo]]]],
+    )
+
+    result = schema.execute_sync(f"{{ {field} {{ __typename }} }}")
+
+    assert not result.errors
+    assert result.data == {field: {"__typename": expected}}
+
+
+@pytest.mark.parametrize("field", ["union", "interface"])
+@pytest.mark.parametrize("union_first", [True, False])
+def test_objects_created_from_a_specialization_over_a_union_resolve_to_it(
+    field: str, union_first: bool
+):
+    first, second = (Article | Memo, Memo) if union_first else (Memo, Article | Memo)
+
+    @strawberry.type
+    class Query:
+        @strawberry.field
+        def union(self) -> Box[first] | Box[second]:  # type: ignore[valid-type]
+            return Box[Article | Memo](value=Memo(body="secret"))
+
+        @strawberry.field
+        def interface(self) -> Result:
+            return Box[Article | Memo](value=Memo(body="secret"))
+
+    schema = strawberry.Schema(query=Query, types=[Box[first], Box[second]])
+
+    # the value alone is as close to `Box[Memo]`
+    result = schema.execute_sync(f"{{ {field} {{ __typename }} }}")
+
+    assert not result.errors
+    assert result.data == {field: {"__typename": "ArticleMemoBox"}}
+
+
+@pytest.mark.parametrize("field", ["union", "interface"])
+def test_objects_created_from_a_specialization_missing_from_the_schema(field: str):
+    @strawberry.type
+    class Draft(Article): ...
+
+    @strawberry.type
+    class Query:
+        @strawberry.field
+        def union(self) -> Page[Article] | Page[Memo]:
+            return Page[Draft](items=[Draft(body="draft")])
+
+        @strawberry.field
+        def interface(self) -> Result:
+            return Page[Draft](items=[Draft(body="draft")])
+
+        @strawberry.field
+        def empty(self) -> Page[Article] | Page[Memo]:
+            return Page[Draft](items=[])
+
+    schema = strawberry.Schema(query=Query, types=[Page[Article], Page[Memo]])
+
+    # the values are compared, as the schema doesn't have `Page[Draft]`
+    result = schema.execute_sync(f"{{ {field} {{ __typename }} }}")
+
+    assert not result.errors
+    assert result.data == {field: {"__typename": "ArticlePage"}}
+
+    result = schema.execute_sync("{ empty { __typename } }")
+
+    assert result.data is None
+    assert result.errors is not None
+    assert "more than one is possible: ArticlePage, MemoPage" in (
+        result.errors[0].message
+    )
+
+
+def test_objects_created_from_an_alias_that_cannot_be_resolved_are_compared():
+    @strawberry.type
+    class Query:
+        @strawberry.field
+        def page(self) -> Page[Article] | Page[Memo]:
+            return Page["Unknown"](items=[Memo(body="secret")])  # type: ignore[name-defined]
+
+    schema = strawberry.Schema(query=Query)
+
+    result = schema.execute_sync("{ page { __typename } }")
+
+    assert not result.errors
+    assert result.data == {"page": {"__typename": "MemoPage"}}
+
+
+def test_objects_created_from_an_alias_that_cannot_be_remembered_are_compared():
+    # the alias can't be hashed
+    unhashable = Box[Annotated[Memo, {"key": "value"}]]
+
+    @strawberry.type
+    class Query:
+        @strawberry.field
+        def box(self) -> Box[Article] | Box[Memo]:
+            return unhashable(value=Memo(body="secret"))
+
+    schema = strawberry.Schema(query=Query)
+
+    result = schema.execute_sync("{ box { __typename } }")
+
+    assert not result.errors
+    assert result.data == {"box": {"__typename": "MemoBox"}}
+
+
+def test_objects_created_from_another_generic_type_are_compared():
+    @strawberry.type
+    class Query:
+        @strawberry.field
+        def box(self) -> Box[Article] | Box[Memo]:
+            box = Box(value=Memo(body="secret"))
+            # not set by Python, which names the class of the object
+            box.__orig_class__ = Page[Article]  # type: ignore[attr-defined]
+
+            return box
+
+    schema = strawberry.Schema(query=Query)
+
+    result = schema.execute_sync("{ box { __typename } }")
+
+    assert not result.errors
+    assert result.data == {"box": {"__typename": "MemoBox"}}
+
+
+@pytest.mark.parametrize("field", ["union", "interface"])
+def test_objects_created_from_a_specialization_over_a_lazy_type_resolve_to_it(
+    field: str,
+):
+    @strawberry.type
+    class Query:
+        @strawberry.field
+        def union(self) -> Page[Article] | Page[LazyMemo]:
+            return Page[LazyMemo](items=[])
+
+        @strawberry.field
+        def interface(self) -> Result:
+            return Page[LazyMemo](items=[])
+
+    schema = strawberry.Schema(query=Query, types=[Page[Article], Page[LazyMemo]])
+
+    result = schema.execute_sync(f"{{ {field} {{ __typename }} }}")
+
+    assert not result.errors
+    assert result.data == {field: {"__typename": "MemoPage"}}

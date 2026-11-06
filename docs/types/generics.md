@@ -238,6 +238,48 @@ input IntPoint2D {
 
 </CodeGrid>
 
+## Returning specializations from unions and interfaces
+
+An instance of a generic type doesn't know which specialization it is, so when a
+union or an interface can be more than one of them, Strawberry compares the
+values of the generic fields of the object with their type arguments:
+
+```python
+@strawberry.type
+class Page(Generic[T]):
+    items: list[T]
+
+
+@strawberry.type
+class Query:
+    @strawberry.field
+    def search(self, drafts: bool) -> Page[Article] | Page[Draft]:
+        if drafts:
+            return Page(items=[Draft(title="WIP")])  # a `DraftPage`
+
+        return Page(items=[Article(title="Hello")])  # an `ArticlePage`
+```
+
+Some values don't tell the type: `None`, an empty list, a field with a resolver,
+or a value of a scalar Strawberry can't check, like `strawberry.ID` or a custom
+scalar. When no value tells which specialization the object is, and more than
+one is possible, Strawberry raises an `AmbiguousSpecializationError` instead of
+picking one. Create the object from the specialization to say which one it is:
+
+```python
+@strawberry.field
+def search(self, drafts: bool) -> Page[Article] | Page[Draft]:
+    if drafts:
+        return Page[Draft](items=[])
+
+    return Page[Article](items=[])
+```
+
+An object created from a specialization is always resolved to it. Otherwise, the
+specializations whose type arguments were all compared with the values win over
+the ones with a type argument that can't be checked, and an exact type argument
+wins over its parent classes.
+
 # Variadic Generics
 
 Variadic Generics, introduced in [PEP-646][pep-646], are currently unsupported.

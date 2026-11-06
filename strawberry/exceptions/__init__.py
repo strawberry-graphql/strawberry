@@ -71,6 +71,32 @@ class UnallowedReturnTypeForUnion(Exception):
         super().__init__(message)
 
 
+class AmbiguousSpecializationError(Exception):
+    """An instance of a generic type can't be told to be of one of its specializations.
+
+    The values of its generic fields match none of them, like an ORM object
+    returned in place of an instance of the type argument, and several of
+    them are possible types of the field.
+    """
+
+    def __init__(
+        self, field_name: str, generic_type: type, type_names: list[str]
+    ) -> None:
+        formatted_type_names = ", ".join(sorted(type_names))
+
+        message = (
+            f'The object returned for the field "{field_name}" is an instance of '
+            f'the generic type "{generic_type.__name__}", but its values don\'t tell '
+            "which of its specializations it belongs to, and more than one is "
+            f"possible: {formatted_type_names}. Create the object from its "
+            f"specialization, like `{generic_type.__name__}[...](...)`, return "
+            "instances of the type arguments, or cast the values with "
+            "`strawberry.cast`."
+        )
+
+        super().__init__(message)
+
+
 class AmbiguousCastError(Exception):
     """An object cast with `strawberry.cast` matches more than one possible type."""
 
@@ -266,6 +292,7 @@ class PermissionReturnedNonBooleanError(Exception):
 
 __all__ = [
     "AmbiguousCastError",
+    "AmbiguousSpecializationError",
     "ConflictingArgumentsError",
     "ConflictingInheritedFieldsError",
     "DuplicatedTypeName",
