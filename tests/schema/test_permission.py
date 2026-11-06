@@ -959,3 +959,107 @@ def test_permission_returning_non_boolean_is_not_silenced_by_fail_silently():
 
     assert result.errors is not None
     assert "permissions must return a boolean" in result.errors[0].message
+
+
+class AlwaysDeny(BasePermission):
+    message = "Not authorized"
+
+    def has_permission(self, source, info, **kwargs) -> bool:  # noqa: ANN003
+        return False
+
+
+class AlwaysDenyAsync(BasePermission):
+    message = "Not authorized"
+
+    async def has_permission(self, source, info, **kwargs) -> bool:  # noqa: ANN003
+        return False
+
+
+@strawberry.type
+class AdminQueries:
+    @strawberry.field
+    def user_emails(self) -> list[str]:
+        return ["alice@example.com"]
+
+
+@pytest.mark.parametrize("permission_class", [AlwaysDeny, AlwaysDenyAsync])
+async def test_silent_permission_extension_shared_with_a_list_field(
+    permission_class: type[BasePermission],
+):
+    admin_only = PermissionExtension([permission_class()], fail_silently=True)
+
+    @strawberry.type
+    class Query:
+        @strawberry.field(extensions=[admin_only])
+        def admin(self) -> AdminQueries | None:
+            return AdminQueries()
+
+        @strawberry.field(extensions=[admin_only])
+        def audit_log(self) -> list[str]:
+            return ["entry"]
+
+        @strawberry.field(extensions=[admin_only])
+        def optional_audit_log(self) -> list[str] | None:
+            return ["entry"]
+
+    schema = strawberry.Schema(query=Query)
+
+    result = await schema.execute("{ admin { userEmails } auditLog optionalAuditLog }")
+
+    assert not result.errors
+    assert result.data == {"admin": None, "auditLog": [], "optionalAuditLog": []}
+
+
+def test_silent_permission_extension_shared_through_a_generic_type():
+    T = typing.TypeVar("T")
+
+    @strawberry.type
+    class Restricted(typing.Generic[T]):
+        value: T | None = strawberry.field(
+            extensions=[PermissionExtension([AlwaysDeny()], fail_silently=True)]
+        )
+
+    @strawberry.type
+    class Query:
+        @strawberry.field
+        def admin(self) -> Restricted[AdminQueries]:
+            return Restricted(value=AdminQueries())
+
+        @strawberry.field
+        def audit_log(self) -> Restricted[list[str]]:
+            return Restricted(value=["entry"])
+
+    schema = strawberry.Schema(query=Query)
+
+    result = schema.execute_sync(
+        "{ admin { value { userEmails } } auditLog { value } }"
+    )
+
+    assert not result.errors
+    assert result.data == {"admin": {"value": None}, "auditLog": {"value": []}}
+
+
+def test_silent_permission_extension_shared_through_an_annotated_alias():
+    T = typing.TypeVar("T")
+
+    AdminOnly = typing.Annotated[
+        T,
+        strawberry.field(
+            extensions=[PermissionExtension([AlwaysDeny()], fail_silently=True)]
+        ),
+    ]
+
+    @strawberry.type
+    class Query:
+        admin: AdminOnly[AdminQueries | None]
+        audit_log: AdminOnly[list[str]]
+
+    schema = strawberry.Schema(query=Query)
+
+    result = schema.execute_sync(
+        "{ admin { userEmails } auditLog }",
+        root_value=Query(admin=AdminQueries(), audit_log=["entry"]),
+    )
+
+    assert not result.errors
+    assert result.data == {"admin": None, "auditLog": []}
