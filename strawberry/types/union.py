@@ -16,7 +16,6 @@ from graphql import GraphQLNamedType, GraphQLObjectType, GraphQLUnionType
 
 from strawberry.annotation import StrawberryAnnotation
 from strawberry.exceptions import (
-    AmbiguousSpecializationError,
     InvalidTypeForUnionMergeError,
     UnallowedReturnTypeForUnion,
     WrongReturnTypeForUnion,
@@ -227,7 +226,7 @@ class StrawberryUnion(StrawberryType):
                 # Their `is_type_of` accepts any instance of the generic type, so
                 # it can only decide when there's a single one
                 specializations = get_specializations(
-                    root, (type_map[x.name] for x in type_.types)
+                    root, (type_map[x.name] for x in type_.types), info.field_name
                 )
 
                 if specializations is not None:
@@ -235,13 +234,6 @@ class StrawberryUnion(StrawberryType):
                         cast("GraphQLObjectType", x.implementation)
                         for x in specializations
                     ]
-
-                    if len(possible_types) > 1:
-                        raise AmbiguousSpecializationError(
-                            info.field_name,
-                            type(root),
-                            [x.name for x in possible_types],
-                        )
 
                 for inner_type in possible_types:
                     if inner_type.is_type_of is not None and inner_type.is_type_of(

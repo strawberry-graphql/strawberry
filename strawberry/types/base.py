@@ -16,6 +16,8 @@ from typing import (
     Self,
     TypeGuard,
     TypeVar,
+    cast,
+    get_args,
     get_origin,
     overload,
 )
@@ -32,7 +34,7 @@ from strawberry.utils.typing import is_generic as is_type_generic
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
 
-    from graphql import GraphQLAbstractType, GraphQLResolveInfo
+    from graphql import GraphQLAbstractType, GraphQLNamedType, GraphQLResolveInfo
 
     from strawberry.schema.types.concrete_type import ConcreteType
     from strawberry.types.arguments import InputContext
@@ -137,7 +139,7 @@ class StrawberryContainer(StrawberryType):
             type_definition = self.of_type.__strawberry_definition__
 
             if type_definition.is_graphql_generic:
-                of_type_copy = type_definition.copy_with(type_var_map)
+                of_type_copy = copy_object_type_with(self.of_type, type_var_map)
 
         elif (
             isinstance(self.of_type, StrawberryType) and self.of_type.is_graphql_generic
@@ -275,6 +277,48 @@ def get_object_definition(
     return definition
 
 
+def copy_object_type_with(
+    type_: type[WithStrawberryObjectDefinition],
+    type_var_map: Mapping[str, StrawberryType | type],
+) -> type[WithStrawberryObjectDefinition]:
+    """Return the specialization of the generic object type `type_` for `type_var_map`.
+
+    `type_var_map` has the arguments of the type parameters of the generic
+    type using `type_` in one of its fields. When `type_` is an alias with
+    type parameters of that type, like `Edge[U]` in `edges: list[Edge[U]]`,
+    they're replaced with their arguments, which are then given to the type
+    parameters of `Edge`, as they can have other names, like `T`, or be in
+    another order.
+    """
+    from strawberry.annotation import StrawberryAnnotation
+
+    origin = get_origin(type_)
+
+    if origin is not None:
+        arguments: list[StrawberryType | type] = []
+
+        for argument in get_args(type_):
+            resolved = StrawberryAnnotation(argument).resolve()
+
+            if has_object_definition(resolved):
+                if resolved.__strawberry_definition__.is_graphql_generic:
+                    resolved = copy_object_type_with(resolved, type_var_map)
+            elif isinstance(resolved, StrawberryType) and resolved.is_graphql_generic:
+                resolved = resolved.copy_with(type_var_map)
+
+            arguments.append(resolved)
+
+        type_var_map = dict(
+            zip(
+                (parameter.__name__ for parameter in origin.__parameters__),
+                arguments,
+                strict=True,
+            )
+        )
+
+    return type_.__strawberry_definition__.copy_with(type_var_map)
+
+
 def check_is_not_undecorated_subclass(type_: object) -> None:
     """Raise if `type_` only inherits its object definition from a base class.
 
@@ -339,19 +383,17 @@ def _subclass_distance(cls: type, base: type) -> int:
         return len(cls.__mro__)
 
 
-def _is_strawberry_object(value: object) -> bool:
-    """Whether `value` is an instance of a Strawberry type, or is cast to one."""
+def _holds_object(value: object) -> bool:
+    """Whether `value` is a Strawberry object, or a list having one first.
+
+    An object cast to a Strawberry type with `strawberry.cast` is one too.
+    """
     from strawberry.types.cast import get_strawberry_type_cast
 
-    return has_object_definition(value) or get_strawberry_type_cast(value) is not None
-
-
-def _holds_object(value: object) -> bool:
-    """Whether `value` is a Strawberry object, or a list having one first."""
     while isinstance(value, (list, tuple)) and value:
         value = value[0]
 
-    return _is_strawberry_object(value)
+    return has_object_definition(value) or get_strawberry_type_cast(value) is not None
 
 
 def _type_argument_distance(
@@ -551,15 +593,13 @@ def _have_same_type_arguments(
     )
 
 
-@functools.lru_cache(maxsize=1024)
 def _is_declared_specialization(
     definition: StrawberryObjectDefinition, alias: Any
 ) -> bool:
     """Whether `alias`, like `Page[Article]`, is the specialization `definition`.
 
     Python keeps the alias an instance of a generic class is created from, as
-    in `Page[Article](items=[])`, in its `__orig_class__` attribute. It's the
-    same for every instance created from it, so the comparison is done once.
+    in `Page[Article](items=[])`, in its `__orig_class__` attribute.
     """
     from strawberry.annotation import StrawberryAnnotation
 
@@ -584,32 +624,49 @@ def _is_declared_specialization(
 
 
 def get_specializations(
-    root: Any, candidates: Iterable[ConcreteType]
+    root: Any, candidates: Iterable[ConcreteType], field_name: str
 ) -> list[ConcreteType] | None:
-    """Return the specializations of `root`'s generic type among `candidates`.
+    """Return the specialization of `root`'s generic type among `candidates`.
 
     Returns `None` when `root` isn't an instance of a generic Strawberry type,
     as every candidate is then possible for it. An instance of a generic
     class, like `Hit`, can only be of one of the specializations of that
     class, like `Hit[Article]` or `Hit[Memo]`, and their `is_type_of` can't
-    tell them apart, so they're the only candidates it can decide between.
+    tell them apart, so it can only decide when there's a single one: the
+    list is empty or has that specialization, and
+    `AmbiguousSpecializationError` is raised for the field named `field_name`
+    when there are several.
 
     A specialization over scalars or enums, like `Hit[strawberry.ID]`, isn't
     one of them when `root` holds a Strawberry object in place of the scalar,
     as it would be served as its string representation.
     """
+    from strawberry.exceptions import AmbiguousSpecializationError
+
     definition = get_object_definition(root)
 
     if definition is None or not definition.is_graphql_generic:
         return None
 
-    return [
+    specializations = [
         candidate
         for candidate in candidates
         if isinstance(candidate.definition, StrawberryObjectDefinition)
         and candidate.definition.concrete_of is definition
         and not candidate.definition._holds_object_for_scalar(root)
     ]
+
+    if len(specializations) > 1:
+        raise AmbiguousSpecializationError(
+            field_name,
+            type(root),
+            [
+                cast("GraphQLNamedType", candidate.implementation).name
+                for candidate in specializations
+            ],
+        )
+
+    return specializations
 
 
 def get_implemented_type(
@@ -862,22 +919,7 @@ class StrawberryObjectDefinition(StrawberryType):
         An object created from the specialization, like `Edge[User](...)`,
         is of this type whatever its values say.
         """
-        return self.get_implementation_distance(root) is not None
-
-    def get_implementation_distance(
-        self, root: type[WithStrawberryObjectDefinition]
-    ) -> int | None:
-        """How far `root`, an instance of a Strawberry type, is from this type.
-
-        It's `None` when `root` isn't of this type (see `is_implemented_by`),
-        0 when it is exactly, and, for a specialization of a generic type,
-        the number of classes between the values of its generic fields and the
-        type arguments, so that `Hit[Draft]` is closer than `Hit[Article]` to
-        an object holding a `Draft(Article)`.
-        """
-        match = self._get_implementation_match(root)
-
-        return None if match is None else match.distance
+        return self._get_implementation_match(root) is not None
 
     def _get_implementation_match(
         self, root: type[WithStrawberryObjectDefinition]
@@ -940,6 +982,11 @@ class StrawberryObjectDefinition(StrawberryType):
         # No field holds a value of another type. This is a match
         return _Match(undeclared=True, undecided=undecided, distance=distance)
 
+    @functools.cached_property
+    def _declared_aliases(self) -> dict[Any, bool]:
+        """Whether each alias seen by `_is_declared_by` is this specialization."""
+        return {}
+
     def _is_declared_by(self, root: object) -> bool:
         """Whether `root` was created from this specialization of a generic type."""
         alias = getattr(root, "__orig_class__", None)
@@ -947,11 +994,20 @@ class StrawberryObjectDefinition(StrawberryType):
         if alias is None:
             return False
 
+        # the alias is the same for every instance created from it, so the
+        # comparison is done once. The definition remembers it, so that
+        # nothing outlives the schema
         try:
-            return _is_declared_specialization(self, alias)
+            declared = self._declared_aliases.get(alias)
         except TypeError:
             # an alias with unhashable arguments can't be remembered
             return False
+
+        if declared is None:
+            declared = _is_declared_specialization(self, alias)
+            self._declared_aliases[alias] = declared
+
+        return declared
 
     def _holds_object_for_scalar(self, root: object) -> bool:
         """Whether `root` holds a Strawberry object where this type has a scalar.
@@ -989,6 +1045,7 @@ __all__ = [
     "StrawberryTypeVar",
     "WithStrawberryObjectDefinition",
     "check_is_not_undecorated_subclass",
+    "copy_object_type_with",
     "get_implemented_type",
     "get_object_definition",
     "get_specializations",

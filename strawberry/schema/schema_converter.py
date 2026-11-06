@@ -43,7 +43,6 @@ from graphql.language.directive_locations import DirectiveLocation
 
 from strawberry.annotation import StrawberryAnnotation
 from strawberry.exceptions import (
-    AmbiguousSpecializationError,
     DuplicatedTypeName,
     InvalidOneOfInputFieldError,
     InvalidTypeInputForUnion,
@@ -997,24 +996,15 @@ class GraphQLCoreConverter:
                                 abstract_type
                             )
                         ),
+                        info.field_name,
                     )
 
                     if not specializations:
                         return None
 
-                    possible_types = [
-                        cast("GraphQLObjectType", x.implementation)
-                        for x in specializations
-                    ]
-
-                    if len(possible_types) > 1:
-                        raise AmbiguousSpecializationError(
-                            info.field_name,
-                            type(obj),
-                            [x.name for x in possible_types],
-                        )
-
-                    specialization = possible_types[0]
+                    specialization = cast(
+                        "GraphQLObjectType", specializations[0].implementation
+                    )
 
                     if specialization.is_type_of is None or specialization.is_type_of(
                         obj, info
