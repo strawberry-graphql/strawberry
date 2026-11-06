@@ -277,6 +277,24 @@ def get_object_definition(
     return definition
 
 
+def _check_type_argument_has_no_field(
+    cls: type, generic: type, parameter: TypeVar, argument: object
+) -> None:
+    """Fail when a type argument carries a `strawberry.field()`.
+
+    The options of a `strawberry.field()` in an `Annotated` alias given to a
+    type parameter, like `Setting[StaffOnlyStr]`, configure no field, so they
+    would silently be ignored.
+    """
+    from strawberry.exceptions import IgnoredStrawberryFieldError
+    from strawberry.types.field import _contains_strawberry_field
+
+    if _contains_strawberry_field(argument, at_field_annotation_root=False):
+        raise IgnoredStrawberryFieldError(
+            cls, type_parameter=parameter.__name__, generic=generic
+        )
+
+
 def copy_object_type_with(
     type_: type[WithStrawberryObjectDefinition],
     type_var_map: Mapping[str, StrawberryType | type],
@@ -797,7 +815,10 @@ class StrawberryObjectDefinition(StrawberryType):
 
         # Make sure all passed_types are turned into StrawberryTypes
         resolved_types = []
-        for passed_type in passed_types:
+        for param, passed_type in zip(params, passed_types, strict=True):
+            _check_type_argument_has_no_field(
+                self.origin, self.origin, param, passed_type
+            )
             resolved_type = StrawberryAnnotation(passed_type).resolve()
             resolved_types.append(resolved_type)
 
@@ -886,6 +907,9 @@ class StrawberryObjectDefinition(StrawberryType):
 
         if not arguments:
             return None
+
+        for parameter, argument in arguments.items():
+            _check_type_argument_has_no_field(self.origin, base, parameter, argument)
 
         return {
             parameter.__name__: StrawberryAnnotation(argument).resolve()

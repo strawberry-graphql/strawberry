@@ -215,6 +215,14 @@ names: list[Annotated[str, strawberry.field(description="A name")]]
 names: Annotated[list[str], strawberry.field(description="The names")]
 ```
 
+Strawberry only reads `strawberry.field()` from the annotation of a class
+attribute. In the return annotation of a resolver, in an `Annotated` alias
+defined after the type using it, or in a type argument of a generic type, like
+`Setting[AdminOnly[str]]`, it configures no field, so Strawberry raises an
+[`IgnoredStrawberryFieldError`](https://errors.strawberry.rocks/ignored-strawberry-field)
+instead of ignoring its options. Pass the options to the `@strawberry.field()`
+decorator of a resolver instead.
+
 ## API
 
 `@strawberry.type(name: str = None, description: str = None)`

@@ -21,6 +21,7 @@ from typing import (
 
 from strawberry.annotation import StrawberryAnnotation
 from strawberry.exceptions import (
+    IgnoredStrawberryFieldError,
     InvalidArgumentTypeError,
     InvalidDefaultFactoryError,
     InvalidStrawberryFieldAnnotationError,
@@ -422,8 +423,9 @@ class StrawberryField(dataclasses.Field):
             # Prioritise the field type over the resolver return type
             if self.type_annotation is not None:
                 type_annotation = self.type_annotation
-                if type_annotation is not self._validated_type_annotation:
-                    self._validate_type_annotation(
+                validated = type_annotation is self._validated_type_annotation
+                if not validated:
+                    validated = self._validate_type_annotation(
                         type_annotation._evaluated_annotation
                     )
 
@@ -431,7 +433,8 @@ class StrawberryField(dataclasses.Field):
                     type_definition=type_definition,
                     origin=self.origin if isinstance(self.origin, type) else None,
                 )
-                self._validated_type_annotation = type_annotation
+                if validated:
+                    self._validated_type_annotation = type_annotation
             elif self.base_resolver is not None and self.base_resolver.type is not None:
                 # Handle unannotated functions (such as lambdas)
                 # Generics will raise MissingTypesForGenericError later
@@ -441,16 +444,58 @@ class StrawberryField(dataclasses.Field):
 
         return resolved
 
-    def _validate_type_annotation(self, annotation: object) -> None:
+    def _validate_type_annotation(self, annotation: object) -> bool:
+        """Fail when a `strawberry.field()` is left in the annotation of the field.
+
+        The options of a `strawberry.field()` are only read from the annotation
+        of a class attribute when the type is created, so one found when the
+        type of the field is resolved, in the return annotation of a resolver
+        or in an alias defined after the type, would be ignored.
+
+        Returns whether the check ran: it needs the name of the field and the
+        type it belongs to, which aren't set while the dataclass is created.
+        """
+        if self.python_name is None or not isinstance(self.origin, type):
+            return False
+
+        self._check_annotation_has_no_field(annotation)
+
+        # the return annotation of the resolver, when the annotation of the
+        # attribute replaces it, like `a: str = strawberry.field(resolver=fn)`
         if (
-            self.python_name is not None
-            and isinstance(self.origin, type)
-            and _contains_strawberry_field(annotation)
+            self.base_resolver is not None
+            and (resolver_annotation := self.base_resolver.type_annotation) is not None
+            and resolver_annotation is not self.type_annotation
         ):
+            # this annotation isn't the type of the field, so one that can't be
+            # evaluated, e.g. because it names a type that doesn't exist, is
+            # left alone, like it is when the type of the field is resolved
+            try:
+                evaluated = resolver_annotation._evaluated_annotation
+            except Exception:  # noqa: BLE001
+                return True
+
+            self._check_annotation_has_no_field(evaluated)
+
+        return True
+
+    def _check_annotation_has_no_field(self, annotation: object) -> None:
+        if not _contains_strawberry_field(annotation, at_field_annotation_root=False):
+            return
+
+        assert self.python_name is not None
+        assert isinstance(self.origin, type)
+
+        # nested in a wrapper, like `list[Annotated[str, strawberry.field()]]`
+        if _contains_strawberry_field(annotation):
             raise InvalidStrawberryFieldAnnotationError(
                 field_name=self.python_name,
                 cls=self.origin,
             )
+
+        raise IgnoredStrawberryFieldError(
+            self.origin, field_name=self.python_name, resolver=self.base_resolver
+        )
 
     def copy_with(
         self, type_var_map: Mapping[str, StrawberryType | builtins.type]
