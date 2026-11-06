@@ -152,12 +152,14 @@ def test_input_types_can_override_guarded_fields():
     assert ChildInput().role == "member"
 
 
-def test_private_annotations_keep_the_inherited_field():
+def test_private_annotations_can_hide_guarded_fields():
     @strawberry.type
     class Company(Account):
         email: strawberry.Private[str]
 
-    assert _query_email(Company, name="Acme", email="a@acme.example") == "Staff only"
+    assert [field.name for field in Company.__strawberry_definition__.fields] == [
+        "name"
+    ]
 
 
 def test_strawberry_field_can_override_guarded_fields():
@@ -878,3 +880,108 @@ def test_diamonds_can_inherit_the_same_permission_classes():
 
     assert result.errors is not None
     assert result.errors[0].message == "Staff only"
+
+
+def test_inherited_fields_re_declared_as_private_are_hidden():
+    @strawberry.type
+    class FullAccount:
+        name: str
+        api_key: str
+
+        @strawberry.field
+        def masked_key(self) -> str:
+            return "***"
+
+    @strawberry.type
+    class PublicAccount(FullAccount):
+        api_key: strawberry.Private[str]
+        masked_key: strawberry.Private[str]
+
+    @strawberry.type
+    class DerivedAccount(PublicAccount):
+        pass
+
+    @strawberry.type
+    class Query:
+        account: PublicAccount
+        derived: DerivedAccount
+
+    schema = strawberry.Schema(query=Query)
+
+    expected = """
+    type DerivedAccount {
+      name: String!
+    }
+
+    type PublicAccount {
+      name: String!
+    }
+
+    type Query {
+      account: PublicAccount!
+      derived: DerivedAccount!
+    }
+    """
+
+    assert str(schema) == textwrap.dedent(expected).strip()
+
+    result = schema.execute_sync("{ account { apiKey } }")
+
+    assert result.errors is not None
+    assert "Cannot query field 'apiKey'" in result.errors[0].message
+
+
+def test_inherited_input_fields_re_declared_as_private_are_hidden():
+    @strawberry.input
+    class AccountInput:
+        name: str
+        is_admin: bool = False
+
+    @strawberry.input
+    class SignupInput(AccountInput):
+        is_admin: strawberry.Private[bool] = False
+
+    @strawberry.type
+    class Query:
+        @strawberry.field
+        def signup(self, input: SignupInput) -> bool:
+            return input.is_admin
+
+    schema = strawberry.Schema(query=Query)
+
+    expected = """
+    type Query {
+      signup(input: SignupInput!): Boolean!
+    }
+
+    input SignupInput {
+      name: String!
+    }
+    """
+
+    assert str(schema) == textwrap.dedent(expected).strip()
+
+    result = schema.execute_sync('{ signup(input: { name: "eve", isAdmin: true }) }')
+
+    assert result.errors is not None
+    assert "isAdmin" in result.errors[0].message
+
+
+def test_interface_fields_cannot_be_hidden_with_private():
+    @strawberry.interface
+    class Node:
+        id: str
+        secret: str
+
+    @strawberry.type
+    class Impl(Node):
+        secret: strawberry.Private[str]
+
+    @strawberry.type
+    class Query:
+        node: Impl
+
+    with pytest.raises(
+        ValueError, match=r"Interface field Node\.secret expected but Impl"
+    ):
+        strawberry.Schema(query=Query)

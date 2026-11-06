@@ -217,6 +217,12 @@ def test_inherited_resolver_fields_hidden_with_private_are_allowed():
         "hello": "ada/None"
     }
 
+    # the hidden field can't be set by clients
+    result = schema.execute_sync('{ hello(input: {name: "ada", upperName: "X"}) }')
+
+    assert result.errors is not None
+    assert "upperName" in result.errors[0].message
+
 
 @pytest.mark.raises_strawberry_exception(
     InvalidSuperclassInterfaceError,

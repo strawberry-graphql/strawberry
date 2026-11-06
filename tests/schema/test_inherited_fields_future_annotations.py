@@ -1,0 +1,119 @@
+"""Inherited fields re-declared in modules with postponed annotations."""
+
+from __future__ import annotations
+
+import textwrap
+from typing import Any
+
+import pytest
+
+import strawberry
+from strawberry.exceptions import GuardedFieldOverrideError
+from strawberry.permission import BasePermission
+
+
+class IsStaff(BasePermission):
+    message = "Staff only"
+
+    def has_permission(self, source: Any, info: strawberry.Info, **kwargs: Any) -> bool:
+        return False
+
+
+HiddenStr = strawberry.Private[str]
+
+
+@strawberry.type
+class Account:
+    name: str
+    api_key: str
+    email: str = strawberry.field(permission_classes=[IsStaff])
+    phone: str = strawberry.field(permission_classes=[IsStaff])
+
+
+@strawberry.type
+class PublicAccount(Account):
+    api_key: strawberry.Private[str]
+    email: strawberry.Private[str]
+    phone: HiddenStr
+
+
+@strawberry.type
+class DerivedAccount(PublicAccount):
+    nickname: str
+
+
+@strawberry.input
+class AccountInput:
+    name: str
+    is_admin: bool = strawberry.field(default=False, description="Staff only")
+    role: str = strawberry.field(default="user", permission_classes=[IsStaff])
+
+
+@strawberry.input
+class SignupInput(AccountInput):
+    is_admin: strawberry.Private[bool] = False
+    role: strawberry.Private[str] = "user"
+
+
+@strawberry.type
+class Query:
+    account: PublicAccount
+    derived: DerivedAccount
+
+    @strawberry.field
+    def signup(self, input: SignupInput) -> bool:
+        return input.is_admin
+
+
+def test_inherited_fields_re_declared_as_private_are_hidden():
+    fields = PublicAccount.__strawberry_definition__.fields
+
+    assert [field.python_name for field in fields] == ["name"]
+
+    schema = strawberry.Schema(query=Query)
+
+    expected = """
+    type DerivedAccount {
+      name: String!
+      nickname: String!
+    }
+
+    type PublicAccount {
+      name: String!
+    }
+
+    type Query {
+      account: PublicAccount!
+      derived: DerivedAccount!
+      signup(input: SignupInput!): Boolean!
+    }
+
+    input SignupInput {
+      name: String!
+    }
+    """
+
+    assert str(schema) == textwrap.dedent(expected).strip()
+
+
+def test_plain_annotations_cannot_override_guarded_fields():
+    with pytest.raises(GuardedFieldOverrideError, match="Field `email` on type"):
+
+        @strawberry.type
+        class Company(Account):
+            email: str
+
+
+def test_annotations_that_cannot_be_evaluated_yet_can_override_fields():
+    @strawberry.type
+    class Company(Account):
+        name: DefinedLater  # type: ignore[assignment]  # noqa: F821
+
+    [field] = [
+        field
+        for field in Company.__strawberry_definition__.fields
+        if field.python_name == "name"
+    ]
+
+    assert field.type_annotation is not None
+    assert field.type_annotation.raw_annotation == "DefinedLater"

@@ -44,6 +44,31 @@ The `Private[...]` type lets Strawberry know that this field is not a GraphQL
 field. "value" is a regular field on the class, but it is not exposed on the
 GraphQL API.
 
+A field inherited from a parent type can be hidden the same way, by declaring it
+again as `strawberry.Private`. The field is then removed from the type, and from
+the types extending it, on object types as well as input types:
+
+```python
+@strawberry.type
+class Account:
+    name: str
+    api_key: str
+
+
+@strawberry.type
+class PublicAccount(Account):
+    api_key: strawberry.Private[str]
+```
+
+```graphql
+type PublicAccount {
+  name: String!
+}
+```
+
+A field an interface declares can't be hidden on a type implementing it, as the
+type would no longer implement the interface.
+
 ```python
 @strawberry.type
 class Query:

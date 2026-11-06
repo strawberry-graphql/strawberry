@@ -196,6 +196,18 @@ def _inherit_guards(
     field._replace_guards(permission_classes, extensions, extensions_declared_by)
 
 
+def _evaluate_annotation(annotation: str, namespace: dict[str, Any]) -> object:
+    """Evaluate a string annotation, returning it as it is when it can't be yet.
+
+    It can name a type that is defined later, which is found when the type of
+    the field is resolved.
+    """
+    try:
+        return StrawberryAnnotation(annotation, namespace=namespace).evaluate()
+    except Exception:  # noqa: BLE001
+        return annotation
+
+
 def _get_fields(
     cls: type[Any],
     original_type_annotations: dict[str, type[Any]],
@@ -286,9 +298,16 @@ def _get_fields(
             pass
         elif id(field) not in declared_on:
             # a field the type declares, which can override inherited ones. A
-            # `strawberry.Private` annotation isn't published, so the type keeps
-            # the inherited field as it is
-            if isinstance(field, StrawberryField) or not is_private(field.type):
+            # `strawberry.Private` annotation hides the inherited field instead,
+            # see below
+            annotation = field.type
+            if isinstance(annotation, str) and declarations:
+                origin = origins.get(field.name, cls)
+                annotation = _evaluate_annotation(
+                    annotation, sys.modules[origin.__module__].__dict__
+                )
+
+            if isinstance(field, StrawberryField) or not is_private(annotation):
                 _inherit_guards(
                     field if isinstance(field, StrawberryField) else None,
                     field.name,
@@ -361,12 +380,21 @@ def _get_fields(
 
         # Create a StrawberryField for fields that didn't use strawberry.field
         else:
-            # Only ignore Private fields that weren't defined using StrawberryFields
-            if is_private(field.type):
-                continue
-
             origin = origins.get(field.name, cls)
             module = sys.modules[origin.__module__]
+            annotation = field.type
+
+            # with `from __future__ import annotations` the annotation is a string,
+            # which has to be evaluated to tell how it re-declares an inherited field
+            if isinstance(annotation, str) and field.name in fields:
+                annotation = _evaluate_annotation(annotation, module.__dict__)
+
+            # Only ignore Private fields that weren't defined using StrawberryFields
+            if is_private(annotation):
+                # the private field may hide a field inherited from a parent
+                # type, which must not stay in the schema
+                fields.pop(field.name, None)
+                continue
 
             field = StrawberryField(  # noqa: PLW2901
                 python_name=field.name,
