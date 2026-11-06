@@ -5,6 +5,7 @@ field typed as a union or an interface returns one, Strawberry compares the
 values of its generic fields with the type arguments of each specialization.
 """
 
+import abc
 import dataclasses
 from typing import Any, Generic, TypeVar
 
@@ -312,3 +313,210 @@ def test_cast_values_decide_the_type():
 
     assert not result.errors
     assert result.data == {"hit": {"__typename": "MemoHit"}}
+
+
+def test_values_cast_to_a_type_implementing_an_interface_decide_the_type():
+    @dataclasses.dataclass
+    class Row:
+        id: int
+
+    @strawberry.interface
+    class Node:
+        id: int
+
+    @strawberry.type
+    class Page(Node):
+        pass
+
+    @strawberry.type
+    class Hit(Generic[T]):
+        item: T
+
+    @strawberry.type
+    class Query:
+        @strawberry.field
+        def hit(self) -> Hit[Node] | Hit[Memo]:
+            return Hit(item=strawberry.cast(Page, Row(id=1)))
+
+        @strawberry.field
+        def exact(self) -> Hit[Node] | Hit[Page]:
+            return Hit(item=strawberry.cast(Page, Row(id=1)))
+
+    schema = strawberry.Schema(query=Query, types=[Page])
+
+    result = schema.execute_sync(
+        """{
+            hit { __typename ... on NodeHit { item { __typename id } } }
+            exact { __typename }
+        }"""
+    )
+
+    assert not result.errors
+    assert result.data == {
+        "hit": {"__typename": "NodeHit", "item": {"__typename": "Page", "id": 1}},
+        "exact": {"__typename": "PageHit"},
+    }
+
+
+@strawberry.type
+class Draft(Article):
+    body: str = strawberry.field(permission_classes=[AlwaysDeny])
+
+
+@strawberry.type
+class FinalDraft(Draft):
+    pass
+
+
+@pytest.mark.parametrize("field", ["union", "reversedUnion", "interface"])
+def test_exact_type_argument_wins_over_a_subclass(field: str):
+    @strawberry.type
+    class Hit(Result, Generic[T]):
+        item: T
+
+    @strawberry.type
+    class Query:
+        @strawberry.field
+        def union(self) -> Hit[Article] | Hit[Draft]:
+            return Hit(item=Draft(body="secret"))
+
+        @strawberry.field
+        def reversed_union(self) -> Hit[Draft] | Hit[Article]:
+            return Hit(item=Draft(body="secret"))
+
+        @strawberry.field
+        def interface(self) -> Result:
+            return Hit(item=Draft(body="secret"))
+
+    schema = strawberry.Schema(query=Query, types=[Hit[Article], Hit[Draft]])
+
+    result = schema.execute_sync(
+        f"""{{
+            {field} {{
+                __typename
+                ... on ArticleHit {{ item {{ body }} }}
+                ... on DraftHit {{ item {{ body }} }}
+            }}
+        }}"""
+    )
+
+    assert result.data is None
+    assert result.errors is not None
+    assert result.errors[0].message == "Not authorized"
+    assert "secret" not in str(result)
+
+
+def test_closest_specialization_wins():
+    @strawberry.type
+    class Hit(Generic[T]):
+        item: T
+
+    @strawberry.type
+    class Query:
+        @strawberry.field
+        def hit(self) -> Hit[Article] | Hit[Draft]:
+            return Hit(item=FinalDraft(body="secret"))
+
+    schema = strawberry.Schema(query=Query)
+
+    result = schema.execute_sync("{ hit { __typename } }")
+
+    assert not result.errors
+    assert result.data == {"hit": {"__typename": "DraftHit"}}
+
+
+def test_subclass_without_a_specialization_resolves_to_its_parents():
+    @strawberry.type
+    class Hit(Generic[T]):
+        item: T
+
+    @strawberry.type
+    class Query:
+        @strawberry.field
+        def hit(self) -> Hit[Article] | Hit[User]:
+            return Hit(item=Draft(body="secret"))
+
+    schema = strawberry.Schema(query=Query)
+
+    result = schema.execute_sync("{ hit { __typename } }")
+
+    assert not result.errors
+    assert result.data == {"hit": {"__typename": "ArticleHit"}}
+
+
+def test_specializations_outside_the_union_do_not_win():
+    @strawberry.type
+    class Hit(Generic[T]):
+        item: T
+
+    @strawberry.type
+    class Query:
+        @strawberry.field
+        def hit(self) -> Hit[Article] | Hit[User]:
+            return Hit(item=Draft(body="secret"))
+
+        @strawberry.field
+        def draft_hit(self) -> Hit[Draft]:
+            return Hit(item=Draft(body="secret"))
+
+    schema = strawberry.Schema(query=Query)
+
+    result = schema.execute_sync("{ hit { __typename } }")
+
+    assert not result.errors
+    assert result.data == {"hit": {"__typename": "ArticleHit"}}
+
+
+def test_exact_scalar_type_argument_wins_over_a_subclass():
+    @strawberry.type
+    class Edge(Generic[T]):
+        node: T
+
+    @strawberry.type
+    class Query:
+        @strawberry.field
+        def edge(self) -> Edge[int] | Edge[bool]:
+            return Edge(node=True)
+
+    schema = strawberry.Schema(query=Query)
+
+    result = schema.execute_sync("{ edge { __typename ... on BoolEdge { node } } }")
+
+    assert not result.errors
+    assert result.data == {"edge": {"__typename": "BoolEdge", "node": True}}
+
+
+def test_virtual_subclasses_resolve_to_their_own_specialization():
+    @strawberry.type
+    class Shape(abc.ABC):
+        name: str
+
+    @strawberry.type
+    class Square:
+        name: str
+
+    Shape.register(Square)
+
+    @strawberry.type
+    class Hit(Generic[T]):
+        item: T
+
+    @strawberry.type
+    class Query:
+        @strawberry.field
+        def hit(self) -> Hit[Shape] | Hit[Square]:
+            return Hit(item=Square(name="square"))
+
+        @strawberry.field
+        def shape_hit(self) -> Hit[Shape] | Hit[User]:
+            return Hit(item=Square(name="square"))
+
+    schema = strawberry.Schema(query=Query)
+
+    result = schema.execute_sync("{ hit { __typename } shapeHit { __typename } }")
+
+    assert not result.errors
+    assert result.data == {
+        "hit": {"__typename": "SquareHit"},
+        "shapeHit": {"__typename": "ShapeHit"},
+    }

@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import itertools
 import sys
-from itertools import chain
 from typing import (
     TYPE_CHECKING,
     Annotated,
@@ -23,9 +22,9 @@ from strawberry.exceptions import (
 )
 from strawberry.exceptions.handler import should_use_rich_exceptions
 from strawberry.types.base import (
-    StrawberryObjectDefinition,
     StrawberryOptional,
     StrawberryType,
+    get_implemented_type,
     has_object_definition,
 )
 from strawberry.types.cast import get_cast_type_name
@@ -205,24 +204,17 @@ class StrawberryUnion(StrawberryType):
                 # Couldn't resolve using `is_type_of`
                 raise WrongReturnTypeForUnion(info.field_name, str(type(root)))
 
-            return_type: GraphQLType | None
+            # Find the concrete type that implements the type, the closest one
+            # when the object matches several specializations of a generic type.
+            # We prioritise checking types named in the Union in case a nested
+            # generic object matches against more than one type.
+            concrete_type = get_implemented_type(
+                root, (type_map[x.name] for x in type_.types)
+            ) or get_implemented_type(root, type_map.values())
 
-            # Iterate over all of our known types and find the first concrete
-            # type that implements the type. We prioritise checking types named in the
-            # Union in case a nested generic object matches against more than one type.
-            concrete_types_for_union = (type_map[x.name] for x in type_.types)
-
-            for possible_concrete_type in chain(
-                concrete_types_for_union, type_map.values()
-            ):
-                possible_type = possible_concrete_type.definition
-                if not isinstance(possible_type, StrawberryObjectDefinition):
-                    continue
-                if possible_type.is_implemented_by(root):
-                    return_type = possible_concrete_type.implementation
-                    break
-            else:
-                return_type = None
+            return_type: GraphQLType | None = (
+                concrete_type.implementation if concrete_type is not None else None
+            )
 
             # If we couldn't resolve from type matching, try using is_type_of
             if return_type is None:

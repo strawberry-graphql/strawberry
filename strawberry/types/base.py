@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import dataclasses
+import math
 from abc import ABC, abstractmethod
 from typing import (
     TYPE_CHECKING,
@@ -26,10 +27,11 @@ from strawberry.utils.typing import is_concrete_generic
 from strawberry.utils.typing import is_generic as is_type_generic
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Mapping, Sequence
+    from collections.abc import Callable, Iterable, Mapping, Sequence
 
     from graphql import GraphQLAbstractType, GraphQLResolveInfo
 
+    from strawberry.schema.types.concrete_type import ConcreteType
     from strawberry.types.arguments import InputContext
     from strawberry.types.field import StrawberryField
 
@@ -295,14 +297,31 @@ def check_is_not_undecorated_subclass(type_: object) -> None:
     raise UndecoratedSubclassError(type_, definition.origin, definition)
 
 
-def _matches_type_argument(
-    expected: StrawberryType | type, value: object
-) -> bool | None:
-    """Whether `value` is of the type `expected`, the type argument of a specialization.
+NO_MATCH = math.inf
+"""The distance of a value to a type it definitely doesn't belong to."""
 
-    Returns `None` when the value says nothing about its type: `None`, an
-    empty list, or a value of a type the comparison can't check, like a
-    custom scalar.
+
+def _subclass_distance(cls: type, base: type) -> int:
+    """How far `base` is from `cls` in its MRO, 0 when they're the same class.
+
+    A virtual subclass, registered on an ABC, is further than any real base.
+    """
+    try:
+        return cls.__mro__.index(base)
+    except ValueError:
+        return len(cls.__mro__)
+
+
+def _type_argument_distance(
+    expected: StrawberryType | type, value: object
+) -> float | None:
+    """How far `value` is from `expected`, the type argument of a specialization.
+
+    It's 0 when the value is exactly of that type, grows with the number of
+    classes between its class and the type, and is `NO_MATCH` when the value
+    belongs to another type. It's `None` when the value says nothing about
+    its type: `None`, an empty list, or a value of a type the comparison
+    can't check, like a custom scalar.
     """
     # these modules import this one
     from strawberry.types.cast import get_strawberry_type_cast
@@ -316,7 +335,7 @@ def _matches_type_argument(
         if value is None:
             return None
 
-        return _matches_type_argument(expected.of_type, value)
+        return _type_argument_distance(expected.of_type, value)
 
     if isinstance(expected, StrawberryList):
         # an iterator can't be looked at without consuming it
@@ -325,26 +344,28 @@ def _matches_type_argument(
 
         # the first item that says something decides, like a single value does
         for item in value:
-            if (result := _matches_type_argument(expected.of_type, item)) is not None:
-                return result
+            if (
+                distance := _type_argument_distance(expected.of_type, item)
+            ) is not None:
+                return distance
 
         return None
 
     if isinstance(expected, StrawberryUnion):
-        results = [_matches_type_argument(type_, value) for type_ in expected.types]
+        distances = [_type_argument_distance(type_, value) for type_ in expected.types]
 
-        if any(result is True for result in results):
-            return True
+        if all(distance is None for distance in distances):
+            return None
 
-        return False if all(result is False for result in results) else None
+        return min(distance for distance in distances if distance is not None)
 
     if isinstance(expected, StrawberryEnumDefinition):
         value_type = type(value)
 
         if has_enum_definition(value_type):
-            return value_type.__strawberry_definition__ is expected
+            return 0 if value_type.__strawberry_definition__ is expected else NO_MATCH
 
-        return False
+        return NO_MATCH
 
     if has_object_definition(expected):
         definition = expected.__strawberry_definition__
@@ -352,25 +373,79 @@ def _matches_type_argument(
         # objects cast with `strawberry.cast` belong to the type they're cast
         # to, or to a specialization of it when it's a generic type
         if (type_cast := get_strawberry_type_cast(value)) is not None:
-            return type_cast is definition.origin or (
+            if type_cast is definition.origin or (
                 definition.concrete_of is not None
                 and type_cast is definition.concrete_of.origin
-            )
+            ):
+                return 0
+
+            # an object cast to a type implementing the interface is one of
+            # its values, like an instance of that type. Object types only
+            # accept the objects cast to them, as their `is_type_of` does
+            if (
+                definition.is_interface
+                and isinstance(type_cast, type)
+                and issubclass(type_cast, definition.origin)
+            ):
+                return _subclass_distance(type_cast, definition.origin)
+
+            return NO_MATCH
 
         # e.g. an ORM object, which can't be told apart from another type's
         if not has_object_definition(value):
-            return False
+            return NO_MATCH
 
         if definition.concrete_of is not None:
-            return definition.is_implemented_by(value)
+            distance = definition.get_implementation_distance(value)
 
-        return isinstance(value, definition.origin)
+            return NO_MATCH if distance is None else distance
+
+        if not isinstance(value, definition.origin):
+            return NO_MATCH
+
+        return _subclass_distance(type(value), definition.origin)
 
     if isinstance(expected, type):
-        return isinstance(value, expected)
+        if not isinstance(value, expected):
+            return NO_MATCH
+
+        return _subclass_distance(type(value), expected)
 
     # e.g. a custom scalar, or a `NewType` like `strawberry.ID`
     return None
+
+
+def get_implemented_type(
+    root: Any, candidates: Iterable[ConcreteType]
+) -> ConcreteType | None:
+    """Return the type in `candidates` that `root`, a Strawberry object, is of.
+
+    When several specializations of a generic type match, like `Hit[Article]`
+    and `Hit[Draft]` for an object holding a `Draft(Article)`, the closest one
+    wins, so a type argument is matched exactly before its subclasses are. The
+    first of equally close candidates wins.
+    """
+    best: ConcreteType | None = None
+    best_distance: int | None = None
+
+    for candidate in candidates:
+        definition = candidate.definition
+
+        if not isinstance(definition, StrawberryObjectDefinition):
+            continue
+
+        distance = definition.get_implementation_distance(root)
+
+        if distance is None:
+            continue
+
+        if distance == 0:
+            return candidate
+
+        if best_distance is None or distance < best_distance:
+            best, best_distance = candidate, distance
+
+    return best
 
 
 @dataclasses.dataclass(eq=False)
@@ -579,6 +654,19 @@ class StrawberryObjectDefinition(StrawberryType):
         type the comparison can't check, like a custom scalar, says nothing,
         and fields with a resolver aren't looked at, as they hold no value.
         """
+        return self.get_implementation_distance(root) is not None
+
+    def get_implementation_distance(
+        self, root: type[WithStrawberryObjectDefinition]
+    ) -> int | None:
+        """How far `root`, an instance of a Strawberry type, is from this type.
+
+        It's `None` when `root` isn't of this type (see `is_implemented_by`),
+        0 when it is exactly, and, for a specialization of a generic type,
+        the number of classes between the values of its generic fields and the
+        type arguments, so that `Hit[Draft]` is closer than `Hit[Article]` to
+        an object holding a `Draft(Article)`.
+        """
         # TODO: Support dicts
         if isinstance(root, dict):
             raise NotImplementedError
@@ -587,11 +675,13 @@ class StrawberryObjectDefinition(StrawberryType):
 
         if type_definition is self:
             # No generics involved. Exact type match
-            return True
+            return 0
 
         if type_definition is not self.concrete_of:
             # Either completely different type, or concrete type of a different generic
-            return False
+            return None
+
+        distance = 0
 
         # the fields of this specialization have the type arguments in place of
         # the type parameters, in the same order as the fields of the generic type
@@ -605,12 +695,16 @@ class StrawberryObjectDefinition(StrawberryType):
                 continue
 
             value = getattr(root, generic_field.python_name)
+            field_distance = _type_argument_distance(field.type, value)
 
-            if _matches_type_argument(field.type, value) is False:
-                return False
+            if field_distance == NO_MATCH:
+                return None
+
+            if field_distance is not None:
+                distance += int(field_distance)
 
         # No field holds a value of another type. This is a match
-        return True
+        return distance
 
     @property
     def is_one_of(self) -> bool:
@@ -631,6 +725,7 @@ __all__ = [
     "StrawberryTypeVar",
     "WithStrawberryObjectDefinition",
     "check_is_not_undecorated_subclass",
+    "get_implemented_type",
     "get_object_definition",
     "has_object_definition",
 ]

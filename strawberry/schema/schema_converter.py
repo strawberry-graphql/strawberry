@@ -34,7 +34,6 @@ from graphql import (
     GraphQLNonNull,
     GraphQLObjectType,
     GraphQLScalarType,
-    GraphQLType,
     GraphQLUnionType,
     Undefined,
     ValueNode,
@@ -72,6 +71,7 @@ from strawberry.types.base import (
     StrawberryOptional,
     StrawberryType,
     check_is_not_undecorated_subclass,
+    get_implemented_type,
     get_object_definition,
     has_object_definition,
 )
@@ -975,21 +975,10 @@ class GraphQLCoreConverter:
                     # all the types in the schema, but we should probably
                     # optimize this
 
-                    return_type: GraphQLType | None = None
+                    concrete_type = get_implemented_type(obj, self.type_map.values())
 
-                    for possible_concrete_type in self.type_map.values():
-                        possible_type = possible_concrete_type.definition
-
-                        if not isinstance(
-                            possible_type, StrawberryObjectDefinition
-                        ):  # pragma: no cover
-                            continue
-
-                        if possible_type.is_implemented_by(obj):
-                            return_type = possible_concrete_type.implementation
-                            break
-
-                    if return_type:
+                    if concrete_type is not None:
+                        return_type = concrete_type.implementation
                         assert isinstance(return_type, GraphQLNamedType)
 
                         return return_type.name
