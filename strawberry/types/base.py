@@ -17,6 +17,7 @@ from typing import (
 )
 from typing_extensions import Protocol
 
+from strawberry.types.lazy_type import LazyType
 from strawberry.utils.inspect import (
     get_generic_arguments,
     get_specialized_type_var_map,
@@ -294,6 +295,84 @@ def check_is_not_undecorated_subclass(type_: object) -> None:
     raise UndecoratedSubclassError(type_, definition.origin, definition)
 
 
+def _matches_type_argument(
+    expected: StrawberryType | type, value: object
+) -> bool | None:
+    """Whether `value` is of the type `expected`, the type argument of a specialization.
+
+    Returns `None` when the value says nothing about its type: `None`, an
+    empty list, or a value of a type the comparison can't check, like a
+    custom scalar.
+    """
+    # these modules import this one
+    from strawberry.types.cast import get_strawberry_type_cast
+    from strawberry.types.enum import StrawberryEnumDefinition, has_enum_definition
+    from strawberry.types.union import StrawberryUnion
+
+    if isinstance(expected, LazyType):
+        expected = expected.resolve_type()
+
+    if isinstance(expected, StrawberryOptional):
+        if value is None:
+            return None
+
+        return _matches_type_argument(expected.of_type, value)
+
+    if isinstance(expected, StrawberryList):
+        # an iterator can't be looked at without consuming it
+        if not isinstance(value, (list, tuple)):
+            return None
+
+        # the first item that says something decides, like a single value does
+        for item in value:
+            if (result := _matches_type_argument(expected.of_type, item)) is not None:
+                return result
+
+        return None
+
+    if isinstance(expected, StrawberryUnion):
+        results = [_matches_type_argument(type_, value) for type_ in expected.types]
+
+        if any(result is True for result in results):
+            return True
+
+        return False if all(result is False for result in results) else None
+
+    if isinstance(expected, StrawberryEnumDefinition):
+        value_type = type(value)
+
+        if has_enum_definition(value_type):
+            return value_type.__strawberry_definition__ is expected
+
+        return False
+
+    if has_object_definition(expected):
+        definition = expected.__strawberry_definition__
+
+        # objects cast with `strawberry.cast` belong to the type they're cast
+        # to, or to a specialization of it when it's a generic type
+        if (type_cast := get_strawberry_type_cast(value)) is not None:
+            return type_cast is definition.origin or (
+                definition.concrete_of is not None
+                and type_cast is definition.concrete_of.origin
+            )
+
+        # e.g. an ORM object, which can't be told apart from another type's
+        if not has_object_definition(value):
+            return False
+
+        if definition.concrete_of is not None:
+            return definition.is_implemented_by(value)
+
+        return isinstance(value, definition.origin)
+
+    if isinstance(expected, type):
+        return isinstance(value, expected)
+
+    # e.g. a custom scalar, or a `NewType` like `strawberry.ID`
+    return None
+
+
 @dataclasses.dataclass(eq=False)
 class StrawberryObjectDefinition(StrawberryType):
     """Encapsulates definitions for Input / Object / interface GraphQL Types.
@@ -491,6 +570,15 @@ class StrawberryObjectDefinition(StrawberryType):
         return type_params
 
     def is_implemented_by(self, root: type[WithStrawberryObjectDefinition]) -> bool:
+        """Whether `root`, an instance of a Strawberry type, is of this type.
+
+        For a specialization of a generic type, like `Edge[User]`, the values
+        of the generic fields of `root` are compared with the type arguments.
+        The object is rejected only when one of them definitely belongs to
+        another type: a field holding `None`, an empty list, or a value of a
+        type the comparison can't check, like a custom scalar, says nothing,
+        and fields with a resolver aren't looked at, as they hold no value.
+        """
         # TODO: Support dicts
         if isinstance(root, dict):
             raise NotImplementedError
@@ -505,76 +593,23 @@ class StrawberryObjectDefinition(StrawberryType):
             # Either completely different type, or concrete type of a different generic
             return False
 
-        # Check the mapping of all fields' TypeVars
-        for field in type_definition.fields:
-            if not field.is_graphql_generic:
-                continue
-
-            value = getattr(root, field.name)
-            generic_field_type = field.type
-
-            while isinstance(generic_field_type, StrawberryList):
-                generic_field_type = generic_field_type.of_type
-
-                assert isinstance(value, (list, tuple))
-
-                if len(value) == 0:
-                    # We can't infer the type of an empty list, so we just
-                    # return the first one we find
-                    return True
-
-                value = value[0]
-
-            if isinstance(generic_field_type, StrawberryTypeVar):
-                type_var = generic_field_type.type_var
-            # TODO: I don't think we support nested types properly
-            # if there's a union that has two nested types that
-            # are have the same field with different types, we might
-            # not be able to differentiate them
-            else:
-                continue
-
-            # For each TypeVar found, get the expected type from the copy's type map
-            expected_concrete_type = self.type_var_map.get(type_var.__name__)
-
-            # this shouldn't happen, but we do a defensive check just in case
-            if expected_concrete_type is None:
-                continue
-
-            # Check if the expected type matches the type found on the type_map
-            from strawberry.types.enum import (
-                StrawberryEnumDefinition,
-                has_enum_definition,
-            )
-
-            real_concrete_type: type | StrawberryEnumDefinition = type(value)
-
-            # TODO: uniform type var map, at the moment we map object types
-            # to their class (not to TypeDefinition) while we map enum to
-            # the StrawberryEnumDefinition class. This is why we do this check here:
-
-            if has_enum_definition(real_concrete_type):
-                real_concrete_type = real_concrete_type.__strawberry_definition__
-
+        # the fields of this specialization have the type arguments in place of
+        # the type parameters, in the same order as the fields of the generic type
+        for generic_field, field in zip(
+            type_definition.fields, self.fields, strict=True
+        ):
             if (
-                isinstance(expected_concrete_type, type)
-                and isinstance(real_concrete_type, type)
-                and issubclass(real_concrete_type, expected_concrete_type)
+                not generic_field.is_graphql_generic
+                or generic_field.base_resolver is not None
             ):
-                return True
+                continue
 
-            from strawberry.types.union import StrawberryUnion
+            value = getattr(root, generic_field.python_name)
 
-            if (
-                isinstance(expected_concrete_type, StrawberryUnion)
-                and real_concrete_type in expected_concrete_type.types
-            ):
-                return True
-
-            if real_concrete_type is not expected_concrete_type:
+            if _matches_type_argument(field.type, value) is False:
                 return False
 
-        # All field mappings succeeded. This is a match
+        # No field holds a value of another type. This is a match
         return True
 
     @property
