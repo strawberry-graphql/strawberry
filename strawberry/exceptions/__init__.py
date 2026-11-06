@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING, Any
 from graphql import GraphQLError
 
 from .conflicting_arguments import ConflictingArgumentsError
+from .conflicting_inherited_fields import ConflictingInheritedFieldsError
 from .duplicated_type_name import DuplicatedTypeName
 from .exception import StrawberryException, UnableToFindExceptionSource
 from .guarded_field_override import GuardedFieldOverrideError
@@ -266,6 +267,7 @@ class PermissionReturnedNonBooleanError(Exception):
 __all__ = [
     "AmbiguousCastError",
     "ConflictingArgumentsError",
+    "ConflictingInheritedFieldsError",
     "DuplicatedTypeName",
     "FieldWithResolverAndDefaultFactoryError",
     "FieldWithResolverAndDefaultValueError",
