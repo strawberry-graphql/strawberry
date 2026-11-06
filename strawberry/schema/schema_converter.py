@@ -6,7 +6,9 @@ import inspect
 import sys
 import typing
 from collections.abc import Mapping
+from enum import Enum
 from functools import partial, reduce
+from types import FunctionType
 from typing import (
     TYPE_CHECKING,
     Annotated,
@@ -53,7 +55,11 @@ from strawberry.exceptions import (
     StrawberryInputCoercionError,
     UnresolvedFieldTypeError,
 )
-from strawberry.extensions.field_extension import build_field_extension_resolvers
+from strawberry.extensions.field_extension import (
+    FieldExtension,
+    build_field_extension_resolvers,
+)
+from strawberry.permission import BasePermission, PermissionExtension
 from strawberry.relay.types import GlobalID
 from strawberry.schema.exception_handlers import (
     get_error_type,
@@ -65,6 +71,7 @@ from strawberry.schema.types.scalar import (
 )
 from strawberry.types.arguments import StrawberryArgument, convert_arguments
 from strawberry.types.base import (
+    StrawberryContainer,
     StrawberryList,
     StrawberryMaybe,
     StrawberryObjectDefinition,
@@ -82,7 +89,7 @@ from strawberry.types.field import UNRESOLVED
 from strawberry.types.lazy_type import LazyType
 from strawberry.types.maybe import Some
 from strawberry.types.private import is_private
-from strawberry.types.scalar import ScalarWrapper, scalar
+from strawberry.types.scalar import ScalarDefinition, ScalarWrapper, scalar
 from strawberry.types.union import StrawberryUnion
 from strawberry.types.unset import UNSET
 from strawberry.utils.await_maybe import await_maybe
@@ -109,10 +116,12 @@ if TYPE_CHECKING:
     from strawberry.types.field import StrawberryField
     from strawberry.types.fields.resolver import StrawberryResolver
     from strawberry.types.info import Info
-    from strawberry.types.scalar import ScalarDefinition
 
 
 UNHANDLED = object()
+
+# `Py_TPFLAGS_HEAPTYPE`, set on the classes created by a `class` statement
+_HEAP_TYPE = 1 << 9
 
 
 def resolve_lazy_type(type_: object) -> object:
@@ -141,6 +150,273 @@ def is_same_type(left: object, right: object) -> bool:
     return is_same_type_definition(left_definition, right_definition)
 
 
+def _get_type_signature(type_: object) -> object:
+    """A representation of a field's type that survives reimports.
+
+    Types are described by their names rather than compared as objects, as
+    a reimported module creates new class objects for the same types.
+    """
+    type_ = resolve_lazy_type(type_)
+
+    if isinstance(type_, LazyType):
+        type_ = type_.resolve_type()
+
+    if isinstance(type_, StrawberryContainer):
+        return (type(type_).__name__, _get_type_signature(type_.of_type))
+
+    if isinstance(type_, StrawberryUnion):
+        return (
+            "union",
+            type_.graphql_name,
+            tuple(_get_type_signature(member) for member in type_.types),
+        )
+
+    if isinstance(type_, StrawberryEnumDefinition):
+        return ("enum", type_.name, tuple(value.name for value in type_.values))
+
+    if isinstance(type_, ScalarWrapper):
+        type_ = type_._scalar_definition
+
+    if isinstance(type_, ScalarDefinition):
+        return ("scalar", type_.name)
+
+    if (definition := get_object_definition(type_)) is not None:
+        return (
+            "object",
+            definition.origin.__module__,
+            definition.origin.__qualname__,
+            tuple(
+                _get_type_signature(argument)
+                for argument in definition.type_var_map.values()
+            ),
+        )
+
+    return (
+        getattr(type_, "__module__", None),
+        getattr(type_, "__qualname__", None) or repr(type_),
+    )
+
+
+def _is_same_default(first: object, second: object) -> bool:
+    """Whether two default values are the same, even from reimported modules.
+
+    Enum members and instances of reimported classes don't compare equal to
+    the originals, so they're compared by name and field by field.
+    """
+    if first is second:
+        return True
+
+    if _get_type_signature(type(first)) != _get_type_signature(type(second)):
+        return False
+
+    if isinstance(first, type):
+        return _get_type_signature(first) == _get_type_signature(second)
+
+    if isinstance(first, FunctionType):
+        assert isinstance(second, FunctionType)
+        return first.__code__ == second.__code__
+
+    if isinstance(first, Enum):
+        return first.name == second.name  # type: ignore[attr-defined]
+
+    if dataclasses.is_dataclass(first) and not isinstance(first, type):
+        return all(
+            _is_same_default(getattr(first, field.name), getattr(second, field.name))
+            for field in dataclasses.fields(first)
+        )
+
+    if isinstance(first, (list, tuple)):
+        assert isinstance(second, (list, tuple))
+        return len(first) == len(second) and all(
+            _is_same_default(a, b) for a, b in zip(first, second, strict=True)
+        )
+
+    if isinstance(first, dict):
+        assert isinstance(second, dict)
+        return first.keys() == second.keys() and all(
+            _is_same_default(value, second[key]) for key, value in first.items()
+        )
+
+    try:
+        if first == second:
+            return True
+    except Exception:  # noqa: BLE001
+        return False
+
+    # instances of a class that doesn't define `__eq__` are only equal to
+    # themselves, and each type gets its own from a `default_factory`
+    if _keeps_state_in_dict(type(first)) and _keeps_state_in_dict(type(second)):
+        return _is_same_default(vars(first), vars(second))
+
+    return False
+
+
+def _keeps_state_in_dict(cls: type) -> bool:
+    """Whether the `__dict__` of the instances of `cls` says all they hold.
+
+    It does for classes written in Python that don't use `__slots__` and
+    leave `__eq__` to `object`, unlike built-in ones, like `functools.partial`,
+    which keep their values elsewhere.
+    """
+    return cls.__eq__ is object.__eq__ and all(
+        base is object
+        or (base.__flags__ & _HEAP_TYPE and "__slots__" not in vars(base))
+        for base in cls.__mro__
+    )
+
+
+def _is_same_function(first: object, second: object) -> bool:
+    """Whether two functions run the same code over the same values.
+
+    The functions of a reimported module are new objects with equal code, and
+    the ones a function creates on every call, like the resolvers of the types
+    it returns, share their code but can close over different values.
+    """
+    # static and class methods, as they're declared or bound to a type
+    first = getattr(first, "__func__", first)
+    second = getattr(second, "__func__", second)
+
+    if first is second:
+        return True
+
+    if not isinstance(first, FunctionType) or not isinstance(second, FunctionType):
+        return _is_same_default(first, second)
+
+    return (
+        first.__code__ == second.__code__
+        and _is_same_default(first.__defaults__, second.__defaults__)
+        and _is_same_default(first.__kwdefaults__, second.__kwdefaults__)
+        and _is_same_default(_get_closure(first), _get_closure(second))
+    )
+
+
+def _get_closure(function: FunctionType) -> list[object]:
+    """The values `function` closes over."""
+    values: list[object] = []
+
+    for cell in function.__closure__ or ():
+        try:
+            values.append(cell.cell_contents)
+        except ValueError:
+            # a name that isn't assigned yet
+            values.append(UNSET)
+
+    return values
+
+
+def _is_same_guard(first: object, second: object) -> bool:
+    """Whether two permissions or extensions guard a field in the same way.
+
+    They do when they have the same class and were set up with the same
+    values: `HasRole("viewer")` isn't `HasRole("admin")`. Only the values both
+    have are compared, as extensions can keep more of them once a schema
+    uses them, like what they cache or what `apply` finds on the field.
+    """
+    if isinstance(first, (list, tuple)):
+        return (
+            isinstance(second, (list, tuple))
+            and len(first) == len(second)
+            and all(_is_same_guard(a, b) for a, b in zip(first, second, strict=True))
+        )
+
+    if not isinstance(first, (BasePermission, FieldExtension)):
+        return _is_same_default(first, second)
+
+    if _get_type_signature(type(first)) != _get_type_signature(type(second)):
+        return False
+
+    first_state = getattr(first, "__dict__", None)
+    second_state = getattr(second, "__dict__", None)
+
+    if first_state is None or second_state is None:
+        return _is_same_default(first, second)
+
+    return all(
+        _is_same_guard(value, second_state[name])
+        for name, value in first_state.items()
+        if name in second_state
+    )
+
+
+def _get_declared_directives(field: StrawberryField) -> list[object]:
+    """The directives of `field`, without the ones its permissions add.
+
+    `PermissionExtension` adds them when the schema converts the field, so one
+    of two fields declared in the same way can have them and the other not.
+    They're compared with the extensions.
+    """
+    added = [
+        permission.schema_directive
+        for extension in field.extensions
+        if isinstance(extension, PermissionExtension) and extension.use_directives
+        for permission in extension.permissions
+    ]
+
+    return [
+        directive
+        for directive in field.directives
+        if not any(directive is added_directive for added_directive in added)
+    ]
+
+
+def _have_same_guards(first: StrawberryField, second: StrawberryField) -> bool:
+    """Whether two fields are guarded in the same way.
+
+    They are when they have the same permissions, extensions, directives and
+    resolver, so that serving one as the other changes nothing.
+    """
+    if (
+        [_get_type_signature(permission) for permission in first.permission_classes]
+        != [_get_type_signature(permission) for permission in second.permission_classes]
+        or not _is_same_guard(first.extensions, second.extensions)
+        or not _is_same_default(
+            _get_declared_directives(first), _get_declared_directives(second)
+        )
+    ):
+        return False
+
+    if first.base_resolver is None or second.base_resolver is None:
+        # an extension can give a field its resolver when the schema converts
+        # it, like the one of `relay.node()`, and only one of the two fields
+        # may have been converted
+        return first.base_resolver is second.base_resolver or bool(first.extensions)
+
+    return _is_same_function(
+        first.base_resolver.wrapped_func, second.base_resolver.wrapped_func
+    )
+
+
+def _have_same_fields(
+    first_type_definition: StrawberryObjectDefinition,
+    second_type_definition: StrawberryObjectDefinition,
+) -> bool:
+    """Whether two definitions have the same fields.
+
+    The fields have the same names, types and defaults, and are guarded in the
+    same way: merging a type whose field has permission classes into one whose
+    field has none would serve the field without them.
+    """
+    if len(first_type_definition.fields) != len(second_type_definition.fields):
+        return False
+
+    try:
+        return all(
+            first.python_name == second.python_name
+            and first.graphql_name == second.graphql_name
+            and _get_type_signature(first.type) == _get_type_signature(second.type)
+            and _is_same_default(first.default_value, second.default_value)
+            and _have_same_guards(first, second)
+            for first, second in zip(
+                first_type_definition.fields,
+                second_type_definition.fields,
+                strict=True,
+            )
+        )
+    except RecursionError:
+        # values referring to themselves can't be compared
+        return False
+
+
 def is_same_type_definition(
     first_type_definition: StrawberryObjectDefinition | StrawberryType,
     second_type_definition: StrawberryObjectDefinition | StrawberryType,
@@ -157,12 +433,18 @@ def is_same_type_definition(
     # When sys.modules is cleared (e.g. by test runners or Django reloaders)
     # and a module is reimported, Python creates brand-new class objects.
     # The identity check above fails, so fall back to comparing the
-    # fully-qualified class name which survives reimports.
+    # fully-qualified class name which survives reimports. The name alone
+    # isn't enough: classes created dynamically, by `InputMutationExtension`,
+    # `create_type` or inside a function, share it even when they're
+    # unrelated, so the fields have to be the same too. Otherwise the second
+    # type would silently be replaced by the first one, and its values
+    # validated against the wrong fields
     first_origin = first_type_definition.origin
     second_origin = second_type_definition.origin
     if (
         first_origin.__qualname__ == second_origin.__qualname__
         and first_origin.__module__ == second_origin.__module__
+        and _have_same_fields(first_type_definition, second_type_definition)
     ):
         return True
 

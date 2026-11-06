@@ -71,6 +71,22 @@ type Query {
 }
 ```
 
+## Mutations with the same name
+
+The input type is named after the mutation, so two input mutations with the same
+name, like a `delete` mutation on two namespace types, get input types with the
+same name. When their arguments are the same they share one input type. When
+they differ, Strawberry raises a `DuplicatedTypeName` error when the schema is
+built, instead of validating one mutation's input against the other's. Pass a
+`name` to one of the mutations to give it its own input type:
+
+```python
+@strawberry.type
+class UserMutations:
+    @strawberry.mutation(name="deleteUser", extensions=[InputMutationExtension()])
+    def delete(self, id: int) -> bool: ...
+```
+
 ## API reference:
 
 _No arguments_
