@@ -8,12 +8,23 @@ from strawberry.annotation import StrawberryAnnotation
 from strawberry.exceptions import (
     FieldWithResolverAndDefaultFactoryError,
     FieldWithResolverAndDefaultValueError,
+    GuardedFieldOverrideError,
     PrivateStrawberryFieldError,
 )
 from strawberry.types.base import has_object_definition
 from strawberry.types.field import StrawberryField
 from strawberry.types.private import is_private
 from strawberry.types.unset import UNSET
+
+
+def _has_guards(field: StrawberryField) -> bool:
+    """Whether the field has permission classes or extensions.
+
+    They decide who can read the field and what it returns. Directives don't:
+    they describe the field in the schema, like the ones of Apollo Federation,
+    so a plain annotation can replace a field that only has directives.
+    """
+    return bool(field.permission_classes or field.extensions)
 
 
 def _get_fields(
@@ -55,6 +66,8 @@ def _get_fields(
     (typically as a decorator).
     """
     fields: dict[str, StrawberryField] = {}
+    # the base each inherited field comes from
+    inherited_from: dict[str, type] = {}
 
     # before trying to find any fields, let's first add the fields defined in
     # parent classes, we do this by checking if parents have a type definition
@@ -67,6 +80,7 @@ def _get_fields(
 
             # Add base's fields to cls' fields
             fields = {**fields, **base_fields}
+            inherited_from.update(dict.fromkeys(base_fields, base))
 
     # Find the class the each field was originally defined on so we can use
     # that scope later when resolving the type, as it may have different names
@@ -136,6 +150,18 @@ def _get_fields(
             # Only ignore Private fields that weren't defined using StrawberryFields
             if is_private(field.type):
                 continue
+
+            # a plain annotation on the class replaces the field it overrides
+            # with one without permission classes or extensions, so overriding
+            # a field that has them needs an explicit `strawberry.field()`
+            if (
+                field.name in cls.__annotations__
+                and (inherited_field := fields.get(field.name)) is not None
+                and _has_guards(inherited_field)
+            ):
+                raise GuardedFieldOverrideError(
+                    field.name, cls, inherited_from=inherited_from[field.name]
+                )
 
             origin = origins.get(field.name, cls)
             module = sys.modules[origin.__module__]
