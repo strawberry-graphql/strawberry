@@ -32,7 +32,6 @@ from strawberry.types.base import get_object_definition
 from strawberry.types.cast import get_strawberry_type_cast
 from strawberry.types.field import StrawberryField
 from strawberry.types.object_type import _process_type, _wrap_dataclass
-from strawberry.types.private import is_private
 from strawberry.types.type_resolver import _get_fields
 
 if TYPE_CHECKING:
@@ -152,11 +151,15 @@ def type(
 
         existing_fields = getattr(cls, "__annotations__", {})
 
-        # Fields explicitly marked as Private should be excluded from pydantic
-        # field processing - they should be handled as private fields instead
-        private_field_names = {
-            name for name, type_ in existing_fields.items() if is_private(type_)
-        }
+        wrapped = _wrap_dataclass(cls)
+        private_fields = get_private_fields(wrapped)
+
+        # Fields explicitly marked as Private, on the class or on a parent type,
+        # should be excluded from pydantic field processing - they should be
+        # handled as private fields instead. The dataclass fields include the
+        # inherited ones, so `all_fields=True` on a subclass doesn't expose a
+        # field a parent hid
+        private_field_names = {field.name for field in private_fields}
 
         # Fields with explicit (non-auto) type annotations should use their
         # explicit type rather than auto-deriving from pydantic
@@ -202,10 +205,8 @@ def type(
             include_computed=include_computed,
         )
 
-        wrapped = _wrap_dataclass(cls)
         extra_strawberry_fields = _get_fields(wrapped, {}, is_input=is_input)
         extra_fields = cast("list[dataclasses.Field]", extra_strawberry_fields)
-        private_fields = get_private_fields(wrapped)
 
         extra_fields_dict = {field.name: field for field in extra_strawberry_fields}
 

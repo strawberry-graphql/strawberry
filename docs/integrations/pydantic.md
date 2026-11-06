@@ -1562,6 +1562,11 @@ class UserType:
     pass
 ```
 
+`all_fields=True` leaves out the fields marked with `strawberry.Private`, on the
+type itself and on the types it extends: a field a parent type hides stays
+hidden on a subclass using `all_fields=True`, unless the subclass declares it
+again, for example with `strawberry.auto`.
+
 ### Input types
 
 Input types are similar to types; we can create one by using the
