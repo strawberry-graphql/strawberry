@@ -54,10 +54,13 @@ class Contract(Versioned, Restricted):
     body: str = strawberry.field(permission_classes=[IsStaff])
 ```
 
-When the field doesn't need any of them, a plain annotation is enough:
+To publish the field without them on purpose, declare it with an empty
+`strawberry.field()`. A plain annotation like `body: str` isn't enough here, as
+it would drop the permission classes `Restricted` declares and raises
+[`GuardedFieldOverrideError`](./guarded-field-override.md):
 
 ```python
 @strawberry.type
 class Contract(Versioned, Restricted):
-    body: str
+    body: str = strawberry.field()
 ```
