@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import dataclasses
 import sys
-from functools import cached_property
 from typing import Any
 
 from strawberry.annotation import StrawberryAnnotation
@@ -29,122 +28,45 @@ def _has_guards(field: StrawberryField) -> bool:
     return bool(field.permission_classes or field.extensions)
 
 
-def _is_same_guard(first: object, second: object) -> bool:
-    """Whether two permissions or extensions guard a field in the same way.
+def _get_inherited_declarations(
+    cls: type[Any],
+) -> tuple[dict[str, list[tuple[type, dataclasses.Field]]], dict[int, type]]:
+    """The declarations of each field `cls` inherits that nothing overrides.
 
-    Each declaration of a field usually creates its own instances, so they're
-    the same when they have the same class and were set up with the same
-    values: `HasRole("viewer")` isn't `HasRole("admin")`. Instances whose
-    values can't be compared are only the same when they're equal.
+    For each field, this returns the declarations that no other inherited
+    declaration overrides, in MRO order, so the first one is the one Python
+    gives the class. It also returns the class declaring each inherited field,
+    by the id of the field.
     """
-    from strawberry.extensions import FieldExtension
-    from strawberry.permission import BasePermission
-
-    if first is second:
-        return True
-
-    if isinstance(first, (list, tuple)):
-        return (
-            isinstance(second, (list, tuple))
-            and len(first) == len(second)
-            and all(_is_same_guard(a, b) for a, b in zip(first, second, strict=True))
-        )
-
-    if type(first) is not type(second):
-        return False
-
-    # instances without a `__dict__`, like the ones of a class using
-    # `__slots__`, are compared like any other value
-    if isinstance(first, (BasePermission, FieldExtension)) and hasattr(
-        first, "__dict__"
-    ):
-        first_state, second_state = _get_state(first), _get_state(second)
-
-        return first_state.keys() == second_state.keys() and all(
-            _is_same_guard(value, second_state[name])
-            for name, value in first_state.items()
-        )
-
-    try:
-        return bool(first == second)
-    except Exception:  # noqa: BLE001
-        return False
-
-
-def _get_state(guard: object) -> dict[str, object]:
-    """The values an instance was set up with, without the ones it caches."""
-    return {
-        name: value
-        for name, value in vars(guard).items()
-        if not isinstance(getattr(type(guard), name, None), cached_property)
-    }
-
-
-def _have_same_guards(first: dataclasses.Field, second: dataclasses.Field) -> bool:
-    """Whether two declarations of a field are guarded in the same way.
-
-    They are when they have the same permissions, extensions and directives,
-    and both or neither have a resolver. Such declarations are
-    interchangeable, like the ones of a diamond's parents re-declaring a field
-    in the same way. Which resolver is used isn't compared: the schema and the
-    Python class pick the resolver of a diamond's parents in the same way.
-    """
-    if not isinstance(first, StrawberryField):
-        first = StrawberryField()
-
-    if not isinstance(second, StrawberryField):
-        second = StrawberryField()
-
-    return (
-        list(first.permission_classes) == list(second.permission_classes)
-        and _is_same_guard(first.extensions, second.extensions)
-        and list(first.directives) == list(second.directives)
-        and (first.base_resolver is None) == (second.base_resolver is None)
-    )
-
-
-def _check_inherited_fields_agree(cls: type[Any]) -> None:
-    """Fail when a field inherited through a diamond is declared in two ways.
-
-    Dataclasses copy the whole field table of each base, in reverse MRO
-    order, so with `class Contract(Versioned, Restricted)` the field of
-    `Document` that `Versioned` inherits is written after the one `Restricted`
-    declares, and wins. The first class in the MRO declaring the field is
-    `Restricted`, so when the two declarations have different guards, which
-    one the type gets depends on the order of its bases: the type has to
-    declare the field itself.
-    """
-    # the field dataclasses picked for each name, and the class declaring it
-    chosen: dict[str, dataclasses.Field] = {
-        field.name: field for field in dataclasses.fields(cls)
-    }
+    declarations: dict[str, list[tuple[type, dataclasses.Field]]] = {}
     declared_on: dict[int, type] = {}
-    # the first declaration in the MRO: going from the root, the fields a
-    # class declares replace the ones it inherits, which were already seen
-    first_declared: dict[str, dataclasses.Field] = {}
 
-    for base in reversed(cls.__mro__):
+    # going from the root, a field is declared on the first class it shows up on
+    for base in reversed(cls.__mro__[1:]):
         if "__dataclass_fields__" not in vars(base):
             continue
 
         for field in dataclasses.fields(base):
             if id(field) not in declared_on:
                 declared_on[id(field)] = base
-                first_declared[field.name] = field
+                declarations.setdefault(field.name, []).append((base, field))
 
-    for name, field in chosen.items():
-        declared = first_declared.get(name)
+    mro = cls.__mro__
 
-        if declared is None or declared is field:
-            continue
-
-        if not _have_same_guards(field, declared):
-            raise ConflictingInheritedFieldsError(
-                name,
-                cls,
-                chosen_from=declared_on[id(field)],
-                declared_on=declared_on[id(declared)],
-            )
+    return {
+        name: sorted(
+            (
+                (base, field)
+                for base, field in declared
+                if not any(
+                    other is not base and issubclass(other, base)
+                    for other, _ in declared
+                )
+            ),
+            key=lambda declaration: mro.index(declaration[0]),
+        )
+        for name, declared in declarations.items()
+    }, declared_on
 
 
 def _get_fields(
@@ -186,8 +108,6 @@ def _get_fields(
     (typically as a decorator).
     """
     fields: dict[str, StrawberryField] = {}
-    # the base each inherited field comes from
-    inherited_from: dict[str, type] = {}
 
     # before trying to find any fields, let's first add the fields defined in
     # parent classes, we do this by checking if parents have a type definition
@@ -200,7 +120,6 @@ def _get_fields(
 
             # Add base's fields to cls' fields
             fields = {**fields, **base_fields}
-            inherited_from.update(dict.fromkeys(base_fields, base))
 
     # Find the class the each field was originally defined on so we can use
     # that scope later when resolving the type, as it may have different names
@@ -213,10 +132,27 @@ def _get_fields(
                 if field.python_name in base.__annotations__:
                     origins.setdefault(field.name, base)
 
-    _check_inherited_fields_agree(cls)
+    inherited, declared_on = _get_inherited_declarations(cls)
 
     # then we can proceed with finding the fields for the current class
     for field in dataclasses.fields(cls):  # type: ignore
+        declarations = inherited.get(field.name, [])
+
+        # Dataclasses copy the whole field table of each base, in reverse MRO
+        # order, so with `class Contract(Versioned, Restricted)`, where both
+        # extend `Document`, the `body` that `Versioned` only inherits from
+        # `Document` is written last and wins over the one `Restricted`
+        # declares, which is the one Python gives the class. Which declaration
+        # the type gets would depend on the order of its bases, so the type has
+        # to declare the field itself.
+        if id(field) in declared_on and field is not declarations[0][1]:
+            raise ConflictingInheritedFieldsError(
+                field.name,
+                cls,
+                chosen_from=declared_on[id(field)],
+                declared_on=declarations[0][0],
+            )
+
         if isinstance(field, StrawberryField):
             # Check that the field type is not Private
             if is_private(field.type):
@@ -273,17 +209,17 @@ def _get_fields(
             if is_private(field.type):
                 continue
 
-            # a plain annotation on the class replaces the field it overrides
+            # a plain annotation on the class replaces the fields it overrides
             # with one without permission classes or extensions, so overriding
             # a field that has them needs an explicit `strawberry.field()`
-            if (
-                field.name in cls.__annotations__
-                and (inherited_field := fields.get(field.name)) is not None
-                and _has_guards(inherited_field)
-            ):
-                raise GuardedFieldOverrideError(
-                    field.name, cls, inherited_from=inherited_from[field.name]
-                )
+            if id(field) not in declared_on:
+                for base, declaration in declarations:
+                    if isinstance(declaration, StrawberryField) and _has_guards(
+                        declaration
+                    ):
+                        raise GuardedFieldOverrideError(
+                            field.name, cls, inherited_from=base
+                        )
 
             origin = origins.get(field.name, cls)
             module = sys.modules[origin.__module__]

@@ -278,8 +278,7 @@ def test_diamonds_cannot_inherit_conflicting_fields():
         ConflictingInheritedFieldsError,
         match=(
             "Field `body` on type `Contract` is inherited from `Document` and "
-            "from `Restricted` with different permission classes, extensions, "
-            "directives or resolvers"
+            "from `Restricted`, which declare it differently"
         ),
     ):
 
@@ -361,7 +360,7 @@ def test_diamonds_can_declare_the_conflicting_field():
     assert result.errors[0].message == "Staff only"
 
 
-def test_diamonds_can_inherit_fields_with_the_same_guards():
+def test_diamonds_whose_parents_both_declare_a_field_inherit_the_first_one():
     @strawberry.interface
     class Left(Document):
         body: str = strawberry.field(permission_classes=[IsStaff])
@@ -423,12 +422,14 @@ def test_diamonds_cannot_inherit_fields_with_permissions_set_up_differently():
             pass
 
 
-def test_diamonds_can_inherit_fields_with_permissions_set_up_in_the_same_way():
-    extension = PermissionExtension([HasRole("admin")])
-
+def test_diamonds_cannot_inherit_fields_declared_in_the_same_way():
+    # declarations aren't compared, so re-declaring the same options still
+    # needs the field to be declared on the type
     @strawberry.interface
     class Root:
-        body: str = strawberry.field(extensions=[extension])
+        body: str = strawberry.field(
+            extensions=[PermissionExtension([HasRole("admin")])]
+        )
 
     @strawberry.interface
     class Left(Root):
@@ -440,26 +441,11 @@ def test_diamonds_can_inherit_fields_with_permissions_set_up_in_the_same_way():
             extensions=[PermissionExtension([HasRole("admin")])]
         )
 
-    # what an extension caches, like a schema using it does, isn't how it's set up
-    assert extension.supports_sync
+    with pytest.raises(ConflictingInheritedFieldsError, match="Field `body` on type"):
 
-    @strawberry.type
-    class Both(Left, Right):
-        pass
-
-    @strawberry.type
-    class Query:
-        @strawberry.field
-        def both(self) -> Both:
-            return Both(body="b")
-
-    schema = strawberry.Schema(query=Query)
-
-    result = schema.execute_sync("{ both { body } }")
-
-    assert result.data is None
-    assert result.errors is not None
-    assert result.errors[0].message == "Missing role"
+        @strawberry.type
+        class Both(Left, Right):
+            pass
 
 
 class Prefix(FieldExtension):
@@ -506,37 +492,6 @@ class Lower(FieldExtension):
         return str(next_(source, info, **kwargs)).lower()
 
 
-def test_diamonds_can_inherit_fields_with_extensions_of_the_same_class():
-    @strawberry.interface
-    class Root:
-        title: str = strawberry.field(extensions=[Upper()])
-
-    @strawberry.interface
-    class Left(Root):
-        pass
-
-    @strawberry.interface
-    class Right(Root):
-        title: str = strawberry.field(extensions=[Upper()])
-
-    @strawberry.type
-    class Both(Left, Right):
-        pass
-
-    @strawberry.type
-    class Query:
-        @strawberry.field
-        def both(self) -> Both:
-            return Both(title="t")
-
-    schema = strawberry.Schema(query=Query)
-
-    result = schema.execute_sync("{ both { title } }")
-
-    assert not result.errors
-    assert result.data == {"both": {"title": "T"}}
-
-
 def test_diamonds_cannot_inherit_fields_with_extensions_of_different_classes():
     @strawberry.interface
     class Root:
@@ -555,3 +510,20 @@ def test_diamonds_cannot_inherit_fields_with_extensions_of_different_classes():
         @strawberry.type
         class Both(Left, Right):
             pass
+
+
+def test_plain_annotations_cannot_override_a_guarded_field_of_any_parent():
+    @strawberry.interface
+    class Other(Document):
+        version: int
+
+    # `Other` comes last, so its unguarded `body` is the one dataclasses keep
+    with pytest.raises(
+        GuardedFieldOverrideError,
+        match="Field `body` on type `Contract` overrides a field inherited from "
+        "`Restricted`",
+    ):
+
+        @strawberry.type
+        class Contract(Restricted, Other):
+            body: str

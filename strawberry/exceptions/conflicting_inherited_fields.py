@@ -11,15 +11,14 @@ if TYPE_CHECKING:
 
 
 class ConflictingInheritedFieldsError(StrawberryException):
-    """A type inherits two declarations of a field with different guards.
+    """A type would inherit a field Python and dataclasses disagree about.
 
     With a diamond, like `class Contract(Versioned, Restricted)` where both
-    parents extend `Document`, dataclasses pick the field of the first parent
-    even when it only inherits it from `Document`, while the first class in
-    the MRO declaring the field is `Restricted`. When the two declarations
-    differ in permission classes, extensions, directives or in having a
-    resolver, which one the type gets depends on the order of its bases, so
-    the type has to declare the field itself.
+    parents extend `Document` and only `Restricted` re-declares `body`,
+    dataclasses give `Contract` the `body` that `Versioned` inherits from
+    `Document`, while Python's MRO gives it the one of `Restricted`. Which
+    declaration the type gets would depend on the order of its bases, so the
+    type has to declare the field itself.
     """
 
     def __init__(
@@ -32,14 +31,13 @@ class ConflictingInheritedFieldsError(StrawberryException):
 
         self.message = (
             f"Field `{field_name}` on type `{cls.__name__}` is inherited from "
-            f"`{chosen_from.__name__}` and from `{declared_on.__name__}` with "
-            "different permission classes, extensions, directives or resolvers"
+            f"`{chosen_from.__name__}` and from `{declared_on.__name__}`, which "
+            "declare it differently"
         )
         self.rich_message = (
             f"Field `[underline]{field_name}[/]` on type `[underline]{cls.__name__}[/]` "
             f"is inherited from `[underline]{chosen_from.__name__}[/]` and from "
-            f"`[underline]{declared_on.__name__}[/]` with different permission "
-            "classes, extensions, directives or resolvers"
+            f"`[underline]{declared_on.__name__}[/]`, which declare it differently"
         )
         self.annotation_message = "type inheriting conflicting fields"
         self.suggestion = (

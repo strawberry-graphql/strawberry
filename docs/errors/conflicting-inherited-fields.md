@@ -7,10 +7,8 @@ title: Conflicting Inherited Fields Error
 ## Description
 
 This error is raised when a type inherits a field from two parents that share an
-ancestor, and the two declarations of the field differ in permission classes,
-extensions, directives, or in one of them having a resolver. Permissions and
-extensions are the same when they have the same class and were created with the
-same values. For example, the following code will throw this error:
+ancestor, and only one of them re-declares the field. For example, the following
+code will throw this error:
 
 ```python
 import strawberry
@@ -42,7 +40,8 @@ Python's method resolution order puts `Restricted` before `Document`, so the
 permission classes. Dataclasses pick fields differently: they copy the whole
 field table of each base, so `Contract` gets the `body` that `Versioned`
 inherits from `Document`, without the permission classes. Which declaration wins
-would depend on the order of the bases, so Strawberry raises instead.
+would depend on the order of the bases, so Strawberry raises instead. It raises
+even when the two declarations have the same options.
 
 ## How to fix this error
 
