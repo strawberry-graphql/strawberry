@@ -176,6 +176,10 @@ class SliceMetadata:
         if before:
             end = _parse_cursor_offset(before, prefix=prefix, argument="before")
 
+        if not isinstance(first, int) and not isinstance(last, int):
+            # Return at most `max_results` items, also when only `before` is given
+            first = max_results
+
         if isinstance(first, int):
             if first < 0:
                 raise ValueError("Argument 'first' must be a non-negative integer.")
@@ -200,13 +204,7 @@ class SliceMetadata:
             else:
                 end = sys.maxsize
 
-        if end is None:
-            end = start + max_results
-        elif end != sys.maxsize:
-            # `first` and `last` are already limited to `max_results`, but
-            # `before` on its own isn't, so cap it as if `first` was missing
-            end = min(end, start + max_results)
-
+        assert end is not None  # `first` defaults to `max_results` above
         expected = end - start if end != sys.maxsize else None
 
         return cls(
