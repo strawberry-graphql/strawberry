@@ -270,15 +270,20 @@ def _get_fields(
 
         # permission classes and extensions don't do anything on input fields,
         # so input types can override fields that have them
-        if not is_input and id(field) not in declared_on:
-            # a field the type declares, which can override inherited ones
-            _inherit_guards(
-                field if isinstance(field, StrawberryField) else None,
-                field.name,
-                cls,
-                declarations,
-            )
-        elif not is_input:
+        if is_input:
+            pass
+        elif id(field) not in declared_on:
+            # a field the type declares, which can override inherited ones. A
+            # `strawberry.Private` annotation isn't published, so the type keeps
+            # the inherited field as it is
+            if isinstance(field, StrawberryField) or not is_private(field.type):
+                _inherit_guards(
+                    field if isinstance(field, StrawberryField) else None,
+                    field.name,
+                    cls,
+                    declarations,
+                )
+        else:
             # Dataclasses copy the whole field table of each base, in reverse
             # MRO order, so with `class Contract(Versioned, Restricted)`, where
             # both extend `Document`, the `body` that `Versioned` only inherits

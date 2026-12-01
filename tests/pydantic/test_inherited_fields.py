@@ -110,3 +110,28 @@ def test_input_types_can_override_guarded_fields():
         role: str = "member"
 
     assert ChildInput().role == "member"
+
+
+class UndecoratedAccount(pydantic.BaseModel):
+    email: Annotated[str, strawberry.field(permission_classes=[IsStaff])] = "a@b.c"
+
+
+class UndecoratedCompany(UndecoratedAccount):
+    email: str = "a@b.c"
+
+
+@pytest.mark.parametrize("base", [UndecoratedAccount, UndecoratedCompany])
+def test_plain_annotations_cannot_override_guarded_fields_of_models(base: type):
+    with pytest.raises(GuardedFieldOverrideError, match="Field `email` on type"):
+
+        @strawberry.pydantic.type
+        class Company(base):  # type: ignore[misc,valid-type]
+            email: str = "a@b.c"
+
+
+def test_overrides_keep_the_permission_classes_of_models():
+    @strawberry.pydantic.type
+    class Company(UndecoratedAccount):
+        email: Annotated[str, strawberry.field(description="Work email")] = "a@b.c"
+
+    assert _query(Company, "email") == "Staff only"

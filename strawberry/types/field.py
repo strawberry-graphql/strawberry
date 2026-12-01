@@ -189,22 +189,26 @@ class StrawberryField(dataclasses.Field):
         permission_classes: list[type[BasePermission]],
         extensions: list[FieldExtension],
     ) -> None:
-        self.permission_classes: list[type[BasePermission]] = permission_classes
-        self.extensions = extensions
-        self._permission_extension = None
+        permission_extension: FieldExtension | None = None
 
-        # Automatically add the permissions extension
+        # Automatically add the permissions extension, before changing the
+        # field, so a permission class that fails to instantiate leaves it as
+        # it was
         if permission_classes:
             from strawberry.permission import PermissionExtension
 
             permission_instances = [
                 permission_class() for permission_class in permission_classes
             ]
-            self._permission_extension = PermissionExtension(
+            permission_extension = PermissionExtension(
                 permission_instances, use_directives=False
             )
             # Append to make it run first (last is outermost)
-            self.extensions.append(self._permission_extension)
+            extensions = [*extensions, permission_extension]
+
+        self.permission_classes: list[type[BasePermission]] = permission_classes
+        self.extensions = extensions
+        self._permission_extension = permission_extension
 
     def _replace_guards(
         self,

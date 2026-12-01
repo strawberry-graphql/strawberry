@@ -152,6 +152,14 @@ def test_input_types_can_override_guarded_fields():
     assert ChildInput().role == "member"
 
 
+def test_private_annotations_keep_the_inherited_field():
+    @strawberry.type
+    class Company(Account):
+        email: strawberry.Private[str]
+
+    assert _query_email(Company, name="Acme", email="a@acme.example") == "Staff only"
+
+
 def test_strawberry_field_can_override_guarded_fields():
     class IsOwner(BasePermission):
         message = "Owner only"
