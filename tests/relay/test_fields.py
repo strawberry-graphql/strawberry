@@ -2,7 +2,7 @@ import dataclasses
 import textwrap
 import warnings
 from collections.abc import AsyncIterator, Iterable, Iterator
-from typing import Annotated, Self
+from typing import Annotated, Any, Self
 
 import pytest
 from pytest_mock import MockerFixture
@@ -1561,6 +1561,108 @@ async def test_query_last_zero_does_not_consume_the_whole_source_async():
         "items": {"edges": [], "pageInfo": {"hasPreviousPage": True}}
     }
     assert consumed == 1
+
+
+class _NoIterationList(list):
+    """A list that may be sliced by its length but never iterated whole."""
+
+    def __iter__(self):
+        raise AssertionError("the whole list should not be iterated")
+
+
+def _counting_last_schema() -> tuple[strawberry.Schema, list[int]]:
+    resolved: list[int] = []
+
+    @strawberry.type
+    class Item(relay.Node):
+        code: relay.NodeID[int]
+        number: int
+
+    @strawberry.type
+    class CountingConnection(relay.ListConnection[Item]):
+        @classmethod
+        def resolve_node(
+            cls, node: Item, *, info: strawberry.Info, **kwargs: Any
+        ) -> Item:
+            resolved.append(node.code)
+            return node
+
+    @strawberry.type
+    class Query:
+        @relay.connection(CountingConnection)
+        def items(self) -> list[Item]:
+            return _NoIterationList(Item(code=i, number=i) for i in range(1000))
+
+        @relay.connection(CountingConnection)
+        def items_generator(self) -> Iterator[Item]:
+            for i in range(1000):
+                yield Item(code=i, number=i)
+
+        @relay.connection(CountingConnection)
+        async def items_async(self) -> AsyncIterator[Item]:
+            for i in range(1000):
+                yield Item(code=i, number=i)
+
+    return strawberry.Schema(Query), resolved
+
+
+_last_query = """
+query ($field: Int, $after: String) {
+  %s(last: $field, after: $after) {
+    edges { node { number } }
+    pageInfo { hasPreviousPage hasNextPage startCursor endCursor }
+  }
+}
+"""
+
+_last_cases = [
+    ({"field": 5}, [995, 996, 997, 998, 999], True),
+    ({"field": 5, "after": to_base64("arrayconnection", 996)}, [997, 998, 999], False),
+    ({"field": 2, "after": to_base64("arrayconnection", 996)}, [998, 999], True),
+    ({"field": 5, "after": to_base64("arrayconnection", 999)}, [], False),
+    ({"field": 0}, [], True),
+]
+
+
+def _check_last_page(result, field: str, expected: list[int], has_previous: bool):
+    assert result.errors is None
+    connection = result.data[field]
+    assert [edge["node"]["number"] for edge in connection["edges"]] == expected
+    page_info = connection["pageInfo"]
+    assert page_info["hasPreviousPage"] is has_previous
+    assert page_info["hasNextPage"] is False
+    if expected:
+        assert page_info["startCursor"] == to_base64("arrayconnection", expected[0])
+        assert page_info["endCursor"] == to_base64("arrayconnection", expected[-1])
+    else:
+        assert page_info["startCursor"] is None
+        assert page_info["endCursor"] is None
+
+
+@pytest.mark.parametrize("field", ["items", "itemsGenerator"])
+@pytest.mark.parametrize(("variables", "expected", "has_previous"), _last_cases)
+def test_query_last_without_before_only_builds_the_page_edges(
+    field: str, variables: dict, expected: list[int], has_previous: bool
+):
+    schema, resolved = _counting_last_schema()
+
+    result = schema.execute_sync(_last_query % field, variable_values=variables)
+
+    _check_last_page(result, field, expected, has_previous)
+    # nodes left out of the page are never turned into edges
+    assert resolved == expected
+
+
+@pytest.mark.parametrize(("variables", "expected", "has_previous"), _last_cases)
+async def test_query_last_without_before_only_builds_the_page_edges_async(
+    variables: dict, expected: list[int], has_previous: bool
+):
+    schema, resolved = _counting_last_schema()
+
+    result = await schema.execute(_last_query % "itemsAsync", variable_values=variables)
+
+    _check_last_page(result, "itemsAsync", expected, has_previous)
+    assert resolved == expected
 
 
 def test_parameters(mocker: MockerFixture):

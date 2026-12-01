@@ -1,4 +1,7 @@
+from pytest_mock import MockerFixture
+
 import strawberry
+from strawberry.extensions import max_aliases
 from strawberry.extensions.max_aliases import MaxAliasesLimiter
 
 
@@ -235,3 +238,55 @@ def _execute_with_max_aliases(query: str, max_alias_count: int):
     )
 
     return schema.execute_sync(query)
+
+
+def test_nested_fragment_spreads_are_counted_once_per_fragment(
+    mocker: MockerFixture,
+):
+    # every fragment spreads the next one twice, so expanding the spreads
+    # naively would walk the last fragment 2 ** 20 times
+    levels = 20
+    fragments = "\n".join(
+        f"fragment F{i} on Human {{ ...F{i + 1} ...F{i + 1} }}" for i in range(levels)
+    )
+    query = f"""
+    query read {{
+      user(name: "matt") {{
+        ...F0
+      }}
+    }}
+    {fragments}
+    fragment F{levels} on Human {{
+      email_address: email
+    }}
+    """
+    spy = mocker.spy(max_aliases, "count_fields_with_alias")
+
+    result = _execute_with_max_aliases(query, 15)
+
+    assert result.errors is not None
+    assert len(result.errors) == 1
+    # aliases inside a fragment still count once per spread
+    assert result.errors[0].message == f"{2**levels} aliases found. Allowed: 15"
+    # the operation plus one walk per fragment definition
+    assert spy.call_count <= 2 * (levels + 2)
+
+
+def test_fragment_shared_by_many_operations_is_counted_once(mocker: MockerFixture):
+    operations = "\n".join(
+        f'query read{i} {{ user(name: "matt") {{ ...humanInfo }} }}' for i in range(50)
+    )
+    query = f"""
+    fragment humanInfo on Human {{
+      email_address: email
+    }}
+    {operations}
+    """
+    spy = mocker.spy(max_aliases, "count_fields_with_alias")
+
+    result = _execute_with_max_aliases(query, 15)
+
+    assert result.errors is not None
+    assert result.errors[0].message == "50 aliases found. Allowed: 15"
+    # one walk per operation, its `user` field and a single walk of the fragment
+    assert spy.call_count <= 2 * 50 + 1
