@@ -97,7 +97,7 @@ def test():
             ),
             Result(
                 type="information",
-                message="Revealed type: `(self: User, *, name: str) -> None`",
+                message="Revealed type: `(self: User, /, *, name: str) -> None`",
                 line=18,
                 column=13,
             ),

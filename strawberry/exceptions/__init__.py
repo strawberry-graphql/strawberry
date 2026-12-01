@@ -7,8 +7,10 @@ from typing import TYPE_CHECKING, Any
 from graphql import GraphQLError
 
 from .conflicting_arguments import ConflictingArgumentsError
+from .conflicting_inherited_fields import ConflictingInheritedFieldsError
 from .duplicated_type_name import DuplicatedTypeName
 from .exception import StrawberryException, UnableToFindExceptionSource
+from .guarded_field_override import GuardedFieldOverrideError
 from .handler import setup_exception_handler
 from .invalid_argument_type import InvalidArgumentTypeError
 from .invalid_one_of_input_field import InvalidOneOfInputFieldError
@@ -265,9 +267,11 @@ class PermissionReturnedNonBooleanError(Exception):
 __all__ = [
     "AmbiguousCastError",
     "ConflictingArgumentsError",
+    "ConflictingInheritedFieldsError",
     "DuplicatedTypeName",
     "FieldWithResolverAndDefaultFactoryError",
     "FieldWithResolverAndDefaultValueError",
+    "GuardedFieldOverrideError",
     "InvalidArgumentTypeError",
     "InvalidCustomContext",
     "InvalidDefaultFactoryError",

@@ -1,6 +1,64 @@
 CHANGELOG
 =========
 
+0.343.0 - 2026-12-01
+--------------------
+
+This release fixes fields that lose the permission classes and extensions of the
+inherited field they override.
+
+A field declared with `strawberry.field()`, or with a resolver, that overrides
+an inherited field now keeps its permission classes and extensions, unless it
+passes its own. Before, an override that only changed the description,
+directives or resolver of a guarded field made it readable by anyone, without
+any error:
+
+```python
+@strawberry.interface
+class Account:
+    email: str = strawberry.field(permission_classes=[IsStaff])
+
+
+@strawberry.type
+class Company(Account):
+    # was readable by anyone, now only by staff
+    email: str = strawberry.field(description="Billing email")
+```
+
+Fields that should be readable without them now need `permission_classes=[]` or
+`extensions=[]`. Overrides that change the resolver of a field with its own
+extensions raise `GuardedFieldOverrideError` until they pass `extensions`.
+
+Plain annotations overriding a guarded field now raise
+`GuardedFieldOverrideError` on `strawberry.pydantic` types too, and a type
+inheriting a field from parents, or `merge_types` types, that guard it
+differently raises `ConflictingInheritedFieldsError`. That error is no longer
+raised for parents that only differ in other options, like their resolver, and
+input types are no longer checked.
+
+See the
+[breaking changes](https://strawberry.rocks/docs/breaking-changes/0.343.0) for
+the details.
+
+This release was contributed by [@patrick91](https://github.com/patrick91) in [#4840](https://github.com/strawberry-graphql/strawberry/pull/4840)
+
+Additional contributors: [@ampagent](https://github.com/ampagent)
+
+0.342.0 - 2026-12-01
+--------------------
+
+This release fixes types inheriting a field without the permission classes or extensions it was declared with: Strawberry now raises at schema build time instead.
+
+A plain annotation re-declaring an inherited field that has permission classes or extensions in any parent, like `email: str` on a type implementing an interface that declares `email: str = strawberry.field(permission_classes=[IsStaff])`, now raises `GuardedFieldOverrideError`. A plain annotation replaces the inherited field with a new one, like it does for dataclasses, so the field was published without its permission classes and extensions on that type. Override such fields with `strawberry.field(...)`, passing the options they should have, or remove the annotation to inherit the field as it is. This also covers `strawberry.auto` on `strawberry.experimental.pydantic` types. Fields that only have directives, like the ones of Apollo Federation, can still be re-declared with a plain annotation, which drops the directives as before.
+
+A type inheriting a field from two parents that share an ancestor, where only one of them re-declares the field, now raises `ConflictingInheritedFieldsError`. Dataclasses picked the declaration that the last base inherited instead of the one Python's method resolution order gives, so which declaration the type published depended on the order of its bases. Declare the field on the type itself. This also applies to resolvers re-declared by one parent of a diamond.
+
+Schemas that relied on either pattern no longer build. See the [0.342.0 breaking changes](https://strawberry.rocks/docs/breaking-changes/0.342.0) page for how to update them.
+
+This release was contributed by [@patrick91](https://github.com/patrick91) in [#4837](https://github.com/strawberry-graphql/strawberry/pull/4837)
+
+Additional contributors: [@ampagent](https://github.com/ampagent)
+
 0.341.3 - 2026-11-23
 --------------------
 
