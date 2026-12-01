@@ -6,14 +6,67 @@ from typing import Any
 
 from strawberry.annotation import StrawberryAnnotation
 from strawberry.exceptions import (
+    ConflictingInheritedFieldsError,
     FieldWithResolverAndDefaultFactoryError,
     FieldWithResolverAndDefaultValueError,
+    GuardedFieldOverrideError,
     PrivateStrawberryFieldError,
 )
 from strawberry.types.base import has_object_definition
 from strawberry.types.field import StrawberryField
 from strawberry.types.private import is_private
 from strawberry.types.unset import UNSET
+
+
+def _has_guards(field: StrawberryField) -> bool:
+    """Whether the field has permission classes or extensions.
+
+    They decide who can read the field and what it returns. Directives don't:
+    they describe the field in the schema, like the ones of Apollo Federation,
+    so a plain annotation can replace a field that only has directives.
+    """
+    return bool(field.permission_classes or field.extensions)
+
+
+def _get_inherited_declarations(
+    cls: type[Any],
+) -> tuple[dict[str, list[tuple[type, dataclasses.Field]]], dict[int, type]]:
+    """The declarations of each field `cls` inherits that nothing overrides.
+
+    For each field, this returns the declarations that no other inherited
+    declaration overrides, in MRO order, so the first one is the one Python
+    gives the class. It also returns the class declaring each inherited field,
+    by the id of the field.
+    """
+    declarations: dict[str, list[tuple[type, dataclasses.Field]]] = {}
+    declared_on: dict[int, type] = {}
+
+    # going from the root, a field is declared on the first class it shows up on
+    for base in reversed(cls.__mro__[1:]):
+        if "__dataclass_fields__" not in vars(base):
+            continue
+
+        for field in dataclasses.fields(base):
+            if id(field) not in declared_on:
+                declared_on[id(field)] = base
+                declarations.setdefault(field.name, []).append((base, field))
+
+    mro = cls.__mro__
+
+    return {
+        name: sorted(
+            (
+                (base, field)
+                for base, field in declared
+                if not any(
+                    other is not base and issubclass(other, base)
+                    for other, _ in declared
+                )
+            ),
+            key=lambda declaration: mro.index(declaration[0]),
+        )
+        for name, declared in declarations.items()
+    }, declared_on
 
 
 def _get_fields(
@@ -79,8 +132,27 @@ def _get_fields(
                 if field.python_name in base.__annotations__:
                     origins.setdefault(field.name, base)
 
+    inherited, declared_on = _get_inherited_declarations(cls)
+
     # then we can proceed with finding the fields for the current class
     for field in dataclasses.fields(cls):  # type: ignore
+        declarations = inherited.get(field.name, [])
+
+        # Dataclasses copy the whole field table of each base, in reverse MRO
+        # order, so with `class Contract(Versioned, Restricted)`, where both
+        # extend `Document`, the `body` that `Versioned` only inherits from
+        # `Document` is written last and wins over the one `Restricted`
+        # declares, which is the one Python gives the class. Which declaration
+        # the type gets would depend on the order of its bases, so the type has
+        # to declare the field itself.
+        if id(field) in declared_on and field is not declarations[0][1]:
+            raise ConflictingInheritedFieldsError(
+                field.name,
+                cls,
+                chosen_from=declared_on[id(field)],
+                declared_on=declarations[0][0],
+            )
+
         if isinstance(field, StrawberryField):
             # Check that the field type is not Private
             if is_private(field.type):
@@ -136,6 +208,18 @@ def _get_fields(
             # Only ignore Private fields that weren't defined using StrawberryFields
             if is_private(field.type):
                 continue
+
+            # a plain annotation on the class replaces the fields it overrides
+            # with one without permission classes or extensions, so overriding
+            # a field that has them needs an explicit `strawberry.field()`
+            if id(field) not in declared_on:
+                for base, declaration in declarations:
+                    if isinstance(declaration, StrawberryField) and _has_guards(
+                        declaration
+                    ):
+                        raise GuardedFieldOverrideError(
+                            field.name, cls, inherited_from=base
+                        )
 
             origin = origins.get(field.name, cls)
             module = sys.modules[origin.__module__]

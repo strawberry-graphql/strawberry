@@ -16,6 +16,7 @@ import pytest
 
 import strawberry
 from strawberry.exceptions import (
+    ConflictingInheritedFieldsError,
     MissingArgumentsAnnotationsError,
     MissingFieldAnnotationError,
     MissingReturnAnnotationError,
@@ -345,42 +346,17 @@ def test_resolvers_in_diamond_inheritance():
         def says(cls) -> str:
             return f"Right says {cls.__name__}"
 
-    @strawberry.type
-    class Both(Left, Right):
-        pass
-
     class PlainLeft(Base):
         pass
 
-    @strawberry.type
-    class PlainBoth(PlainLeft, Right):
-        pass
+    # dataclasses would take the resolvers the left parent inherits from Base,
+    # while Python takes the ones Right overrides
+    for left in (Left, PlainLeft):
+        with pytest.raises(ConflictingInheritedFieldsError, match="Field `name`"):
 
-    @strawberry.type
-    class Query:
-        @strawberry.field
-        def both(self) -> Both:
-            return Both()
-
-        @strawberry.field
-        def plain_both(self) -> PlainBoth:
-            return PlainBoth()
-
-    # dataclasses takes the fields from the left parent, which inherits them from
-    # Base, so Python uses the same resolvers as the schema
-    schema = strawberry.Schema(query=Query)
-    result = schema.execute_sync("{ both { name says } plainBoth { name says } }")
-
-    assert not result.errors
-    assert result.data == {
-        "both": {"name": "Base", "says": "Base says Both"},
-        "plainBoth": {"name": "Base", "says": "Base says PlainBoth"},
-    }
-
-    assert Both().name() == "Base"
-    assert Both.says() == "Base says Both"
-    assert PlainBoth().name() == "Base"
-    assert PlainBoth.says() == "Base says PlainBoth"
+            @strawberry.type
+            class Both(left, Right):  # type: ignore[valid-type,misc]
+                pass
 
 
 def test_classmethod_resolver_reused_by_types():
