@@ -1,6 +1,22 @@
 CHANGELOG
 =========
 
+0.343.1 - 2026-12-01
+--------------------
+
+This release fixes `ListConnection` returning every item when queried with
+`last: 0` (without `before`).
+
+The connection now returns no edges, with `hasPreviousPage` set to `true` when
+there are items, as described by the Relay connection spec. Previously the
+whole list was returned, ignoring `relay_max_results`. It also no longer reads
+and resolves the whole source to answer such a query, only fetching a single
+item to determine `hasPreviousPage`.
+
+This release was contributed by [@subham-hq](https://github.com/subham-hq) in [#4646](https://github.com/strawberry-graphql/strawberry/pull/4646)
+
+Additional contributors: [@patrick91](https://github.com/patrick91), [@ampagent](https://github.com/ampagent)
+
 0.343.0 - 2026-12-01
 --------------------
 
