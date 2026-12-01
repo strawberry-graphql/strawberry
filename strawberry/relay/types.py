@@ -4,6 +4,7 @@ import dataclasses
 import inspect
 import itertools
 import sys
+from collections import deque
 from collections.abc import (
     AsyncIterable,
     AsyncIterator,
@@ -821,67 +822,61 @@ class ListConnection(Connection[NodeType]):
             prefix=edge_class.CURSOR_PREFIX,
         )
 
-        overfetch = slice_metadata.overfetch
-        if last == 0 and slice_metadata.end == sys.maxsize:
-            # No edges are returned, so fetching a single item is enough to
-            # know whether there's a previous page
-            overfetch = slice_metadata.start + 1
-
         if isinstance(nodes, (AsyncIterator, AsyncIterable)) and in_async_context():
 
             async def resolver() -> Self:
-                try:
-                    iterator = cast(
-                        "AsyncIterator[NodeType] | AsyncIterable[NodeType]",
-                        cast("Sequence", nodes)[slice_metadata.start : overfetch],
+                if slice_metadata.end == sys.maxsize:
+                    # `last` was asked without `before`: keep the last `last`
+                    # items from `start` and never build edges for the rest
+                    assert last is not None
+                    window, has_previous_page = await _alast_window(
+                        nodes, start=slice_metadata.start, last=last
                     )
-                except TypeError:
-                    # TODO: Why mypy isn't narrowing this based on the if above?
-                    assert isinstance(nodes, (AsyncIterator, AsyncIterable))
-                    iterator = aislice(
+                    edges: list[Edge] = [
+                        edge_class.resolve_edge(
+                            cls.resolve_node(v, info=info, **kwargs), cursor=i
+                        )
+                        for i, v in window
+                    ]
+                    has_next_page = False
+                else:
+                    iterator = _slice_nodes(
                         nodes,
                         slice_metadata.start,
-                        overfetch,
+                        slice_metadata.overfetch,
+                        is_async=True,
                     )
+                    async with aclosing(iterator):
+                        # The slice above might return an object that now is
+                        # not async iterable anymore (e.g. an already cached
+                        # django queryset)
+                        if isinstance(iterator, (AsyncIterator, AsyncIterable)):
+                            edges = [
+                                edge_class.resolve_edge(
+                                    cls.resolve_node(v, info=info, **kwargs),
+                                    cursor=slice_metadata.start + i,
+                                )
+                                async for i, v in aenumerate(iterator)
+                            ]
+                        else:
+                            edges = [
+                                edge_class.resolve_edge(
+                                    cls.resolve_node(v, info=info, **kwargs),
+                                    cursor=slice_metadata.start + i,
+                                )
+                                for i, v in enumerate(iterator)
+                            ]
 
-                async with aclosing(iterator):
-                    # The slice above might return an object that now is not async
-                    # iterable anymore (e.g. an already cached django queryset)
-                    if isinstance(iterator, (AsyncIterator, AsyncIterable)):
-                        edges: list[Edge] = [
-                            edge_class.resolve_edge(
-                                cls.resolve_node(v, info=info, **kwargs),
-                                cursor=slice_metadata.start + i,
-                            )
-                            async for i, v in aenumerate(iterator)
-                        ]
+                    has_previous_page = slice_metadata.start > 0
+                    if (
+                        slice_metadata.expected is not None
+                        and len(edges) == slice_metadata.expected + 1
+                    ):
+                        # Remove the overfetched result
+                        edges = edges[:-1]
+                        has_next_page = True
                     else:
-                        edges: list[Edge] = [  # type: ignore[no-redef]
-                            edge_class.resolve_edge(
-                                cls.resolve_node(v, info=info, **kwargs),
-                                cursor=slice_metadata.start + i,
-                            )
-                            for i, v in enumerate(iterator)
-                        ]
-
-                has_previous_page = slice_metadata.start > 0
-                if (
-                    slice_metadata.expected is not None
-                    and len(edges) == slice_metadata.expected + 1
-                ):
-                    # Remove the overfetched result
-                    edges = edges[:-1]
-                    has_next_page = True
-                elif slice_metadata.end == sys.maxsize:
-                    # Last was asked without any after/before
-                    assert last is not None
-                    original_len = len(edges)
-                    # edges[-0:] would return every edge, not zero edges
-                    edges = edges[-last:] if last else []
-                    has_next_page = False
-                    has_previous_page = len(edges) != original_len
-                else:
-                    has_next_page = False
+                        has_next_page = False
 
                 return cls(
                     edges=edges,
@@ -895,19 +890,6 @@ class ListConnection(Connection[NodeType]):
 
             return resolver()
 
-        try:
-            iterator = cast(
-                "Iterator[NodeType] | Iterable[NodeType]",
-                cast("Sequence", nodes)[slice_metadata.start : overfetch],
-            )
-        except TypeError:
-            assert isinstance(nodes, (Iterable, Iterator))
-            iterator = itertools.islice(
-                nodes,
-                slice_metadata.start,
-                overfetch,
-            )
-
         if not should_resolve_list_connection_edges(info):
             return cls(
                 edges=[],
@@ -919,32 +901,44 @@ class ListConnection(Connection[NodeType]):
                 ),
             )
 
-        edges = [
-            edge_class.resolve_edge(
-                cls.resolve_node(v, info=info, **kwargs),
-                cursor=slice_metadata.start + i,
-            )
-            for i, v in enumerate(iterator)
-        ]
+        assert isinstance(nodes, (Iterable, Iterator))
 
-        has_previous_page = slice_metadata.start > 0
-        if (
-            slice_metadata.expected is not None
-            and len(edges) == slice_metadata.expected + 1
-        ):
-            # Remove the overfetched result
-            edges = edges[:-1]
-            has_next_page = True
-        elif slice_metadata.end == sys.maxsize:
-            # Last was asked without any after/before
+        if slice_metadata.end == sys.maxsize:
+            # `last` was asked without `before`: keep the last `last` items from
+            # `start` and never build edges for the rest
             assert last is not None
-            original_len = len(edges)
-            # edges[-0:] would return every edge, not zero edges
-            edges = edges[-last:] if last else []
+            window, has_previous_page = _last_window(
+                nodes, start=slice_metadata.start, last=last
+            )
+            edges = [
+                edge_class.resolve_edge(
+                    cls.resolve_node(v, info=info, **kwargs), cursor=i
+                )
+                for i, v in window
+            ]
             has_next_page = False
-            has_previous_page = len(edges) != original_len
         else:
-            has_next_page = False
+            iterator = _slice_nodes(
+                nodes, slice_metadata.start, slice_metadata.overfetch, is_async=False
+            )
+            edges = [
+                edge_class.resolve_edge(
+                    cls.resolve_node(v, info=info, **kwargs),
+                    cursor=slice_metadata.start + i,
+                )
+                for i, v in enumerate(iterator)
+            ]
+
+            has_previous_page = slice_metadata.start > 0
+            if (
+                slice_metadata.expected is not None
+                and len(edges) == slice_metadata.expected + 1
+            ):
+                # Remove the overfetched result
+                edges = edges[:-1]
+                has_next_page = True
+            else:
+                has_next_page = False
 
         return cls(
             edges=edges,
@@ -955,6 +949,101 @@ class ListConnection(Connection[NodeType]):
                 has_next_page=has_next_page,
             ),
         )
+
+
+@overload
+def _slice_nodes(
+    nodes: Iterator[_T] | Iterable[_T],
+    start: int,
+    stop: int | None,
+    *,
+    is_async: Literal[False],
+) -> Iterator[_T] | Iterable[_T]: ...
+
+
+@overload
+def _slice_nodes(
+    nodes: AsyncIterator[_T] | AsyncIterable[_T],
+    start: int,
+    stop: int | None,
+    *,
+    is_async: Literal[True],
+) -> AsyncIterator[_T] | AsyncIterable[_T] | Iterator[_T] | Iterable[_T]: ...
+
+
+def _slice_nodes(
+    nodes: NodeIterableType[_T], start: int, stop: int | None, *, is_async: bool
+) -> Any:
+    """Slice `nodes` with `__getitem__` when possible, or with `islice` otherwise.
+
+    Slicing lets objects like Django querysets translate the window to a
+    `LIMIT`/`OFFSET`, while generators are only consumed as far as needed.
+    """
+    try:
+        return cast("Sequence[_T]", nodes)[start:stop]
+    except TypeError:
+        pass
+
+    if is_async:
+        assert isinstance(nodes, (AsyncIterator, AsyncIterable))
+        return aislice(nodes, start, stop)
+
+    assert isinstance(nodes, (Iterator, Iterable))
+    return itertools.islice(nodes, start, stop)
+
+
+def _last_window(
+    nodes: Iterator[_T] | Iterable[_T], *, start: int, last: int
+) -> tuple[list[tuple[int, _T]], bool]:
+    """Return the last `last` items of `nodes` from `start` on, with their offsets.
+
+    The second item tells whether items from `start` on were left out.
+    Sequences are sliced using their length. Other iterables don't tell their
+    length, so they are consumed from `start` to their end through a bounded
+    deque: only the window is kept, but every item is still loaded (a Django
+    queryset fetches every row from `start` on). For `last: 0` a single item
+    is read, which is enough to know whether any were left out.
+    """
+    if isinstance(nodes, Sequence):
+        total = len(nodes)
+        window_start = max(start, total - last)
+        return (
+            list(enumerate(nodes[window_start:total], start=window_start)),
+            window_start > start,
+        )
+
+    stop = start + 1 if last == 0 else None
+    window: deque[tuple[int, _T]] = deque(maxlen=last)
+    seen = 0
+    for item in enumerate(_slice_nodes(nodes, start, stop, is_async=False), start):
+        window.append(item)
+        seen += 1
+
+    return list(window), seen > last
+
+
+async def _alast_window(
+    nodes: AsyncIterator[_T] | AsyncIterable[_T], *, start: int, last: int
+) -> tuple[list[tuple[int, _T]], bool]:
+    """Async version of `_last_window`, consuming `nodes` through a bounded deque."""
+    stop = start + 1 if last == 0 else None
+    window: deque[tuple[int, _T]] = deque(maxlen=last)
+    seen = 0
+    iterator = _slice_nodes(nodes, start, stop, is_async=True)
+
+    async with aclosing(iterator):
+        # The slice above might return an object that now is not async
+        # iterable anymore (e.g. an already cached django queryset)
+        if isinstance(iterator, (AsyncIterator, AsyncIterable)):
+            async for node in iterator:
+                window.append((start + seen, node))
+                seen += 1
+        else:
+            for node in iterator:
+                window.append((start + seen, node))
+                seen += 1
+
+    return list(window), seen > last
 
 
 __all__ = [

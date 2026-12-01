@@ -5,10 +5,13 @@ import dataclasses
 import sys
 from typing import TYPE_CHECKING, Any, Self, assert_never
 
+from graphql import FieldNode, FragmentSpreadNode, InlineFragmentNode
+
 from strawberry.types.base import StrawberryObjectDefinition
-from strawberry.types.nodes import InlineFragment
 
 if TYPE_CHECKING:
+    from graphql import SelectionSetNode
+
     import strawberry
 
 
@@ -73,6 +76,14 @@ def to_base64(type_: str | type | StrawberryObjectDefinition, node_id: Any) -> s
 def should_resolve_list_connection_edges(info: strawberry.Info) -> bool:
     """Check if the user requested to resolve the `edges` field of a connection.
 
+    Everything selected below the field is inspected directly on the document
+    nodes, at any depth, following inline fragments and fragment spreads (each
+    fragment once), so a connection built by hand and returned several levels
+    below the resolver is still found. The walk is linear in the size of the
+    selection and stops at the first match. `info.selected_fields` is not used:
+    it converts everything nested under the field, and would do so again for
+    every object the connection is resolved on.
+
     Args:
         info:
             The strawberry execution info resolve the type name from
@@ -82,19 +93,37 @@ def should_resolve_list_connection_edges(info: strawberry.Info) -> bool:
 
     """
     resolve_for_field_names = {"edges", "pageInfo"}
-    # Recursively inspect the selection to check if the user requested to resolve the `edges` field.
-    stack = []
-    for selection_field in info.selected_fields:
-        stack.extend(selection_field.selections)
+    raw_info = info._raw_info
+
+    stack: list[SelectionSetNode | None] = [
+        field_node.selection_set for field_node in raw_info.field_nodes
+    ]
+    # A fragment selects the same fields wherever it is spread, so it is
+    # inspected once no matter how many times it is spread
+    visited_fragments: set[str] = set()
+
     while stack:
-        selection = stack.pop()
-        if (
-            not isinstance(selection, InlineFragment)
-            and selection.name in resolve_for_field_names
-        ):
-            return True
-        if nested_selections := getattr(selection, "selections", None):
-            stack.extend(nested_selections)
+        selection_set = stack.pop()
+        if selection_set is None:
+            continue
+
+        for selection in selection_set.selections:
+            if isinstance(selection, FieldNode):
+                if selection.name.value in resolve_for_field_names:
+                    return True
+                stack.append(selection.selection_set)
+            elif isinstance(selection, InlineFragmentNode):
+                stack.append(selection.selection_set)
+            elif isinstance(selection, FragmentSpreadNode):
+                fragment_name = selection.name.value
+                if fragment_name in visited_fragments:
+                    continue
+                visited_fragments.add(fragment_name)
+
+                fragment = raw_info.fragments.get(fragment_name)
+                if fragment is not None:
+                    stack.append(fragment.selection_set)
+
     return False
 
 
