@@ -387,6 +387,8 @@ def test_too_deep_fragment_reached_through_another_fragment_names_the_operation(
         "'first' exceeds maximum operation depth of 1",
         "'second' exceeds maximum operation depth of 1",
     ]
+
+
 def test_unknown_fragment_spread_is_reported_as_validation_error():
     query = """
     query read {
