@@ -93,13 +93,11 @@ def _build_dataclass_creation_fields(  # noqa: PLR0917
             deprecation_reason=(
                 existing_field.deprecation_reason if existing_field else None
             ),
-            permission_classes=(
-                existing_field.permission_classes if existing_field else []
-            ),
             directives=existing_field.directives if existing_field else (),
-            extensions=existing_field.extensions if existing_field else [],
             metadata=existing_field.metadata if existing_field else {},
         )
+        if existing_field:
+            strawberry_field._copy_guards(existing_field)
 
     return DataclassCreationFields(
         name=field.name,
@@ -184,7 +182,7 @@ def type(
         )
 
         wrapped = _wrap_dataclass(cls)
-        extra_strawberry_fields = _get_fields(wrapped, {})
+        extra_strawberry_fields = _get_fields(wrapped, {}, is_input=is_input)
         extra_fields = cast("list[dataclasses.Field]", extra_strawberry_fields)
         private_fields = get_private_fields(wrapped)
 

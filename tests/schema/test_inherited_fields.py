@@ -1,11 +1,12 @@
 """Tests for fields inherited from parent types and re-declared on subclasses."""
 
 import textwrap
-from typing import Any
+from typing import Annotated, Any
 
 import pytest
 
 import strawberry
+from strawberry import relay
 from strawberry.exceptions import (
     ConflictingInheritedFieldsError,
     GuardedFieldOverrideError,
@@ -138,16 +139,17 @@ def test_plain_annotations_cannot_override_guarded_resolvers():
             email: str
 
 
-def test_plain_annotations_cannot_override_guarded_fields_of_input_types():
+def test_input_types_can_override_guarded_fields():
+    # permission classes and extensions don't do anything on input fields
     @strawberry.input
     class BaseInput:
         role: str = strawberry.field(permission_classes=[IsStaff])
 
-    with pytest.raises(GuardedFieldOverrideError, match="Field `role` on type"):
+    @strawberry.input
+    class ChildInput(BaseInput):
+        role: str = "member"
 
-        @strawberry.input
-        class ChildInput(BaseInput):
-            role: str = "member"
+    assert ChildInput().role == "member"
 
 
 def test_strawberry_field_can_override_guarded_fields():
@@ -278,7 +280,8 @@ def test_diamonds_cannot_inherit_conflicting_fields():
         ConflictingInheritedFieldsError,
         match=(
             "Field `body` on type `Contract` is inherited from `Document` and "
-            "from `Restricted`, which declare it differently"
+            "from `Restricted`, which declare it with different permission "
+            "classes or extensions"
         ),
     ):
 
@@ -327,13 +330,37 @@ def test_diamonds_cannot_inherit_conflicting_fields_of_object_types():
 
     @strawberry.type
     class Right(Base):
-        secret: str = strawberry.field(directives=[Sensitive(reason="pii")])
+        secret: str = strawberry.field(permission_classes=[IsStaff])
 
     with pytest.raises(ConflictingInheritedFieldsError, match="Field `secret`"):
 
         @strawberry.type
         class Both(Left, Right):
             pass
+
+
+def test_diamonds_can_inherit_fields_that_only_differ_in_directives():
+    @strawberry.type
+    class Base:
+        secret: str
+
+    @strawberry.type
+    class Left(Base):
+        pass
+
+    @strawberry.type
+    class Right(Base):
+        secret: str = strawberry.field(directives=[Sensitive(reason="pii")])
+
+    @strawberry.type
+    class Both(Left, Right):
+        pass
+
+    @strawberry.type
+    class Query:
+        both: Both
+
+    assert "secret: String!" in str(strawberry.Schema(query=Query))
 
 
 def test_diamonds_can_declare_the_conflicting_field():
@@ -527,3 +554,319 @@ def test_plain_annotations_cannot_override_a_guarded_field_of_any_parent():
         @strawberry.type
         class Contract(Restricted, Other):
             body: str
+
+
+class IsAdmin(BasePermission):
+    message = "Admin only"
+
+    def has_permission(self, source: Any, info: strawberry.Info, **kwargs: Any) -> bool:
+        return False
+
+
+def _query_email(company_type: type, **values: Any) -> Any:
+    @strawberry.type
+    class Query:
+        @strawberry.field(graphql_type=company_type)
+        def company(self) -> Any:
+            return company_type(**values)
+
+    schema = strawberry.Schema(query=Query, types=[company_type])
+
+    result = schema.execute_sync("{ company { email } }")
+
+    return result.errors[0].message if result.errors else result.data
+
+
+@pytest.mark.parametrize(
+    "override",
+    [
+        strawberry.field,
+        lambda: strawberry.field(description="Work email"),
+        lambda: strawberry.field(directives=[Sensitive(reason="pii")]),
+        lambda: strawberry.field(extensions=[Prefix("email: ")]),
+        lambda: strawberry.federation.field(shareable=True),
+    ],
+)
+def test_overrides_keep_the_permission_classes(override: Any):
+    @strawberry.type
+    class Company(Account):
+        email: str = override()
+
+    assert _query_email(Company, name="Acme", email="a@acme.example") == "Staff only"
+
+
+def test_overrides_in_annotated_keep_the_permission_classes():
+    @strawberry.type
+    class Company(Account):
+        email: Annotated[str, strawberry.field(description="Work email")]
+
+    assert _query_email(Company, name="Acme", email="a@acme.example") == "Staff only"
+
+
+def test_resolver_overrides_keep_the_permission_classes():
+    @strawberry.type
+    class Company(Account):
+        @strawberry.field(description="Work email")
+        def email(self) -> str:
+            return "a@acme.example"
+
+    assert _query_email(Company, name="Acme") == "Staff only"
+
+
+def test_mutation_overrides_keep_the_permission_classes():
+    @strawberry.type
+    class Mutation:
+        @strawberry.mutation(permission_classes=[IsStaff])
+        def reset(self) -> bool:
+            return True
+
+    @strawberry.type
+    class AppMutation(Mutation):
+        @strawberry.mutation(description="Reset everything")
+        def reset(self) -> bool:
+            return True
+
+    @strawberry.type
+    class Query:
+        ok: bool = True
+
+    schema = strawberry.Schema(query=Query, mutation=AppMutation)
+
+    result = schema.execute_sync("mutation { reset }")
+
+    assert result.errors is not None
+    assert result.errors[0].message == "Staff only"
+
+
+def test_overrides_of_overrides_keep_the_permission_classes():
+    @strawberry.interface
+    class Organization(Account):
+        email: str = strawberry.field(description="Work email")
+
+    @strawberry.type
+    class Company(Organization):
+        email: str = strawberry.field(description="Billing email")
+
+    assert _query_email(Company, name="Acme", email="a@acme.example") == "Staff only"
+
+
+def test_overrides_replace_the_permission_classes_they_pass():
+    @strawberry.type
+    class Company(Account):
+        email: str = strawberry.field(permission_classes=[IsAdmin])
+
+    assert _query_email(Company, name="Acme", email="a@acme.example") == "Admin only"
+
+
+def test_overrides_can_remove_the_permission_classes():
+    @strawberry.type
+    class Company(Account):
+        email: str = strawberry.field(permission_classes=[])
+
+    assert _query_email(Company, name="Acme", email="a@acme.example") == {
+        "company": {"email": "a@acme.example"}
+    }
+
+
+def test_removing_the_extensions_keeps_the_permission_classes():
+    @strawberry.type
+    class Company(Account):
+        email: str = strawberry.field(extensions=[])
+
+    assert _query_email(Company, name="Acme", email="a@acme.example") == "Staff only"
+
+
+@pytest.mark.parametrize(
+    ("extension", "expected"),
+    [
+        (lambda: PermissionExtension([IsStaff()]), "Staff only"),
+        (lambda: Prefix("email: "), {"company": {"email": "email: a@acme.example"}}),
+    ],
+)
+def test_overrides_keep_the_extensions(extension: Any, expected: Any):
+    @strawberry.interface
+    class Base:
+        email: str = strawberry.field(extensions=[extension()])
+
+    @strawberry.type
+    class Company(Base):
+        email: str = strawberry.field(description="Work email")
+
+    assert _query_email(Company, email="a@acme.example") == expected
+
+
+def test_overrides_can_remove_the_extensions():
+    @strawberry.interface
+    class Base:
+        email: str = strawberry.field(extensions=[PermissionExtension([IsStaff()])])
+
+    @strawberry.type
+    class Company(Base):
+        email: str = strawberry.field(extensions=[])
+
+    assert _query_email(Company, email="a@acme.example") == {
+        "company": {"email": "a@acme.example"}
+    }
+
+
+def test_overrides_cannot_change_the_resolver_of_fields_with_extensions():
+    @strawberry.interface
+    class Base:
+        email: str = strawberry.field(extensions=[PermissionExtension([IsStaff()])])
+
+    with pytest.raises(
+        GuardedFieldOverrideError,
+        match=(
+            "Field `email` on type `Company` changes the resolver of a field "
+            "inherited from `Base` that has extensions"
+        ),
+    ):
+
+        @strawberry.type
+        class Company(Base):
+            @strawberry.field
+            def email(self) -> str:
+                return "a@acme.example"
+
+    @strawberry.type
+    class Firm(Base):
+        @strawberry.field(extensions=[PermissionExtension([IsAdmin()])])
+        def email(self) -> str:
+            return "a@acme.example"
+
+    assert _query_email(Firm) == "Admin only"
+
+
+def test_relay_connection_overrides_keep_the_permission_classes():
+    @strawberry.type
+    class Fruit(relay.Node):
+        id: relay.NodeID[int]
+
+    @strawberry.type
+    class Base:
+        @relay.connection(relay.ListConnection[Fruit], permission_classes=[IsStaff])
+        def fruits(self) -> list[Fruit]:
+            return [Fruit(id=1)]
+
+    @strawberry.type
+    class Guarded(Base):
+        @relay.connection(relay.ListConnection[Fruit], description="Fruits")
+        def fruits(self) -> list[Fruit]:
+            return [Fruit(id=1)]
+
+    @strawberry.type
+    class Public(Base):
+        @relay.connection(relay.ListConnection[Fruit], permission_classes=[])
+        def fruits(self) -> list[Fruit]:
+            return [Fruit(id=1)]
+
+    @strawberry.type
+    class Query:
+        @strawberry.field
+        def guarded(self) -> Guarded:
+            return Guarded()
+
+        @strawberry.field
+        def public(self) -> Public:
+            return Public()
+
+    schema = strawberry.Schema(query=Query)
+
+    guarded = schema.execute_sync("{ guarded { fruits { edges { node { id } } } } }")
+    public = schema.execute_sync("{ public { fruits { edges { node { id } } } } }")
+
+    assert guarded.errors is not None
+    assert guarded.errors[0].message == "Staff only"
+    assert not public.errors
+    assert public.data == {
+        "public": {"fruits": {"edges": [{"node": {"id": "RnJ1aXQ6MQ=="}}]}}
+    }
+
+
+@strawberry.interface
+class AdminDocument(Document):
+    body: str = strawberry.field(permission_classes=[IsAdmin])
+
+
+@strawberry.interface
+class StaffDocument(Document):
+    body: str = strawberry.field(permission_classes=[IsStaff])
+
+
+def test_parents_with_different_permission_classes_conflict():
+    with pytest.raises(
+        ConflictingInheritedFieldsError,
+        match=(
+            "Field `body` on type `Both` is inherited from `AdminDocument` and "
+            "from `StaffDocument`"
+        ),
+    ):
+
+        @strawberry.type
+        class Both(AdminDocument, StaffDocument):
+            pass
+
+
+def test_overrides_cannot_inherit_from_parents_that_conflict():
+    with pytest.raises(ConflictingInheritedFieldsError, match="Field `body`"):
+
+        @strawberry.type
+        class Both(AdminDocument, StaffDocument):
+            body: str = strawberry.field(description="Body")
+
+
+def test_overrides_passing_the_permission_classes_settle_conflicts():
+    @strawberry.type
+    class Both(AdminDocument, StaffDocument):
+        body: str = strawberry.field(permission_classes=[IsStaff])
+
+    @strawberry.type
+    class Query:
+        @strawberry.field
+        def both(self) -> Both:
+            return Both(title="t", body="b")
+
+    result = strawberry.Schema(query=Query).execute_sync("{ both { body } }")
+
+    assert result.errors is not None
+    assert result.errors[0].message == "Staff only"
+
+
+@strawberry.interface
+class PublicProfile:
+    email: str
+
+
+@pytest.mark.parametrize("bases", [(PublicProfile, Account), (Account, PublicProfile)])
+def test_unrelated_parents_with_different_guards_conflict(bases: tuple[type, ...]):
+    with pytest.raises(ConflictingInheritedFieldsError, match="Field `email`"):
+        strawberry.type(type("Company", bases, {}))
+
+
+def test_diamonds_can_inherit_the_same_permission_classes():
+    @strawberry.interface
+    class Root:
+        body: str = strawberry.field(permission_classes=[IsStaff])
+
+    @strawberry.interface
+    class Left(Root):
+        version: int
+
+    @strawberry.interface
+    class Right(Root):
+        body: str = strawberry.field(permission_classes=[IsStaff])
+
+    @strawberry.type
+    class Both(Left, Right):
+        pass
+
+    @strawberry.type
+    class Query:
+        @strawberry.field
+        def both(self) -> Both:
+            return Both(body="b", version=1)
+
+    result = strawberry.Schema(query=Query).execute_sync("{ both { body } }")
+
+    assert result.errors is not None
+    assert result.errors[0].message == "Staff only"

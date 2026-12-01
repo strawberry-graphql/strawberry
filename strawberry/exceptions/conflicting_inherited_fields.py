@@ -11,39 +11,39 @@ if TYPE_CHECKING:
 
 
 class ConflictingInheritedFieldsError(StrawberryException):
-    """A type would inherit a field Python and dataclasses disagree about.
+    """A type inherits a field from parents that guard it differently.
 
-    With a diamond, like `class Contract(Versioned, Restricted)` where both
-    parents extend `Document` and only `Restricted` re-declares `body`,
-    dataclasses give `Contract` the `body` that `Versioned` inherits from
-    `Document`, while Python's MRO gives it the one of `Restricted`. Which
-    declaration the type gets would depend on the order of its bases, so the
-    type has to declare the field itself.
+    With `class Both(Left, Right)`, where `Left` and `Right` declare `body`
+    with different permission classes or extensions, which of them `Both`
+    gets would depend on the order of its bases, so the type has to say which
+    permission classes and extensions the field has.
     """
 
     def __init__(
-        self, field_name: str, cls: type, chosen_from: type, declared_on: type
+        self, field_name: str, cls: type, inherited_from: tuple[type, type]
     ) -> None:
         self.cls = cls
         self.field_name = field_name
-        self.chosen_from = chosen_from
-        self.declared_on = declared_on
+        self.inherited_from = inherited_from
+
+        first, second = (base.__name__ for base in inherited_from)
 
         self.message = (
             f"Field `{field_name}` on type `{cls.__name__}` is inherited from "
-            f"`{chosen_from.__name__}` and from `{declared_on.__name__}`, which "
-            "declare it differently"
+            f"`{first}` and from `{second}`, which declare it with different "
+            "permission classes or extensions"
         )
         self.rich_message = (
             f"Field `[underline]{field_name}[/]` on type `[underline]{cls.__name__}[/]` "
-            f"is inherited from `[underline]{chosen_from.__name__}[/]` and from "
-            f"`[underline]{declared_on.__name__}[/]`, which declare it differently"
+            f"is inherited from `[underline]{first}[/]` and from "
+            f"`[underline]{second}[/]`, which declare it with different "
+            "permission classes or extensions"
         )
         self.annotation_message = "type inheriting conflicting fields"
         self.suggestion = (
             f"To fix this error, declare `{field_name}` on `{cls.__name__}` with "
-            "the permission classes, extensions, directives or resolver it "
-            "should have, so that it doesn't depend on the order of the bases."
+            "`strawberry.field()`, passing the `permission_classes` and "
+            "`extensions` it should have."
         )
 
         super().__init__(self.message)
@@ -52,4 +52,6 @@ class ConflictingInheritedFieldsError(StrawberryException):
     def exception_source(self) -> ExceptionSource | None:
         source_finder = SourceFinder()
 
-        return source_finder.find_class_from_object(self.cls)
+        return source_finder.find_class_attribute_from_object(
+            self.cls, self.field_name
+        ) or source_finder.find_class_from_object(self.cls)

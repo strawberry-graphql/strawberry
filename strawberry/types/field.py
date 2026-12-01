@@ -97,13 +97,13 @@ class StrawberryField(dataclasses.Field):
         is_subscription: bool = False,
         description: str | None = None,
         base_resolver: StrawberryResolver | None = None,
-        permission_classes: list[type[BasePermission]] = (),  # type: ignore
+        permission_classes: list[type[BasePermission]] | None = None,
         default: object = dataclasses.MISSING,
         default_factory: Callable[[], Any] | object = dataclasses.MISSING,
         metadata: Mapping[Any, Any] | None = None,
         deprecation_reason: str | None = None,
         directives: Sequence[object] = (),
-        extensions: list[FieldExtension] = (),  # type: ignore
+        extensions: list[FieldExtension] | None = None,
     ) -> None:
         # basic fields are fields with no provided resolver
         is_basic_field = not base_resolver
@@ -157,24 +157,88 @@ class StrawberryField(dataclasses.Field):
 
         self.is_subscription = is_subscription
 
-        self.permission_classes: list[type[BasePermission]] = list(permission_classes)
         self.directives = list(directives)
-        self.extensions: list[FieldExtension] = list(extensions)
+        self.extensions: list[FieldExtension] = []
+        self._permission_extension: FieldExtension | None = None
+        self._set_guards(list(permission_classes or ()), list(extensions or ()))
+
+        # A field overriding an inherited one keeps the permission classes and
+        # extensions of that field unless it passes its own, see `_get_fields`
+        self._permission_classes_given = permission_classes is not None
+        self._set_own_extensions(extensions)
+        self.deprecation_reason = deprecation_reason
+
+    def _set_own_extensions(self, extensions: list[FieldExtension] | None) -> None:
+        """Set the extensions the field declares, `None` when it doesn't pass any.
+
+        They're told apart from the ones added for the field, like the
+        permission extension or the one of `relay.connection()`, which an
+        override doesn't inherit. `_extensions_declared_by` is the field that
+        declares them, so the same declaration inherited through two parents
+        counts once.
+        """
+        self._own_extensions: list[FieldExtension] | None = (
+            list(extensions) if extensions is not None else None
+        )
+        self._extensions_declared_by: StrawberryField | None = (
+            self if extensions else None
+        )
+
+    def _set_guards(
+        self,
+        permission_classes: list[type[BasePermission]],
+        extensions: list[FieldExtension],
+    ) -> None:
+        self.permission_classes: list[type[BasePermission]] = permission_classes
+        self.extensions = extensions
+        self._permission_extension = None
 
         # Automatically add the permissions extension
-        if len(self.permission_classes):
+        if permission_classes:
             from strawberry.permission import PermissionExtension
 
-            if not self.extensions:
-                self.extensions = []
             permission_instances = [
                 permission_class() for permission_class in permission_classes
             ]
-            # Append to make it run first (last is outermost)
-            self.extensions.append(
-                PermissionExtension(permission_instances, use_directives=False)
+            self._permission_extension = PermissionExtension(
+                permission_instances, use_directives=False
             )
-        self.deprecation_reason = deprecation_reason
+            # Append to make it run first (last is outermost)
+            self.extensions.append(self._permission_extension)
+
+    def _replace_guards(
+        self,
+        permission_classes: list[type[BasePermission]],
+        extensions: list[FieldExtension],
+        extensions_declared_by: StrawberryField | None,
+    ) -> None:
+        """Replace the permission classes and the extensions the field declares.
+
+        The extensions added for the field, like the one of
+        `relay.connection()`, are kept.
+        """
+        own_extensions = self._own_extensions or []
+        added_extensions = [
+            extension
+            for extension in self.extensions
+            if extension is not self._permission_extension
+            and all(extension is not own for own in own_extensions)
+        ]
+
+        self._set_guards(list(permission_classes), [*extensions, *added_extensions])
+        self._own_extensions = list(extensions)
+        self._extensions_declared_by = extensions_declared_by
+
+    def _copy_guards(self, other: StrawberryField) -> None:
+        """Give the field the permission classes and extensions of `other`."""
+        self.permission_classes = other.permission_classes[:]
+        self.extensions = other.extensions[:]
+        self._permission_extension = other._permission_extension
+        self._permission_classes_given = other._permission_classes_given
+        self._own_extensions = (
+            other._own_extensions[:] if other._own_extensions is not None else None
+        )
+        self._extensions_declared_by = other._extensions_declared_by
 
     def __copy__(self) -> Self:
         new_field = type(self)(
@@ -185,17 +249,13 @@ class StrawberryField(dataclasses.Field):
             is_subscription=self.is_subscription,
             description=self.description,
             base_resolver=self.base_resolver,
-            permission_classes=[],
             default=self.default,
             default_factory=self.default_factory,
             metadata=self.metadata.copy() if self.metadata is not None else None,
             deprecation_reason=self.deprecation_reason,
             directives=self.directives[:] if self.directives is not None else [],
-            extensions=self.extensions[:] if self.extensions is not None else [],
         )
-        new_field.permission_classes = (
-            self.permission_classes[:] if self.permission_classes is not None else []
-        )
+        new_field._copy_guards(self)
         new_field._arguments = (
             self._arguments[:] if self._arguments is not None else None
         )
@@ -644,13 +704,13 @@ def field(
         type_annotation=type_annotation,
         description=description,
         is_subscription=is_subscription,
-        permission_classes=permission_classes or [],
+        permission_classes=permission_classes,
         deprecation_reason=deprecation_reason,
         default=default,
         default_factory=default_factory,
         metadata=metadata,
         directives=directives or (),
-        extensions=extensions or [],
+        extensions=extensions,
     )
 
     if resolver:
