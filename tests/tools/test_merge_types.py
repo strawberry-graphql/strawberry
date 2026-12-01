@@ -3,6 +3,7 @@ from textwrap import dedent
 import pytest
 
 import strawberry
+from strawberry.exceptions import ConflictingInheritedFieldsError
 from strawberry.tools import merge_types
 
 
@@ -88,3 +89,29 @@ def test_fields_override():
     """It should warn when merging results in overriding fields"""
     with pytest.warns(Warning):  # noqa: PT030
         merge_types("FieldsOverride", (ComplexGreeter, SimpleGreeter))
+
+
+def test_fields_with_different_permission_classes_conflict():
+    class IsStaff(strawberry.BasePermission):
+        def has_permission(
+            self, source: object, info: strawberry.Info, **kwargs: object
+        ) -> bool:
+            return False
+
+    @strawberry.type
+    class Public:
+        @strawberry.field
+        def secret(self) -> str:
+            return "public"
+
+    @strawberry.type
+    class Restricted:
+        @strawberry.field(permission_classes=[IsStaff])
+        def secret(self) -> str:
+            return "restricted"
+
+    with (
+        pytest.warns(Warning, match="overridden fields: secret"),
+        pytest.raises(ConflictingInheritedFieldsError, match="Field `secret`"),
+    ):
+        merge_types("Merged", (Public, Restricted))
