@@ -205,8 +205,8 @@ class Edge(Generic[GenericType]):
     cursor: str = strawberry.field(description="A cursor for use in pagination.")
 ```
 
-EdgeTypes must have at least two fields - `cursor` and `node`. Each edge has it's
-own cursor and item (represented by the `node` field).
+EdgeTypes must have at least two fields - `cursor` and `node`. Each edge has
+it's own cursor and item (represented by the `node` field).
 
 Now that we have the types needed to implement pagination using Relay
 Connections, let us use them to paginate a list of users. For simplicity's sake,
