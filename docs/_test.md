@@ -50,7 +50,7 @@ class X:
     name: str
 ```
 
-<CodeNotes id="info">Strawberry is a cool library</CodeNotes>
+<CodeNotes id="info">This note explains the highlighted code above.</CodeNotes>
 
 ### Split code blocks
 
