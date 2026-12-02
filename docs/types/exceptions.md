@@ -123,7 +123,7 @@ await loader.load(1)
 
 ## Runtime exceptions
 
-Some errors are also thrown when trying to exectuing queries (mutations or
+Some errors are also thrown when trying to execute queries (mutations or
 subscriptions).
 
 ### MissingQueryError
