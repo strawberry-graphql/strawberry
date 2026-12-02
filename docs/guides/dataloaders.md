@@ -169,7 +169,7 @@ is `1`. The second call will check the cache for the key returned by
 `custom_cache_key` and will return the cache object from the loader cache.
 
 The implementation relies on users to handle conflicts while generating the
-cache key. In case of conflict the data will be overriden for the key.
+cache key. In case of conflict the data will be overridden for the key.
 
 ### Cache invalidation
 
@@ -432,7 +432,7 @@ app = MyGraphQL(schema)
 
 You can now run the example above with any ASGI server, you can read
 [ASGI](../integrations/asgi.md)) to get more details on how to run the app. In
-case you choose uvicorn you can install it wih
+case you choose uvicorn you can install it with
 
 ```shell
 pip install uvicorn

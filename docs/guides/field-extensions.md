@@ -70,7 +70,7 @@ without warning. Stable features include: `StrawberryField.type`,
 
 In some cases, the extended field needs to be compatible with the added
 extension. `FieldExtension` provides an `apply(field: StrawberryField)` method
-that can be overriden to modify the field. It is called during _Schema
+that can be overridden to modify the field. It is called during _Schema
 Conversion_. In the following example, we use `apply` to add a directive to the
 field:
 

@@ -400,7 +400,7 @@ class Subscription:
 ```
 
 Note the change in return signature for `join_chat_rooms` and the `yield None`
-after entering the `listen_to_channel` context manger.
+after entering the `listen_to_channel` context manager.
 
 ## Testing
 
@@ -497,7 +497,7 @@ can be extended:
 ### Passing connection params
 
 Connection parameters can be passed using the `connection_params` parameter of
-the `GraphQLWebsocketCommunicator` class. This is particularily useful to test
+the `GraphQLWebsocketCommunicator` class. This is particularly useful to test
 websocket authentication.
 
 ```python

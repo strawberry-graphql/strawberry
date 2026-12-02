@@ -104,7 +104,7 @@ const wsLink = new GraphQLWsLink(
 );
 ```
 
-and then, upon the establishment of the Susbcription request and underlying
+and then, upon the establishment of the Subscription request and underlying
 websocket connection, Strawberry injects this `connectionParams` object as
 follows:
 

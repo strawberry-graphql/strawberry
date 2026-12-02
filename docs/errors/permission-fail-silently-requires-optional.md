@@ -28,7 +28,7 @@ class Query:
 schema = strawberry.Schema(query=Query)
 ```
 
-This happens because fail_silently is suppsed to hide the field from a user
+This happens because fail_silently is supposed to hide the field from a user
 without an error in case of no permissions. However, non-nullable fields always
 raise an error when they are set to null. The only exception to that is a list,
 because an empty list can be returned.

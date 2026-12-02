@@ -203,7 +203,7 @@ In our previous example using class based context, the actual runtime context a
 When inside a query/mutation resolver, `request` and `response` are always set
 and `socket` is only set in subscriptions.
 
-To distinguish theses cases typing wise, the integration provides two classes
+To distinguish these cases typing wise, the integration provides two classes
 that will help you to enforce strong typing:
 
 ```python
