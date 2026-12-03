@@ -4,7 +4,6 @@ title: List of breaking changes and deprecations
 
 # List of breaking changes and deprecations
 
-- [Version 0.345.0 - 3 December 2026](./breaking-changes/0.345.0.md)
 - [Version 0.344.0 - 3 December 2026](./breaking-changes/0.344.0.md)
 - [Version 0.343.0 - 1 December 2026](./breaking-changes/0.343.0.md)
 - [Version 0.342.0 - 30 November 2026](./breaking-changes/0.342.0.md)

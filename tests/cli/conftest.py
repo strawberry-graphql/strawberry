@@ -21,12 +21,12 @@ def cli_runner() -> CliRunner:
 def dev_server_client(monkeypatch: pytest.MonkeyPatch) -> TestClient:
     from starlette.testclient import TestClient
 
-    from strawberry.cli.dev_server import app
-
     monkeypatch.setenv(
         DEV_SERVER_SCHEMA_ENV_VAR_KEY,
         "tests.fixtures.sample_package.sample_module",
     )
+
+    from strawberry.cli.dev_server import app
 
     return TestClient(app)
 

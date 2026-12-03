@@ -131,3 +131,48 @@ def test_missing_dev_server_dependencies(
 def test_dev_server_routes(dev_server_client: TestClient, path: str):
     response = dev_server_client.get(path)
     assert response.status_code == 200
+
+
+@pytest.mark.parametrize(
+    "origin",
+    [
+        "http://localhost:5173",
+        "http://127.0.0.1:3000",
+        "http://[::1]:8080",
+        "https://localhost",
+    ],
+)
+def test_dev_server_allows_local_origins(dev_server_client: TestClient, origin: str):
+    response = dev_server_client.post(
+        "/graphql", json={"query": "{ __typename }"}, headers={"Origin": origin}
+    )
+
+    assert response.status_code == 200
+    assert response.headers["access-control-allow-origin"] == origin
+
+
+@pytest.mark.parametrize(
+    "origin",
+    [
+        "https://example.com",
+        "http://localhost.example.com",
+        "http://127.0.0.1.example.com",
+        "http://192.168.1.10:3000",
+    ],
+)
+def test_dev_server_rejects_other_origins(dev_server_client: TestClient, origin: str):
+    response = dev_server_client.post(
+        "/graphql", json={"query": "{ __typename }"}, headers={"Origin": origin}
+    )
+    assert "access-control-allow-origin" not in response.headers
+
+    preflight = dev_server_client.options(
+        "/graphql",
+        headers={
+            "Origin": origin,
+            "Access-Control-Request-Method": "POST",
+            "Access-Control-Request-Headers": "content-type",
+        },
+    )
+    assert preflight.status_code == 400
+    assert "access-control-allow-origin" not in preflight.headers
