@@ -2,9 +2,10 @@
 release type: minor
 ---
 
-This release makes `strawberry dev` listen on `127.0.0.1` by default, pins the
-Apollo Sandbox and Pathfinder IDE pages to known versions, and adds a production
-checklist to the deployment docs.
+This release fixes `strawberry dev` listening on every network interface by
+default: it now listens on `127.0.0.1`. It also pins the Apollo Sandbox and
+Pathfinder IDE pages to known versions and adds a production checklist to the
+deployment docs.
 
 - `strawberry dev` now binds to the loopback interface instead of `0.0.0.0`. The
   development server runs with debugging enabled and accepts requests from any

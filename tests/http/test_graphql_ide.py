@@ -32,7 +32,14 @@ async def test_renders_graphql_ide(
         )
 
     if graphql_ide == "pathfinder":
-        assert "@pathfinder-ide/react@0.2.6?deps=react@18.2.0" in response.text
+        assert (
+            '"react-dom": "https://esm.sh/react-dom@18.2.0'
+            '?deps=react@18.2.0,scheduler@0.23.0"'
+        ) in response.text
+        assert (
+            '"@pathfinder-ide/react": "https://esm.sh/@pathfinder-ide/react@0.2.6'
+            '?deps=react@18.2.0,react-dom@18.2.0,scheduler@0.23.0"'
+        ) in response.text
 
     if graphql_ide == "graphiql":
         assert "unpkg.com/graphiql" in response.text
