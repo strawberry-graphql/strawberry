@@ -326,6 +326,38 @@ async def test_repeated_connection_init_is_ignored(ws_raw: WebSocketClient):
     assert not ws.closed
 
 
+async def test_repeated_connection_init_does_not_add_keep_alives(
+    http_client_class: type[HttpClient],
+):
+    # Each keep-alive task sends one "ka" as it starts, then none for 10 s.
+    http_client = http_client_class(schema, keep_alive=True, keep_alive_interval=10)
+
+    async with http_client.ws_connect(
+        "/graphql", protocols=[GRAPHQL_WS_PROTOCOL]
+    ) as ws:
+        for _ in range(5):
+            await ws.send_legacy_message({"type": "connection_init"})
+        await ws.send_legacy_message(
+            {
+                "type": "start",
+                "id": "demo",
+                "payload": {
+                    "query": 'subscription { echo(message: "Hi", delay: 0.2) }'
+                },
+            }
+        )
+
+        message_types = []
+        while not message_types or message_types[-1] != "complete":
+            message = await ws.receive_json()
+            message_types.append(message["type"])
+
+        assert message_types.count("connection_ack") == 1
+        assert message_types.count("ka") == 1
+
+        await ws.send_legacy_message({"type": "connection_terminate"})
+
+
 async def test_start_without_connection_init_is_rejected(
     ws_raw: WebSocketClient,
 ):
