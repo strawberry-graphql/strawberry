@@ -65,6 +65,7 @@ class BaseGraphQLWSHandler(Generic[Context, RootValue]):
         self.subscriptions: dict[str, AsyncGenerator] = {}
         self.tasks: dict[str, asyncio.Task] = {}
         self.connection_init_received: bool = False
+        self.connection_timed_out: bool = False
         self.connection_acknowledged: bool = False
 
     async def handle(self) -> None:
@@ -119,6 +120,7 @@ class BaseGraphQLWSHandler(Generic[Context, RootValue]):
             if self.connection_init_received:
                 return  # pragma: no cover
 
+            self.connection_timed_out = True
             await self.websocket.close(
                 code=4408, reason="Connection initialisation timeout"
             )
@@ -126,6 +128,10 @@ class BaseGraphQLWSHandler(Generic[Context, RootValue]):
             logger.exception("Failed to close a connection that was not initialised")
 
     async def handle_connection_init(self, message: ConnectionInitMessage) -> None:
+        if self.connection_timed_out:
+            # The connection is being closed for not initialising in time.
+            return  # pragma: no cover
+
         if self.connection_init_timeout_task:
             self.connection_init_timeout_task.cancel()
 

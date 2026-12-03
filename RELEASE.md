@@ -2,8 +2,8 @@
 release type: minor
 ---
 
-This release hardens the legacy `graphql-ws` WebSocket protocol and the
-WebSocket origin check.
+This release fixes connection initialisation on the legacy `graphql-ws`
+WebSocket protocol and async overrides of the WebSocket origin check.
 
 - A repeated `connection_init` message on a `graphql-ws` connection is now
   ignored. Previously each one replaced the `connection_params` that running
