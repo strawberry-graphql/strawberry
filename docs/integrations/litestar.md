@@ -58,10 +58,12 @@ The `make_graphql_controller` function accepts the following options:
   `(GRAPHQL_TRANSPORT_WS_PROTOCOL, GRAPHQL_WS_PROTOCOL)`, the allowed
   subscription protocols. Include `MULTIPART_SUBSCRIPTION_PROTOCOL` to enable
   multipart subscriptions or `GRAPHQL_SSE_PROTOCOL` to enable SSE.
-- `connection_init_wait_timeout` optional, default to `timedelta(minutes=1)`,
-  the maximum time to wait for the connection initialization message when using
-  `graphql-transport-ws`
+- `connection_init_wait_timeout`: optional, defaults to `timedelta(minutes=1)`,
+  the maximum time to wait for the connection initialization message on a
+  WebSocket connection, for both the `graphql-transport-ws`
   [protocol](https://github.com/enisdenjo/graphql-ws/blob/master/PROTOCOL.md#connectioninit)
+  and the legacy `graphql-ws` protocol. A connection that does not send it in
+  time is closed with code `4408`.
 - `multipart_uploads_enabled`: optional, defaults to `False`, controls whether
   to enable multipart uploads. Please make sure to consider the
   [security implications mentioned in the GraphQL Multipart Request Specification](https://github.com/jaydenseric/graphql-multipart-request-spec/blob/master/readme.md#security)

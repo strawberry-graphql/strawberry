@@ -587,6 +587,12 @@ class MyGraphQLHTTPConsumer(GraphQLHTTPConsumer):
 - `subscription_protocols`: optional, defaults to
   `(GRAPHQL_TRANSPORT_WS_PROTOCOL, GRAPHQL_WS_PROTOCOL)`, the allowed WebSocket
   subscription protocols.
+- `connection_init_wait_timeout`: optional, defaults to `timedelta(minutes=1)`,
+  the maximum time to wait for the connection initialization message on a
+  WebSocket connection, for both the `graphql-transport-ws`
+  [protocol](https://github.com/enisdenjo/graphql-ws/blob/master/PROTOCOL.md#connectioninit)
+  and the legacy `graphql-ws` protocol. A connection that does not send it in
+  time is closed with code `4408`.
 - `allowed_origins`: optional, defaults to `()`, the origins of browser pages
   other than your own that may open WebSocket connections, such as
   `["https://app.example.com"]`. Same-origin pages and clients that don't send

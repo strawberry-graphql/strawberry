@@ -93,6 +93,33 @@ def test_is_websocket_origin_allowed_can_be_overridden():
         connect(app, origin="https://example.com.evil.example")
 
 
+def test_async_is_websocket_origin_allowed_override_is_rejected(
+    caplog: pytest.LogCaptureFixture,
+):
+    from starlette.websockets import WebSocketDisconnect
+
+    from strawberry.asgi import GraphQL
+
+    class AsyncOriginGraphQL(GraphQL):
+        # the hook is sync; the coroutine this returns is truthy whatever it
+        # would resolve to
+        async def is_websocket_origin_allowed(  # type: ignore[override]
+            self, request: Any, origin: str
+        ) -> bool:
+            return origin == "https://app.example.com"
+
+    app = AsyncOriginGraphQL(schema)
+
+    for origin in ("https://evil.example", "https://app.example.com"):
+        with pytest.raises(WebSocketDisconnect):
+            connect(app, origin=origin)
+
+    assert (
+        "`AsyncOriginGraphQL.is_websocket_origin_allowed` returned an awaitable"
+        in caplog.text
+    )
+
+
 def test_invalid_allowed_origins_fail_at_construction():
     from strawberry.asgi import GraphQL
 
