@@ -1,5 +1,6 @@
 import abc
 import asyncio
+import inspect
 import json
 import logging
 from collections.abc import AsyncGenerator, Callable, Collection, Mapping, Sequence
@@ -198,6 +199,9 @@ class AsyncBaseHTTPView(
         Override it for rules a list can't express, such as allowing every
         subdomain. Allowing an origin lets pages on it act with the user's
         cookies, so only allow origins you trust.
+
+        It must be a regular method: an ``async def`` override is rejected,
+        along with the connection, because its result can't be awaited here.
         """
         if "*" in self.allowed_origins:
             return True
@@ -223,7 +227,25 @@ class AsyncBaseHTTPView(
         ):
             return True
 
-        if self.is_websocket_origin_allowed(request, origin):
+        allowed = self.is_websocket_origin_allowed(request, origin)
+
+        # The hook is synchronous. An override written as `async def` returns
+        # a coroutine, which is truthy whatever it would resolve to, so
+        # trusting it would accept every origin. Fail closed instead.
+        if inspect.isawaitable(allowed):
+            if inspect.iscoroutine(allowed):
+                allowed.close()
+
+            logger.error(
+                "`%s.is_websocket_origin_allowed` returned an awaitable. It "
+                "must be a regular method, not `async def`. Rejecting the "
+                "WebSocket connection from origin %r.",
+                type(self).__name__,
+                origin,
+            )
+            return False
+
+        if allowed:
             return True
 
         logger.warning(

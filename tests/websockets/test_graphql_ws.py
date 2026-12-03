@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import json
 from collections.abc import AsyncGenerator
+from datetime import timedelta
 from typing import TYPE_CHECKING
 from unittest import mock
 
@@ -253,6 +254,76 @@ async def test_rejecting_connection_with_custom_connection_error_payload(
     assert ws_raw.closed
     assert ws_raw.close_code == 1011
     assert not ws_raw.close_reason
+
+
+async def test_connection_init_timeout(http_client_class: type[HttpClient]):
+    """Like on graphql-transport-ws, a connection that does not send
+    connection_init in time is closed with 4408."""
+    test_client = http_client_class(
+        schema, connection_init_wait_timeout=timedelta(seconds=0)
+    )
+
+    async with test_client.ws_connect(
+        "/graphql", protocols=[GRAPHQL_WS_PROTOCOL]
+    ) as ws:
+        await ws.receive(timeout=2)
+        assert ws.closed
+        assert ws.close_code == 4408
+        assert ws.close_reason == "Connection initialisation timeout"
+
+
+async def test_connection_init_cancels_the_timeout(ws: WebSocketClient):
+    await ws.send_legacy_message(
+        {
+            "type": "start",
+            "id": "demo",
+            "payload": {
+                "query": "subscription { debug { isConnectionInitTimeoutTaskDone } }"
+            },
+        }
+    )
+
+    data_message: DataMessage = await ws.receive_json()
+    assert data_message["type"] == "data"
+    assert data_message["payload"]["data"] == {
+        "debug": {"isConnectionInitTimeoutTaskDone": True}
+    }
+
+    complete_message: CompleteMessage = await ws.receive_json()
+    assert complete_message["type"] == "complete"
+
+
+async def test_repeated_connection_init_is_ignored(ws_raw: WebSocketClient):
+    """A repeated connection_init must not replace the connection params,
+    call on_ws_connect again or start another keep-alive task."""
+    ws = ws_raw
+
+    await ws.send_legacy_message(
+        {"type": "connection_init", "payload": {"strawberry": "rocks"}}
+    )
+    connection_ack_message: ConnectionAckMessage = await ws.receive_json()
+    assert connection_ack_message == {"type": "connection_ack"}
+
+    # on_ws_connect would reject this payload if it ran again
+    await ws.send_legacy_message(
+        {"type": "connection_init", "payload": {"test-reject": True}}
+    )
+    # and a first connection_init with this payload would close the connection
+    await ws.send_legacy_message({"type": "connection_init", "payload": "rocks"})
+    await ws.send_legacy_message(
+        {
+            "type": "start",
+            "id": "demo",
+            "payload": {"query": "subscription { connectionParams }"},
+        }
+    )
+
+    data_message: DataMessage = await ws.receive_json()
+    assert data_message["type"] == "data"
+    assert data_message["payload"]["data"] == {
+        "connectionParams": {"strawberry": "rocks"}
+    }
+    assert not ws.closed
 
 
 async def test_start_without_connection_init_is_rejected(

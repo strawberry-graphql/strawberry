@@ -209,6 +209,10 @@ class MyGraphQLRouter(GraphQLRouter):
         return host == "example.com" or host.endswith(".example.com")
 ```
 
+`is_websocket_origin_allowed` must be a regular method. An `async def` override
+can't be awaited during the handshake, so Strawberry rejects the connection and
+logs an error on the `strawberry.ws` logger.
+
 <Warning>
 
 Passing `allowed_origins=["*"]` turns the check off. Only do this if your
