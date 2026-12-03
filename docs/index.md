@@ -133,14 +133,14 @@ strawberry dev schema
 This will start a dev server, you should see the following output:
 
 ```text
-Running strawberry on http://0.0.0.0:8000/graphql 🍓
+Running strawberry on http://127.0.0.1:8000/graphql 🍓
 ```
 
 ## Step 6: execute your first query
 
 We can now execute GraphQL queries. Strawberry comes with a tool called
 **GraphiQL**. To open it go to
-[http://0.0.0.0:8000/graphql](http://0.0.0.0:8000/graphql)
+[http://127.0.0.1:8000/graphql](http://127.0.0.1:8000/graphql)
 
 You should see something like this:
 

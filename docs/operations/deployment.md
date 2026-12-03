@@ -4,29 +4,25 @@ title: Deployment
 
 # Deployment
 
-Before deploying your GraphQL app to production you should disable `GraphiQL`
-and `Introspection`.
+A schema that is convenient to explore during development exposes more than it
+should in production. Before deploying your GraphQL app go through the checklist
+below; each item links to the page that explains the option in detail.
 
-## Why are they a problem?
+## Production checklist
 
-1. They can reveal sensitive information (e.g. internal business logic)
+### Turn off the GraphQL IDE
 
-2. They make it easier for malicious parties to reverse engineer your GraphQL
-   API
+GraphiQL, Apollo Sandbox and Pathfinder are useful during development but should
+not be served in production. They reveal your schema to anyone who can reach the
+endpoint, and they load their code from third party CDNs. Only the GraphiQL page
+pins its assets to exact versions with subresource integrity hashes. The Apollo
+Sandbox page loads Apollo's script from the `v2` path of Apollo's CDN, which is
+pinned to a major version and is not integrity-checked, and Pathfinder is loaded
+as ES modules from esm.sh, which are not integrity-checked either. Use GraphiQL
+if you need SRI.
 
-[See more on this topic](https://www.apollographql.com/blog/graphql/security/why-you-should-disable-graphql-introspection-in-production/)
-
-## How to disable them
-
-### GraphiQL
-
-GraphiQL is useful during testing and development but should be disabled in
-production by default.
-
-It can be turned off by setting the `graphql_ide` option to `None`
-
-See the Strawberry Options documentation for the integration you are using for
-more information on how to disable it:
+Turn the IDE off by setting the `graphql_ide` option of your view to `None`. See
+the options of the integration you are using:
 
 - [AIOHTTP](../integrations/aiohttp.md#options)
 - [ASGI](../integrations/asgi.md#options)
@@ -36,26 +32,86 @@ more information on how to disable it:
 - [Quart](../integrations/quart.md#options)
 - [Sanic](../integrations/sanic.md#options)
 - [Chalice](../integrations/chalice.md#options)
-- [Starlette](../integrations/starlette.md#options)
+- [Starlette](../integrations/starlette.md)
+- [Litestar](../integrations/litestar.md#options)
 
-### Introspection
+### Disable introspection
 
-Introspection should primarily be used as a discovery and diagnostic tool for
-testing and development, and should be disabled in production by default.
+Introspection is a discovery tool for development. In production it makes it
+easier for malicious parties to reverse engineer your API and can reveal
+internal business logic. Add the
+[`DisableIntrospection`](../extensions/disable-introspection.md) extension to
+your schema.
 
-You can disable introspection by
-[adding a validation rule extension](../extensions/add-validation-rules.md#more-examples).
+[See more on this topic](https://www.apollographql.com/blog/graphql/security/why-you-should-disable-graphql-introspection-in-production/)
 
-## Security extensions
+### Disable field suggestions
 
-Strawberry provides some security extensions to limit various aspects of the
-GraphQL document. These are recommended in production.
+When a query names a field that does not exist, the error message suggests
+similar field names, which leaks parts of the schema even with introspection
+disabled. Set
+[`disable_field_suggestions`](../types/schema-configurations.md#disable_field_suggestions)
+in your `StrawberryConfig`.
 
-- [query depth](../extensions/query-depth-limiter.md)
-- [max number of aliases](../extensions/max-aliases-limiter.md)
-- [max number of tokens](../extensions/max-tokens-limiter.md)
+### Mask unexpected errors
 
-# More resources
+By default the message of any exception raised while executing an operation is
+returned to the client. Add the [`MaskErrors`](../extensions/mask-errors.md)
+extension so that unexpected errors are replaced with a generic message, while
+the original error is still logged on the server.
+
+### Limit the cost of a document
+
+A single document can be made arbitrarily expensive to validate and execute.
+Strawberry provides extensions that reject a document before it is executed:
+
+- [`QueryDepthLimiter`](../extensions/query-depth-limiter.md) limits how deeply
+  selections can be nested
+- [`MaxAliasesLimiter`](../extensions/max-aliases-limiter.md) limits how many
+  times a field can be requested through aliases
+- [`MaxTokensLimiter`](../extensions/max-tokens-limiter.md) limits the size of
+  the document
+
+If you use relay connections, keep
+[`relay_max_results`](../types/schema-configurations.md#relay_max_results) at a
+value that your resolvers can serve, and cap the length of list arguments that
+your resolvers pass to a [DataLoader](../guides/dataloaders.md).
+
+### Restrict WebSocket origins
+
+Browsers do not apply CORS to WebSocket connections, so Strawberry checks the
+`Origin` header of every WebSocket handshake itself. By default a handshake from
+a page on another origin is refused with a 403 response; same-origin pages and
+clients that send no `Origin` header are accepted. If your frontend is served
+from a different origin than your GraphQL endpoint, list that origin in
+[`allowed_origins`](../general/subscriptions.md#restricting-websocket-origins).
+Avoid `allowed_origins=["*"]`, which turns the check off and lets any website
+open a connection with your users' cookies.
+
+### Decide whether queries via GET are needed
+
+The `allow_queries_via_get` option of every view accepts queries in the query
+string of a GET request, which is convenient for caching but lets a query be
+triggered by a link or an image tag. Set it to `False` unless you rely on it;
+mutations are never accepted over GET.
+
+### Keep query batching bounded
+
+[Query batching](../guides/query-batching.md) lets a client send many operations
+in one request. It is disabled by default; if you enable it, set
+`max_operations` to the smallest number your clients need, since every operation
+in a batch is validated and executed, and the limits above apply per operation.
+
+### Configure logging
+
+Errors raised while executing an operation are logged through the
+`strawberry.execution` logger. Make sure that logger has a handler in production
+and that its output goes to a place you monitor: with `MaskErrors` the client
+only sees a generic message, so the log is where the original error can be
+found. Keep the log level at `WARNING` or above for the request path and be
+aware that error messages can contain values sent by the client.
+
+## More resources
 
 See the documentation for the integration you are using for more information on
 deployment:

@@ -23,6 +23,12 @@ for path in paths:
     routes.append(WebSocketRoute(path, graphql_app))
 
 app = Starlette(debug=True, routes=routes)
+# Only pages served from this machine, such as a frontend dev server on another
+# port, may read responses cross-origin. Any other website open in the
+# developer's browser must not be able to query the dev server.
 app.add_middleware(
-    CORSMiddleware, allow_headers=["*"], allow_origins=["*"], allow_methods=["*"]
+    CORSMiddleware,
+    allow_headers=["*"],
+    allow_origin_regex=r"https?://(localhost|127\.0\.0\.1|\[::1\])(:\d+)?",
+    allow_methods=["*"],
 )
