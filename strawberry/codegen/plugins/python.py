@@ -205,10 +205,7 @@ class PythonPlugin(QueryCodegenPlugin):
         )
 
     def _print_scalar_type(self, type_: GraphQLScalar) -> str:
-        if (
-            type_.name in self.scalar_map
-            or type_.name in self.SCALARS_TO_PYTHON_TYPES
-        ):
+        if type_.name in self.scalar_map or type_.name in self.SCALARS_TO_PYTHON_TYPES:
             return ""
 
         if type_.python_type is None:

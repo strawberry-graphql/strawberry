@@ -305,7 +305,10 @@ def test_can_use_custom_cli_plugin(
 
 
 def test_codegen_scalar_cli_and_config(
-    cli_app: Typer, cli_runner: CliRunner, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    cli_app: Typer,
+    cli_runner: CliRunner,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
 ):
     app_file = tmp_path / "scalar_app.py"
     app_file.write_text(

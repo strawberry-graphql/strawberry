@@ -98,9 +98,7 @@ def _load_scalar_map(
             try:
                 import yaml  # type: ignore[import-untyped]
             except ImportError as exc:
-                rich.print(
-                    "[red]Error: PyYAML is required to read YAML config files"
-                )
+                rich.print("[red]Error: PyYAML is required to read YAML config files")
                 raise typer.Exit(1) from exc
             data = yaml.safe_load(raw_text) or {}
         else:
@@ -136,10 +134,7 @@ def _load_plugins(
     plugins = []
     for ptype_id in plugin_ids:
         ptype = _load_plugin(ptype_id)
-        if (
-            scalar_map
-            and "scalar_map" in inspect.signature(ptype.__init__).parameters
-        ):
+        if scalar_map and "scalar_map" in inspect.signature(ptype.__init__).parameters:
             plugin = ptype(query, scalar_map=scalar_map)  # type: ignore[call-arg]
         else:
             plugin = ptype(query)
