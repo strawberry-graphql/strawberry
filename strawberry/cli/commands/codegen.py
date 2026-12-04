@@ -128,14 +128,14 @@ def _load_scalar_map(
             raise typer.Exit(1)
 
         if not isinstance(data, dict):
-            rich.print(
-                f"[red]Error: Config root in {config_path} must be a mapping"
-            )
+            rich.print(f"[red]Error: Config root in {config_path} must be a mapping")
             raise typer.Exit(1)
 
         scalars = data.get("scalars", {})
         if not isinstance(scalars, dict):
-            rich.print(f"[red]Error: Config 'scalars' in {config_path} must be a mapping")
+            rich.print(
+                f"[red]Error: Config 'scalars' in {config_path} must be a mapping"
+            )
             raise typer.Exit(1)
         for k, v in scalars.items():
             key = str(k).strip()

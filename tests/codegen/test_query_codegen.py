@@ -213,9 +213,11 @@ def test_python_plugin_scalar_security_literals_and_import_collisions(tmp_path):
             "AddrB": "supplier.models.Address",
         },
     )
-    output = QueryCodegen(local_schema, plugins=[plugin]).run(
-        "query Safe { mode addrA addrB }"
-    ).to_string()
+    output = (
+        QueryCodegen(local_schema, plugins=[plugin])
+        .run("query Safe { mode addrA addrB }")
+        .to_string()
+    )
 
     assert "from typing import Literal" in output
     assert "from customer.models import Address" in output

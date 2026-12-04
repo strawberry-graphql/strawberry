@@ -144,9 +144,7 @@ class PythonPlugin(QueryCodegenPlugin):
         try:
             tree = ast.parse(stripped, mode="eval")
         except SyntaxError as exc:
-            raise ValueError(
-                f"Invalid scalar type annotation: {annotation!r}"
-            ) from exc
+            raise ValueError(f"Invalid scalar type annotation: {annotation!r}") from exc
         transformed = self._transform_type_ast(tree.body, annotation)
         return ast.unparse(transformed)
 
