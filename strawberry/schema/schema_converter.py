@@ -363,9 +363,7 @@ def get_arguments(
     scalar_registry: Mapping[object, ScalarWrapper | ScalarDefinition],
 ) -> tuple[list[Any], dict[str, Any]]:
     type_definition = (
-        source.__strawberry_definition__
-        if has_object_definition(source)
-        else None
+        source.__strawberry_definition__ if has_object_definition(source) else None
     )
     if type_definition is None and info is not None:
         parent_type = getattr(info._raw_info, "parent_type", None)
