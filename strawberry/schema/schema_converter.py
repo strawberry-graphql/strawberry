@@ -362,12 +362,26 @@ def get_arguments(
     config: StrawberryConfig,
     scalar_registry: Mapping[object, ScalarWrapper | ScalarDefinition],
 ) -> tuple[list[Any], dict[str, Any]]:
+    type_definition = (
+        source.__strawberry_definition__
+        if has_object_definition(source)
+        else None
+    )
+    if type_definition is None and info is not None:
+        parent_type = getattr(info._raw_info, "parent_type", None)
+        if parent_type is not None and hasattr(parent_type, "extensions"):
+            type_definition = parent_type.extensions.get(
+                GraphQLCoreConverter.DEFINITION_BACKREF
+            )
+
     kwargs = convert_arguments(
         kwargs,
         field.arguments,
         scalar_registry=scalar_registry,
         config=config,
         info=info,
+        type_definition=type_definition,
+        origin=field.origin if isinstance(field.origin, type) else None,
     )
 
     # Let field extensions reshape the converted arguments before the resolver
@@ -458,9 +472,19 @@ class GraphQLCoreConverter:
 
         return scalar_registry
 
-    def from_argument(self, argument: StrawberryArgument) -> GraphQLArgument:
+    def from_argument(
+        self,
+        argument: StrawberryArgument,
+        *,
+        type_definition: StrawberryObjectDefinition | None = None,
+        origin: type | None = None,
+    ) -> GraphQLArgument:
+        resolved_type = argument.resolve_type(
+            type_definition=type_definition,
+            origin=origin,
+        )
         argument_type = cast(
-            "GraphQLInputType", self.from_maybe_optional(argument.type)
+            "GraphQLInputType", self.from_maybe_optional(resolved_type)
         )
         if argument.is_maybe:
             default_value: Any = Undefined
@@ -468,7 +492,7 @@ class GraphQLCoreConverter:
             default_value = (
                 Undefined
                 if argument.default is UNSET
-                else self._to_input_value(argument.default, argument.type)
+                else self._to_input_value(argument.default, resolved_type)
             )
 
         return GraphQLArgument(
@@ -678,9 +702,14 @@ class GraphQLCoreConverter:
             resolver = lambda event, *_, **__: event  # noqa: E731
 
         graphql_arguments = {}
+        field_origin = field.origin if isinstance(field.origin, type) else None
         for argument in field.arguments:
             argument_name = self.config.name_converter.from_argument(argument)
-            graphql_arguments[argument_name] = self.from_argument(argument)
+            graphql_arguments[argument_name] = self.from_argument(
+                argument,
+                type_definition=type_definition,
+                origin=field_origin,
+            )
 
         return GraphQLField(
             type_=field_type,
