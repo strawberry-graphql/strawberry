@@ -215,23 +215,26 @@ class StrawberryAnnotation:
         if isinstance(resolved, StrawberryType):
             return resolved.copy_with(type_var_map)
 
-        if self._is_graphql_generic(resolved):
-            origin_type = get_origin(resolved)
-            type_args = get_args(resolved)
-            new_args = []
-            for arg in type_args:
-                if is_type_var(arg) and arg.__name__ in type_var_map:
-                    new_args.append(type_var_map[arg.__name__])
-                elif isinstance(arg, StrawberryType) or self._is_type_generic(arg):
-                    new_args.append(
-                        self._copy_generic_with_type_var_map(arg, type_var_map)
-                    )
-                else:
-                    new_args.append(arg)
+        if is_type_var(resolved) and resolved.__name__ in type_var_map:
+            return type_var_map[resolved.__name__]
 
-            if has_object_definition(origin_type) and not any(
-                is_type_var(a) for a in new_args
+        origin_type = get_origin(resolved)
+        if origin_type is not None:
+            type_args = get_args(resolved)
+            new_args = [
+                self._copy_generic_with_type_var_map(arg, type_var_map)
+                for arg in type_args
+            ]
+
+            if self._is_graphql_generic(resolved) and has_object_definition(
+                origin_type
             ):
+                if any(is_type_var(a) for a in new_args):
+                    return (
+                        origin_type[new_args[0]]
+                        if len(new_args) == 1
+                        else origin_type[tuple(new_args)]
+                    )
                 if not any(isinstance(a, StrawberryType) for a in new_args):
                     specialized = (
                         origin_type[new_args[0]]
@@ -239,17 +242,22 @@ class StrawberryAnnotation:
                         else origin_type[tuple(new_args)]
                     )
                     return self.create_concrete_type(specialized)
+                declared_params = getattr(origin_type, "__parameters__", ())
                 param_map = dict(
                     zip(
-                        (
-                            p.__name__
-                            for p in origin_type.__strawberry_definition__.type_params
-                        ),
+                        (p.__name__ for p in declared_params),
                         new_args,
                         strict=False,
                     )
                 )
                 return origin_type.__strawberry_definition__.copy_with(param_map)
+
+            if new_args != list(type_args):
+                return (
+                    origin_type[new_args[0]]
+                    if len(new_args) == 1
+                    else origin_type[tuple(new_args)]
+                )
 
         return resolved
 

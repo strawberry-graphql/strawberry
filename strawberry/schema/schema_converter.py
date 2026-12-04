@@ -362,15 +362,15 @@ def get_arguments(
     config: StrawberryConfig,
     scalar_registry: Mapping[object, ScalarWrapper | ScalarDefinition],
 ) -> tuple[list[Any], dict[str, Any]]:
-    type_definition = (
-        source.__strawberry_definition__ if has_object_definition(source) else None
-    )
-    if type_definition is None and info is not None:
+    type_definition = None
+    if info is not None:
         parent_type = getattr(info._raw_info, "parent_type", None)
         if parent_type is not None and hasattr(parent_type, "extensions"):
             type_definition = parent_type.extensions.get(
                 GraphQLCoreConverter.DEFINITION_BACKREF
             )
+    if type_definition is None and has_object_definition(source):
+        type_definition = source.__strawberry_definition__
 
     kwargs = convert_arguments(
         kwargs,
@@ -484,7 +484,7 @@ class GraphQLCoreConverter:
         argument_type = cast(
             "GraphQLInputType", self.from_maybe_optional(resolved_type)
         )
-        if argument.is_maybe:
+        if argument.is_maybe or isinstance(resolved_type, StrawberryMaybe):
             default_value: Any = Undefined
         else:
             default_value = (
