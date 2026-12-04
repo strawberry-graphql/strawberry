@@ -305,7 +305,10 @@ def test_can_use_custom_cli_plugin(
 
 
 def test_codegen_shared_fragments(
-    cli_app: Typer, cli_runner: CliRunner, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    cli_app: Typer,
+    cli_runner: CliRunner,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
 ):
     import importlib
     import sys
