@@ -152,3 +152,47 @@ def test_python_plugin_emits_schema_descriptions_as_docstrings(tmp_path):
     assert '    title: str\n    """Title with "quotes"."""' in output
     # Generated Python must be syntactically valid
     compile(output, "ops.py", "exec")
+
+
+def test_python_plugin_docstring_edge_cases_and_fragments(tmp_path):
+    from typing import Union
+
+    import strawberry
+
+    @strawberry.type(description='Example: """')
+    class Bug:
+        id: strawberry.ID = strawberry.field(description="")
+        note: str = strawberry.field(description="Null\x00byte")
+
+    @strawberry.type(description="A feature item.")
+    class Feature:
+        id: strawberry.ID
+
+    @strawberry.type
+    class Query:
+        @strawberry.field
+        def item(self) -> Union[Bug, Feature]:
+            return Feature(id=strawberry.ID("1"))
+
+    local_schema = strawberry.Schema(query=Query)
+
+    frag_doc = """
+    fragment BugFields on Bug {
+        id
+        note
+    }
+    query GetItem {
+        item {
+            ... on Bug { id note }
+            ... on Feature { id }
+        }
+    }
+    """
+    query = tmp_path / "edge.graphql"
+    output = QueryCodegen(local_schema, plugins=[PythonPlugin(query)]).run(frag_doc).to_string()
+
+    assert 'class BugFields:\n    """Example: \\"\\"\\""""' in output
+    assert '    id: str\n    """"""' in output
+    assert '    note: str\n    """Null\\x00byte"""' in output
+    assert 'class GetItemResultItemFeature:\n    """A feature item."""' in output
+    compile(output, "edge.py", "exec")
