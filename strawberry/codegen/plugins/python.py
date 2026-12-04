@@ -107,6 +107,14 @@ class PythonPlugin(QueryCodegenPlugin):
 
         return type_.name
 
+    def _format_docstring(self, description: str) -> str:
+        escaped = description.replace("\\", "\\\\").replace('"""', '\\"\\"\\"')
+        if escaped.endswith('"'):
+            escaped = escaped[:-1] + '\\"'
+        if "\n" in escaped:
+            return f'"""\n{escaped}\n"""'
+        return f'"""{escaped}"""'
+
     def _print_field(self, field: GraphQLField) -> str:
         name = field.name
 
@@ -116,7 +124,10 @@ class PythonPlugin(QueryCodegenPlugin):
         default_value = ""
         if field.default_value is not None:
             default_value = f" = {self._print_argument_value(field.default_value)}"
-        return f"{name}: {self._get_type_name(field.type)}{default_value}"
+        line = f"{name}: {self._get_type_name(field.type)}{default_value}"
+        if field.description:
+            return f"{line}\n{self._format_docstring(field.description)}"
+        return line
 
     def _print_argument_value(self, argval: GraphQLArgumentValue) -> str:
         if hasattr(argval, "values"):
@@ -163,6 +174,12 @@ class PythonPlugin(QueryCodegenPlugin):
         lines = [
             f"class {type_.name}:",
         ]
+        if type_.description:
+            lines.append(
+                textwrap.indent(self._format_docstring(type_.description), indent)
+            )
+            if fields or type_.graphql_typename:
+                lines.append("")
         if type_.graphql_typename:
             lines.append(
                 textwrap.indent(f"# typename: {type_.graphql_typename}", indent)

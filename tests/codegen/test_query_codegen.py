@@ -106,3 +106,49 @@ def test_nested_fragment_spread_does_not_depend_on_definition_order(
 
     assert inner_last == inner_first
     assert "PersonFields" in inner_last
+
+
+def test_python_plugin_emits_schema_descriptions_as_docstrings(tmp_path):
+    import strawberry
+
+    @strawberry.type(description="A tracked issue.")
+    class Issue:
+        id: strawberry.ID = strawberry.field(description="Unique identifier.")
+        title: str = strawberry.field(description="Line 1.\nLine 2.")
+
+    @strawberry.input(description="Fields for a new issue.")
+    class IssueCreateInput:
+        title: str = strawberry.field(description='Title with "quotes".')
+
+    @strawberry.type
+    class Query:
+        @strawberry.field
+        def issue(self, id: strawberry.ID) -> Issue:
+            return Issue(id=id, title="")
+
+    @strawberry.type
+    class Mutation:
+        @strawberry.mutation
+        def issue_create(self, input: IssueCreateInput) -> Issue:
+            return Issue(id=strawberry.ID("1"), title=input.title)
+
+    local_schema = strawberry.Schema(query=Query, mutation=Mutation)
+    document = """
+    mutation Create($input: IssueCreateInput!) {
+        issueCreate(input: $input) {
+            id
+            title
+        }
+    }
+    """
+    query = tmp_path / "ops.graphql"
+    generator = QueryCodegen(local_schema, plugins=[PythonPlugin(query)])
+    output = generator.run(document).to_string()
+
+    assert 'class CreateResultIssueCreate:\n    """A tracked issue."""' in output
+    assert '    id: str\n    """Unique identifier."""' in output
+    assert '    title: str\n    """\n    Line 1.\n    Line 2.\n    """' in output
+    assert 'class IssueCreateInput:\n    """Fields for a new issue."""' in output
+    assert '    title: str\n    """Title with "quotes"."""' in output
+    # Generated Python must be syntactically valid
+    compile(output, "ops.py", "exec")
