@@ -259,8 +259,8 @@ async def test_record_exception_filter_excludes_permission_denial():
         extensions=[
             lambda: OpenTelemetryExtension(
                 tracer_provider=provider,
-                record_exception_filter=lambda exc: not isinstance(
-                    exc, StrawberryGraphQLError
+                record_exception_filter=lambda exc: (
+                    not isinstance(exc, StrawberryGraphQLError)
                 ),
             )
         ],
@@ -316,8 +316,8 @@ def test_record_exception_filter_sync():
         extensions=[
             lambda: OpenTelemetryExtensionSync(
                 tracer_provider=provider,
-                record_exception_filter=lambda exc: not isinstance(
-                    exc, StrawberryGraphQLError
+                record_exception_filter=lambda exc: (
+                    not isinstance(exc, StrawberryGraphQLError)
                 ),
             )
         ],
