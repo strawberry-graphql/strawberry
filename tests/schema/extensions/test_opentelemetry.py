@@ -220,3 +220,114 @@ async def test_tracing_filter_kwargs(global_tracer_mock, mocker):
             mocker.call().__enter__().set_attribute("graphql.param.name", "[...]"),
         ]
     )
+
+
+@pytest.mark.asyncio
+async def test_record_exception_filter_excludes_permission_denial():
+    from opentelemetry.sdk.trace import TracerProvider
+    from opentelemetry.sdk.trace.export import SimpleSpanProcessor
+    from opentelemetry.sdk.trace.export.in_memory_span_exporter import (
+        InMemorySpanExporter,
+    )
+    from opentelemetry.trace import StatusCode
+
+    from strawberry.exceptions import StrawberryGraphQLError
+    from strawberry.permission import BasePermission
+
+    exporter = InMemorySpanExporter()
+    provider = TracerProvider()
+    provider.add_span_processor(SimpleSpanProcessor(exporter))
+
+    class IsAdmin(BasePermission):
+        message = "Not allowed"
+
+        def has_permission(self, source: Any, info: Any, **kwargs: Any) -> bool:
+            return False
+
+    @strawberry.type
+    class Query:
+        @strawberry.field(permission_classes=[IsAdmin])
+        async def secret(self) -> str:
+            return "secret"
+
+        @strawberry.field
+        async def boom(self) -> str:
+            raise RuntimeError("unexpected")
+
+    schema = strawberry.Schema(
+        query=Query,
+        extensions=[
+            lambda: OpenTelemetryExtension(
+                tracer_provider=provider,
+                record_exception_filter=lambda exc: not isinstance(
+                    exc, StrawberryGraphQLError
+                ),
+            )
+        ],
+    )
+
+    denied = await schema.execute("{ secret }")
+    assert denied.errors is not None
+    assert denied.errors[0].message == "Not allowed"
+
+    failed = await schema.execute("{ boom }")
+    assert failed.errors is not None
+
+    spans = exporter.get_finished_spans()
+    secret_span = next(s for s in spans if s.name == "GraphQL Resolving: secret")
+    boom_span = next(s for s in spans if s.name == "GraphQL Resolving: boom")
+
+    assert secret_span.status.status_code is not StatusCode.ERROR
+    assert [e.name for e in secret_span.events] == []
+
+    assert boom_span.status.status_code is StatusCode.ERROR
+    assert [e.name for e in boom_span.events] == ["exception"]
+
+
+def test_record_exception_filter_sync():
+    from opentelemetry.sdk.trace import TracerProvider
+    from opentelemetry.sdk.trace.export import SimpleSpanProcessor
+    from opentelemetry.sdk.trace.export.in_memory_span_exporter import (
+        InMemorySpanExporter,
+    )
+    from opentelemetry.trace import StatusCode
+
+    from strawberry.exceptions import StrawberryGraphQLError
+    from strawberry.permission import BasePermission
+
+    exporter = InMemorySpanExporter()
+    provider = TracerProvider()
+    provider.add_span_processor(SimpleSpanProcessor(exporter))
+
+    class IsAdmin(BasePermission):
+        message = "Not allowed"
+
+        def has_permission(self, source: Any, info: Any, **kwargs: Any) -> bool:
+            return False
+
+    @strawberry.type
+    class Query:
+        @strawberry.field(permission_classes=[IsAdmin])
+        def secret(self) -> str:
+            return "secret"
+
+    schema = strawberry.Schema(
+        query=Query,
+        extensions=[
+            lambda: OpenTelemetryExtensionSync(
+                tracer_provider=provider,
+                record_exception_filter=lambda exc: not isinstance(
+                    exc, StrawberryGraphQLError
+                ),
+            )
+        ],
+    )
+
+    denied = schema.execute_sync("{ secret }")
+    assert denied.errors is not None
+    assert denied.errors[0].message == "Not allowed"
+
+    spans = exporter.get_finished_spans()
+    secret_span = next(s for s in spans if s.name == "GraphQL Resolving: secret")
+    assert secret_span.status.status_code is not StatusCode.ERROR
+    assert [e.name for e in secret_span.events] == []

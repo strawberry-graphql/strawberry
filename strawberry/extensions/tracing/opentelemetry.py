@@ -28,10 +28,12 @@ if TYPE_CHECKING:
 DATETIME_FORMAT = "%Y-%m-%dT%H:%M:%S.%fZ"
 
 ArgFilter = Callable[[dict[str, Any], "GraphQLResolveInfo"], dict[str, Any]]
+ExceptionFilter = Callable[[BaseException], bool]
 
 
 class OpenTelemetryExtension(SchemaExtension):
     _arg_filter: ArgFilter | None
+    _record_exception_filter: ExceptionFilter | None
     _span_holder: dict[LifecycleStep, Span]
     _tracer: Tracer
 
@@ -41,8 +43,10 @@ class OpenTelemetryExtension(SchemaExtension):
         execution_context: ExecutionContext | None = None,
         arg_filter: ArgFilter | None = None,
         tracer_provider: trace.TracerProvider | None = None,
+        record_exception_filter: ExceptionFilter | None = None,
     ) -> None:
         self._arg_filter = arg_filter
+        self._record_exception_filter = record_exception_filter
         self._tracer = trace.get_tracer("strawberry", tracer_provider=tracer_provider)
         self._span_holder = {}
         if execution_context:
@@ -165,6 +169,7 @@ class OpenTelemetryExtension(SchemaExtension):
 
             return result
 
+        suppressed_exc: Exception | None = None
         with self._tracer.start_as_current_span(
             f"GraphQL Resolving: {info.field_name}",
             context=trace.set_span_in_context(
@@ -172,12 +177,24 @@ class OpenTelemetryExtension(SchemaExtension):
             ),
         ) as span:
             self.add_tags(span, info, kwargs)
-            result = _next(root, info, *args, **kwargs)
+            try:
+                result = _next(root, info, *args, **kwargs)
 
-            if isawaitable(result):
-                result = await result
+                if isawaitable(result):
+                    result = await result
+            except Exception as exc:
+                if (
+                    self._record_exception_filter is not None
+                    and not self._record_exception_filter(exc)
+                ):
+                    suppressed_exc = exc
+                else:
+                    raise
+            else:
+                return result
 
-            return result
+        assert suppressed_exc is not None
+        raise suppressed_exc
 
 
 class OpenTelemetryExtensionSync(OpenTelemetryExtension):
@@ -192,6 +209,7 @@ class OpenTelemetryExtensionSync(OpenTelemetryExtension):
         if should_skip_tracing(_next, info):
             return _next(root, info, *args, **kwargs)
 
+        suppressed_exc: Exception | None = None
         with self._tracer.start_as_current_span(
             f"GraphQL Resolving: {info.field_name}",
             context=trace.set_span_in_context(
@@ -199,7 +217,19 @@ class OpenTelemetryExtensionSync(OpenTelemetryExtension):
             ),
         ) as span:
             self.add_tags(span, info, kwargs)
-            return _next(root, info, *args, **kwargs)
+            try:
+                return _next(root, info, *args, **kwargs)
+            except Exception as exc:
+                if (
+                    self._record_exception_filter is not None
+                    and not self._record_exception_filter(exc)
+                ):
+                    suppressed_exc = exc
+                else:
+                    raise
+
+        assert suppressed_exc is not None
+        raise suppressed_exc
 
 
 __all__ = ["OpenTelemetryExtension", "OpenTelemetryExtensionSync"]
