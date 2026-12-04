@@ -189,7 +189,11 @@ def test_python_plugin_docstring_edge_cases_and_fragments(tmp_path):
     }
     """
     query = tmp_path / "edge.graphql"
-    output = QueryCodegen(local_schema, plugins=[PythonPlugin(query)]).run(frag_doc).to_string()
+    output = (
+        QueryCodegen(local_schema, plugins=[PythonPlugin(query)])
+        .run(frag_doc)
+        .to_string()
+    )
 
     assert 'class BugFields:\n    """Example: \\"\\"\\""""' in output
     assert '    id: str\n    """"""' in output
