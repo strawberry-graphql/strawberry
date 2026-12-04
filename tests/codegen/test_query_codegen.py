@@ -161,3 +161,73 @@ def test_python_plugin_custom_scalar_map_and_fallback(tmp_path):
     assert "created: date" in output
     assert "extra: UnmappedScalar" in output
     compile(output, "scalars.py", "exec")
+
+
+def test_python_plugin_scalar_security_literals_and_import_collisions(tmp_path):
+    from typing import NewType
+
+    import strawberry
+    from strawberry.schema.config import StrawberryConfig
+
+    Mode = NewType("Mode", object)
+    AddrA = NewType("AddrA", object)
+    AddrB = NewType("AddrB", object)
+    Unsafe = NewType("Unsafe", object)
+
+    @strawberry.type
+    class Query:
+        @strawberry.field
+        def mode(self) -> Mode:
+            return Mode("a.b")
+
+        @strawberry.field
+        def addr_a(self) -> AddrA:
+            return AddrA("")
+
+        @strawberry.field
+        def addr_b(self) -> AddrB:
+            return AddrB("")
+
+        @strawberry.field
+        def unsafe(self) -> Unsafe:
+            return Unsafe("")
+
+    local_schema = strawberry.Schema(
+        query=Query,
+        config=StrawberryConfig(
+            scalar_map={
+                Mode: strawberry.scalar(name="Mode"),
+                AddrA: strawberry.scalar(name="AddrA"),
+                AddrB: strawberry.scalar(name="AddrB"),
+                Unsafe: strawberry.scalar(name="Unsafe"),
+            }
+        ),
+    )
+
+    query = tmp_path / "safe.graphql"
+    plugin = PythonPlugin(
+        query,
+        scalar_map={
+            "Mode": 'typing.Literal["a.b"]',
+            "AddrA": "customer.models.Address",
+            "AddrB": "supplier.models.Address",
+        },
+    )
+    output = QueryCodegen(local_schema, plugins=[plugin]).run(
+        "query Safe { mode addrA addrB }"
+    ).to_string()
+
+    assert "from typing import Literal" in output
+    assert "from customer.models import Address" in output
+    assert "from supplier.models import Address as Address_2" in output
+    assert "mode: Literal['a.b']" in output
+    assert "addr_a: Address" in output
+    assert "addr_b: Address_2" in output
+    assert "from a import b" not in output
+
+    bad_plugin = PythonPlugin(
+        query,
+        scalar_map={"Unsafe": "__import__('os').system('echo pwned')"},
+    )
+    with pytest.raises(ValueError, match="Unsupported scalar type annotation"):
+        QueryCodegen(local_schema, plugins=[bad_plugin]).run("query Bad { unsafe }")

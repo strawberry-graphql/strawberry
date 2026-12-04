@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-import re
+import ast
 import textwrap
 import warnings
 from collections import defaultdict
@@ -56,24 +56,99 @@ class PythonPlugin(QueryCodegenPlugin):
         scalar_map: dict[str, str] | None = None,
     ) -> None:
         self.imports: dict[str, set[str]] = defaultdict(set)
+        self._import_aliases: dict[tuple[str, str], str] = {}
+        self._used_symbols: set[str] = set()
         self.outfile_name: str = query.with_suffix(".py").name
         self.query = query
         self.scalar_map: dict[str, str] = scalar_map or {}
 
-    def _resolve_scalar_annotation(self, annotation: str) -> str:
-        def _replace_dotted(match: re.Match[str]) -> str:
-            module, symbol = match.group(1), match.group(2)
-            self.imports[module].add(symbol)
-            return symbol
+    def _register_import(self, module: str, symbol: str) -> str:
+        key = (module, symbol)
+        if key in self._import_aliases:
+            return self._import_aliases[key]
 
-        resolved = re.sub(
-            r"\b([a-zA-Z_][a-zA-Z0-9_]*(?:\.[a-zA-Z_][a-zA-Z0-9_]*)*)\.([a-zA-Z_][a-zA-Z0-9_]*)\b",
-            _replace_dotted,
-            annotation,
-        )
-        if re.search(r"\bAny\b", resolved):
-            self.imports["typing"].add("Any")
-        return resolved
+        alias = symbol
+        if alias in self._used_symbols:
+            suffix = 2
+            while f"{symbol}_{suffix}" in self._used_symbols:
+                suffix += 1
+            alias = f"{symbol}_{suffix}"
+            self.imports[module].add(f"{symbol} as {alias}")
+        else:
+            self.imports[module].add(symbol)
+
+        self._used_symbols.add(alias)
+        self._import_aliases[key] = alias
+        return alias
+
+    def _transform_type_ast(self, node: ast.AST, annotation: str) -> ast.expr:
+        if isinstance(node, ast.Name):
+            if node.id == "Any":
+                self._register_import("typing", "Any")
+            return ast.Name(id=node.id, ctx=ast.Load())
+
+        if isinstance(node, ast.Constant) and (
+            node.value is None or isinstance(node.value, str) or node.value is Ellipsis
+        ):
+            return ast.Constant(value=node.value)
+
+        if isinstance(node, ast.Attribute):
+            parts: list[str] = []
+            cur: ast.AST = node
+            while isinstance(cur, ast.Attribute):
+                parts.append(cur.attr)
+                cur = cur.value
+            if not isinstance(cur, ast.Name):
+                raise ValueError(  # noqa: TRY004
+                    f"Unsupported scalar type annotation: {annotation!r}"
+                )
+            parts.append(cur.id)
+            parts.reverse()
+            module = ".".join(parts[:-1])
+            symbol = parts[-1]
+            alias = self._register_import(module, symbol)
+            return ast.Name(id=alias, ctx=ast.Load())
+
+        if isinstance(node, ast.Subscript):
+            return ast.Subscript(
+                value=self._transform_type_ast(node.value, annotation),
+                slice=self._transform_type_ast(node.slice, annotation),
+                ctx=ast.Load(),
+            )
+
+        if isinstance(node, ast.Tuple):
+            return ast.Tuple(
+                elts=[self._transform_type_ast(el, annotation) for el in node.elts],
+                ctx=ast.Load(),
+            )
+
+        if isinstance(node, ast.List):
+            return ast.List(
+                elts=[self._transform_type_ast(el, annotation) for el in node.elts],
+                ctx=ast.Load(),
+            )
+
+        if isinstance(node, ast.BinOp) and isinstance(node.op, ast.BitOr):
+            return ast.BinOp(
+                left=self._transform_type_ast(node.left, annotation),
+                op=ast.BitOr(),
+                right=self._transform_type_ast(node.right, annotation),
+            )
+
+        raise ValueError(f"Unsupported scalar type annotation: {annotation!r}")
+
+    def _resolve_scalar_annotation(self, annotation: str) -> str:
+        stripped = annotation.strip()
+        if not stripped:
+            raise ValueError("Scalar type annotation cannot be empty")
+        try:
+            tree = ast.parse(stripped, mode="eval")
+        except SyntaxError as exc:
+            raise ValueError(
+                f"Invalid scalar type annotation: {annotation!r}"
+            ) from exc
+        transformed = self._transform_type_ast(tree.body, annotation)
+        return ast.unparse(transformed)
 
     def generate_code(
         self, types: list[GraphQLType], operation: GraphQLOperation

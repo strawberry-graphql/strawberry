@@ -5,7 +5,7 @@ import importlib
 import inspect
 import json
 from pathlib import Path  # noqa: TC003
-from typing import Any, cast
+from typing import cast
 
 import rich
 import typer
@@ -86,21 +86,40 @@ def _load_scalar_map(
 
     if config_path is not None:
         suffix = config_path.suffix.lower()
-        raw_text = config_path.read_text(encoding="utf-8")
-        data: dict[str, Any]
+        try:
+            raw_text = config_path.read_text(encoding="utf-8")
+        except OSError as exc:
+            rich.print(f"[red]Error reading config file {config_path}: {exc}")
+            raise typer.Exit(1) from exc
+
+        data: object
         if suffix == ".json":
-            data = json.loads(raw_text)
+            try:
+                data = json.loads(raw_text)
+            except json.JSONDecodeError as exc:
+                rich.print(f"[red]Error parsing JSON config {config_path}: {exc}")
+                raise typer.Exit(1) from exc
         elif suffix == ".toml":
             import tomllib
 
-            data = tomllib.loads(raw_text)
+            try:
+                data = tomllib.loads(raw_text)
+            except tomllib.TOMLDecodeError as exc:
+                rich.print(f"[red]Error parsing TOML config {config_path}: {exc}")
+                raise typer.Exit(1) from exc
         elif suffix in {".yaml", ".yml"}:
             try:
                 import yaml  # type: ignore[import-untyped]
             except ImportError as exc:
                 rich.print("[red]Error: PyYAML is required to read YAML config files")
                 raise typer.Exit(1) from exc
-            data = yaml.safe_load(raw_text) or {}
+            try:
+                data = yaml.safe_load(raw_text)
+            except yaml.YAMLError as exc:
+                rich.print(f"[red]Error parsing YAML config {config_path}: {exc}")
+                raise typer.Exit(1) from exc
+            if data is None:
+                data = {}
         else:
             rich.print(
                 f"[red]Error: Unsupported config format {config_path.suffix!r} "
@@ -108,11 +127,25 @@ def _load_scalar_map(
             )
             raise typer.Exit(1)
 
+        if not isinstance(data, dict):
+            rich.print(
+                f"[red]Error: Config root in {config_path} must be a mapping"
+            )
+            raise typer.Exit(1)
+
         scalars = data.get("scalars", {})
         if not isinstance(scalars, dict):
-            rich.print("[red]Error: Config 'scalars' must be a mapping")
+            rich.print(f"[red]Error: Config 'scalars' in {config_path} must be a mapping")
             raise typer.Exit(1)
-        scalar_map.update({str(k): str(v) for k, v in scalars.items()})
+        for k, v in scalars.items():
+            key = str(k).strip()
+            val = str(v).strip()
+            if not key or not val:
+                rich.print(
+                    f"[red]Error: Empty scalar name or annotation in {config_path}"
+                )
+                raise typer.Exit(1)
+            scalar_map[key] = val
 
     for entry in scalar_args or ():
         if "=" not in entry:
@@ -121,7 +154,14 @@ def _load_scalar_map(
             )
             raise typer.Exit(1)
         name, annotation = entry.split("=", 1)
-        scalar_map[name.strip()] = annotation.strip()
+        name = name.strip()
+        annotation = annotation.strip()
+        if not name or not annotation:
+            rich.print(
+                f"[red]Error: Invalid --scalar value {entry!r}; expected non-empty NAME=TYPE"
+            )
+            raise typer.Exit(1)
+        scalar_map[name] = annotation
 
     return scalar_map
 
@@ -182,7 +222,7 @@ def codegen(  # noqa: PLR0917
         exists=True,
         file_okay=True,
         dir_okay=False,
-        help="Path to a JSON, TOML, or YAML config file with a `scalars` mapping.",
+        help="Path to a JSON, TOML, or YAML (requires PyYAML) config file with a `scalars` mapping.",
     ),
     scalar: list[str] | None = typer.Option(
         None,
