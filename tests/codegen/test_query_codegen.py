@@ -137,9 +137,7 @@ def test_deterministic_enum_placement_across_python_versions(tmp_path):
         .to_string()
     )
 
-    class_headers = [
-        line for line in output.splitlines() if line.startswith("class ")
-    ]
+    class_headers = [line for line in output.splitlines() if line.startswith("class ")]
     assert class_headers == [
         "class IssuesResultIssues:",
         "class IssuesResult:",
