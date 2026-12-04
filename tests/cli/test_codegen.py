@@ -349,7 +349,8 @@ schema = strawberry.Schema(query=Query)
     )
     issue_gql = tmp_path / "issue.graphql"
     issue_gql.write_text(
-        'query Issue { issue(id: "1") { assignee { ...UserFields } } }\n'
+        'query Issue { issue(id: "1") { ...IssueDetails } }\n'
+        "fragment IssueDetails on Issue { id assignee { ...UserFields } }\n"
         "fragment UserFields on User { id name }\n"
     )
 
@@ -379,14 +380,18 @@ schema = strawberry.Schema(query=Query)
     issue_py = (out_dir / "issue.py").read_text()
 
     assert "class UserFields:" in fragments_py
+    assert "class IssueDetails:" in fragments_py
     assert "class UserFields:" not in viewer_py
     assert "class UserFields:" not in issue_py
+    assert "class IssueDetails:" not in issue_py
     assert "from fragments import UserFields" in viewer_py
-    assert "from fragments import UserFields" in issue_py
+    assert "from fragments import IssueDetails" in issue_py
 
     monkeypatch.syspath_prepend(str(out_dir))
     for mod in ("fragments", "viewer", "issue"):
         sys.modules.pop(mod, None)
+    fragments_mod = importlib.import_module("fragments")
     viewer_mod = importlib.import_module("viewer")
     issue_mod = importlib.import_module("issue")
-    assert viewer_mod.UserFields is issue_mod.UserFields
+    assert viewer_mod.UserFields is fragments_mod.UserFields
+    assert issue_mod.IssueDetails is fragments_mod.IssueDetails

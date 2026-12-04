@@ -116,16 +116,46 @@ class PythonPlugin(QueryCodegenPlugin):
         else:
             all_frag_types = frag_deps
 
-        # Print operation module, importing any referenced fragment types
-        op_seen: set[int] = set()
+        shared_names = {
+            dep.name
+            for dep in all_frag_types
+            if isinstance(
+                dep,
+                (GraphQLFragmentType, GraphQLObjectType, GraphQLEnum, GraphQLUnion),
+            )
+            or (
+                isinstance(dep, GraphQLScalar)
+                and dep.name not in self.SCALARS_TO_PYTHON_TYPES
+            )
+        }
+
+        local_operation_types = [
+            t
+            for t in operation_types
+            if not (hasattr(t, "name") and t.name in shared_names)
+        ]
+
+        # Import only shared types/fragments directly referenced by local operation types
         op_dep_names: set[str] = set()
-        for op_t in operation_types:
-            for dep in self._collect_deps(op_t, op_seen):
-                if isinstance(dep, GraphQLFragmentType):
-                    op_dep_names.add(dep.name)
+        stack: list[GraphQLType] = list(local_operation_types)
+        op_seen: set[int] = set()
+        while stack:
+            cur = stack.pop()
+            if id(cur) in op_seen:
+                continue
+            op_seen.add(id(cur))
+            if hasattr(cur, "name") and cur.name in shared_names:
+                op_dep_names.add(cur.name)
+                continue
+            if isinstance(cur, GraphQLObjectType):
+                stack.extend(fld.type for fld in cur.fields)
+            elif isinstance(cur, (GraphQLOptional, GraphQLList)):
+                stack.append(cur.of_type)
+            elif isinstance(cur, GraphQLUnion):
+                stack.extend(cur.types)
 
         printed_op_types = list(
-            filter(None, (self._print_type(type) for type in operation_types))
+            filter(None, (self._print_type(type) for type in local_operation_types))
         )
         for frag_name in sorted(op_dep_names):
             self.imports["fragments"].add(frag_name)
