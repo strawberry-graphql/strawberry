@@ -169,7 +169,7 @@ class OpenTelemetryExtension(SchemaExtension):
 
             return result
 
-        suppressed_exc: Exception | None = None
+        suppressed_exc: BaseException | None = None
         with self._tracer.start_as_current_span(
             f"GraphQL Resolving: {info.field_name}",
             context=trace.set_span_in_context(
@@ -182,7 +182,7 @@ class OpenTelemetryExtension(SchemaExtension):
 
                 if isawaitable(result):
                     result = await result
-            except Exception as exc:
+            except BaseException as exc:
                 if (
                     self._record_exception_filter is not None
                     and not self._record_exception_filter(exc)
@@ -209,7 +209,7 @@ class OpenTelemetryExtensionSync(OpenTelemetryExtension):
         if should_skip_tracing(_next, info):
             return _next(root, info, *args, **kwargs)
 
-        suppressed_exc: Exception | None = None
+        suppressed_exc: BaseException | None = None
         with self._tracer.start_as_current_span(
             f"GraphQL Resolving: {info.field_name}",
             context=trace.set_span_in_context(
@@ -219,7 +219,7 @@ class OpenTelemetryExtensionSync(OpenTelemetryExtension):
             self.add_tags(span, info, kwargs)
             try:
                 return _next(root, info, *args, **kwargs)
-            except Exception as exc:
+            except BaseException as exc:
                 if (
                     self._record_exception_filter is not None
                     and not self._record_exception_filter(exc)
