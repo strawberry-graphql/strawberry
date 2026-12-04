@@ -137,33 +137,50 @@ class BaseGraphQLTransportWSHandler(Generic[Context, RootValue]):
     async def handle_task_exception(self, error: Exception) -> None:  # pragma: no cover
         self.task_logger.exception("Exception in worker task", exc_info=error)  # noqa: LOG004
 
-    async def handle_message(self, message: Message) -> None:
+    @staticmethod
+    def _is_hashable_id(value: object) -> bool:
         try:
-            if not isinstance(message, dict):
+            hash(value)
+        except TypeError:
+            return False
+        return True
+
+    async def handle_message(self, message: Message) -> None:
+        if not isinstance(message, dict) or "type" not in message:
+            await self.handle_invalid_message("Failed to parse message")
+            return
+
+        message_type = message["type"]
+        if message_type == "connection_init":
+            await self.handle_connection_init(message)
+
+        elif message_type == "ping":
+            await self.handle_ping(message)
+
+        elif message_type == "pong":
+            await self.handle_pong(message)
+
+        elif message_type == "subscribe":
+            payload = message.get("payload")
+            if (
+                "id" not in message
+                or not self._is_hashable_id(message["id"])
+                or not isinstance(payload, dict)
+                or "query" not in payload
+            ):
                 await self.handle_invalid_message("Failed to parse message")
                 return
+            await self.handle_subscribe(message)
 
-            if message["type"] == "connection_init":
-                await self.handle_connection_init(message)
+        elif message_type == "complete":
+            if "id" not in message or not self._is_hashable_id(message["id"]):
+                await self.handle_invalid_message("Failed to parse message")
+                return
+            await self.handle_complete(message)
 
-            elif message["type"] == "ping":
-                await self.handle_ping(message)
-
-            elif message["type"] == "pong":
-                await self.handle_pong(message)
-
-            elif message["type"] == "subscribe":
-                await self.handle_subscribe(message)
-
-            elif message["type"] == "complete":
-                await self.handle_complete(message)
-
-            else:
-                error_message = f"Unknown message type: {message['type']}"
-                await self.handle_invalid_message(error_message)
-
-        except (KeyError, TypeError):
-            await self.handle_invalid_message("Failed to parse message")
+        else:
+            error_message = f"Unknown message type: {message_type}"
+            await self.handle_invalid_message(error_message)
 
     async def handle_connection_init(self, message: ConnectionInitMessage) -> None:
         if self.connection_timed_out:

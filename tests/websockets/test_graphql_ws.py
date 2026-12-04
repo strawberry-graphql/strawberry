@@ -116,6 +116,33 @@ async def test_malformed_messages_are_ignored(ws: WebSocketClient, payload: obje
     assert complete_message["id"] == "demo"
 
 
+async def test_malformed_restart_does_not_stop_active_subscription(
+    ws: WebSocketClient,
+):
+    await ws.send_legacy_message(
+        {
+            "type": "start",
+            "id": "demo",
+            "payload": {"query": 'subscription { echo(message: "Hi", delay: 0.1) }'},
+        }
+    )
+
+    # Malformed start reusing the active subscription ID must be ignored
+    await ws.send_json({"type": "start", "id": "demo"})
+    await ws.send_json({"type": "start", "id": "demo", "payload": "{ hello }"})
+
+    data_message: DataMessage = await ws.receive_json()
+    assert data_message["type"] == "data"
+    assert data_message["id"] == "demo"
+    assert data_message["payload"]["data"] == {"echo": "Hi"}
+
+    await ws.send_legacy_message({"type": "stop", "id": "demo"})
+
+    complete_message: CompleteMessage = await ws.receive_json()
+    assert complete_message["type"] == "complete"
+    assert complete_message["id"] == "demo"
+
+
 @pytest.mark.parametrize(
     ("extra_payload", "expected_message"),
     [
