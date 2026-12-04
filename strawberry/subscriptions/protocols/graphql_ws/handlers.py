@@ -99,17 +99,39 @@ class BaseGraphQLWSHandler(Generic[Context, RootValue]):
 
             await self.cleanup()
 
+    @staticmethod
+    def _is_hashable_id(value: object) -> bool:
+        try:
+            hash(value)
+        except TypeError:
+            return False
+        return True
+
     async def handle_message(
         self,
         message: OperationMessage,
     ) -> None:
-        if message["type"] == "connection_init":
+        if not isinstance(message, dict) or "type" not in message:
+            return
+
+        message_type = message["type"]
+        if message_type == "connection_init":
             await self.handle_connection_init(message)
-        elif message["type"] == "connection_terminate":
+        elif message_type == "connection_terminate":
             await self.handle_connection_terminate(message)
-        elif message["type"] == "start":
+        elif message_type == "start":
+            payload = message.get("payload")
+            if (
+                "id" not in message
+                or not self._is_hashable_id(message["id"])
+                or not isinstance(payload, dict)
+                or "query" not in payload
+            ):
+                return
             await self.handle_start(message)
-        elif message["type"] == "stop":
+        elif message_type == "stop":
+            if "id" not in message or not self._is_hashable_id(message["id"]):
+                return
             await self.handle_stop(message)
 
     async def handle_connection_init_timeout(self) -> None:
