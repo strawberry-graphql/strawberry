@@ -106,3 +106,58 @@ def test_nested_fragment_spread_does_not_depend_on_definition_order(
 
     assert inner_last == inner_first
     assert "PersonFields" in inner_last
+
+
+def test_python_plugin_custom_scalar_map_and_fallback(tmp_path):
+    from typing import NewType
+
+    import strawberry
+    from strawberry.schema.config import StrawberryConfig
+
+    JSONObject = NewType("JSONObject", object)
+    TimelessDate = NewType("TimelessDate", object)
+    UnmappedScalar = NewType("UnmappedScalar", object)
+
+    @strawberry.type
+    class Query:
+        @strawberry.field
+        def metadata(self) -> JSONObject:
+            return JSONObject({})
+
+        @strawberry.field
+        def created(self) -> TimelessDate:
+            return TimelessDate("")
+
+        @strawberry.field
+        def extra(self) -> UnmappedScalar:
+            return UnmappedScalar("")
+
+    local_schema = strawberry.Schema(
+        query=Query,
+        config=StrawberryConfig(
+            scalar_map={
+                JSONObject: strawberry.scalar(name="JSONObject"),
+                TimelessDate: strawberry.scalar(name="TimelessDate"),
+                UnmappedScalar: strawberry.scalar(name="UnmappedScalar"),
+            }
+        ),
+    )
+    query = tmp_path / "scalars.graphql"
+    plugin = PythonPlugin(
+        query,
+        scalar_map={
+            "JSONObject": "dict[str, typing.Any]",
+            "TimelessDate": "datetime.date",
+        },
+    )
+    generator = QueryCodegen(local_schema, plugins=[plugin])
+    with pytest.warns(UserWarning, match="UnmappedScalar"):
+        output = generator.run("query Scalars { metadata created extra }").to_string()
+
+    assert "from typing import Any, NewType" in output
+    assert "from datetime import date" in output
+    assert 'UnmappedScalar = NewType("UnmappedScalar", Any)' in output
+    assert "metadata: dict[str, Any]" in output
+    assert "created: date" in output
+    assert "extra: UnmappedScalar" in output
+    compile(output, "scalars.py", "exec")

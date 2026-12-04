@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import re
 import textwrap
+import warnings
 from collections import defaultdict
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, ClassVar
@@ -48,10 +50,30 @@ class PythonPlugin(QueryCodegenPlugin):
         "Decimal": PythonType("Decimal", "decimal"),
     }
 
-    def __init__(self, query: Path) -> None:
+    def __init__(
+        self,
+        query: Path,
+        scalar_map: dict[str, str] | None = None,
+    ) -> None:
         self.imports: dict[str, set[str]] = defaultdict(set)
         self.outfile_name: str = query.with_suffix(".py").name
         self.query = query
+        self.scalar_map: dict[str, str] = scalar_map or {}
+
+    def _resolve_scalar_annotation(self, annotation: str) -> str:
+        def _replace_dotted(match: re.Match[str]) -> str:
+            module, symbol = match.group(1), match.group(2)
+            self.imports[module].add(symbol)
+            return symbol
+
+        resolved = re.sub(
+            r"\b([a-zA-Z_][a-zA-Z0-9_]*(?:\.[a-zA-Z_][a-zA-Z0-9_]*)*)\.([a-zA-Z_][a-zA-Z0-9_]*)\b",
+            _replace_dotted,
+            annotation,
+        )
+        if re.search(r"\bAny\b", resolved):
+            self.imports["typing"].add("Any")
+        return resolved
 
     def generate_code(
         self, types: list[GraphQLType], operation: GraphQLOperation
@@ -92,16 +114,17 @@ class PythonPlugin(QueryCodegenPlugin):
 
             return type_.name
 
-        if (
-            isinstance(type_, GraphQLScalar)
-            and type_.name in self.SCALARS_TO_PYTHON_TYPES
-        ):
-            python_type = self.SCALARS_TO_PYTHON_TYPES[type_.name]
+        if isinstance(type_, GraphQLScalar):
+            if type_.name in self.scalar_map:
+                return self._resolve_scalar_annotation(self.scalar_map[type_.name])
 
-            if python_type.module is not None:
-                self.imports[python_type.module].add(python_type.type)
+            if type_.name in self.SCALARS_TO_PYTHON_TYPES:
+                python_type = self.SCALARS_TO_PYTHON_TYPES[type_.name]
 
-            return python_type.type
+                if python_type.module is not None:
+                    self.imports[python_type.module].add(python_type.type)
+
+                return python_type.type
 
         self.imports["typing"].add("NewType")
 
@@ -182,12 +205,19 @@ class PythonPlugin(QueryCodegenPlugin):
         )
 
     def _print_scalar_type(self, type_: GraphQLScalar) -> str:
-        if type_.name in self.SCALARS_TO_PYTHON_TYPES:
+        if (
+            type_.name in self.scalar_map
+            or type_.name in self.SCALARS_TO_PYTHON_TYPES
+        ):
             return ""
 
-        assert type_.python_type is not None, (
-            f"Scalar type must have a python type: {type_.name}"
-        )
+        if type_.python_type is None:
+            warnings.warn(
+                f"Scalar type {type_.name!r} has no Python type; falling back to Any",
+                stacklevel=2,
+            )
+            self.imports["typing"].add("Any")
+            return f'{type_.name} = NewType("{type_.name}", Any)'
 
         return f'{type_.name} = NewType("{type_.name}", {type_.python_type.__name__})'
 

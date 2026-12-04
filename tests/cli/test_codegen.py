@@ -302,3 +302,73 @@ def test_can_use_custom_cli_plugin(
 
     assert code_path.exists()
     assert "class GetUserResult" in code_path.read_text()
+
+
+def test_codegen_scalar_cli_and_config(
+    cli_app: Typer, cli_runner: CliRunner, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    app_file = tmp_path / "scalar_app.py"
+    app_file.write_text(
+        """
+from typing import NewType
+import strawberry
+from strawberry.schema.config import StrawberryConfig
+
+JSONObject = NewType("JSONObject", object)
+TimelessDate = NewType("TimelessDate", object)
+
+@strawberry.type
+class Query:
+    @strawberry.field
+    def metadata(self) -> JSONObject:
+        return JSONObject({})
+
+    @strawberry.field
+    def created(self) -> TimelessDate:
+        return TimelessDate("")
+
+schema = strawberry.Schema(
+    query=Query,
+    config=StrawberryConfig(
+        scalar_map={
+            JSONObject: strawberry.scalar(name="JSONObject"),
+            TimelessDate: strawberry.scalar(name="TimelessDate"),
+        }
+    ),
+)
+"""
+    )
+    query_file = tmp_path / "metadata.graphql"
+    query_file.write_text("query Metadata { metadata created }")
+
+    config_file = tmp_path / "codegen.toml"
+    config_file.write_text('[scalars]\nJSONObject = "dict[str, typing.Any]"\n')
+
+    out_dir = tmp_path / "out"
+    out_dir.mkdir()
+    monkeypatch.syspath_prepend(str(tmp_path))
+
+    result = cli_runner.invoke(
+        cli_app,
+        [
+            "codegen",
+            "-p",
+            "python",
+            "--schema",
+            "scalar_app:schema",
+            "--config",
+            str(config_file),
+            "--scalar",
+            "TimelessDate=datetime.date",
+            "-o",
+            str(out_dir),
+            str(query_file),
+        ],
+    )
+
+    assert result.exit_code == 0, result.output
+    generated = (out_dir / "metadata.py").read_text()
+    assert "metadata: dict[str, Any]" in generated
+    assert "created: date" in generated
+    assert "from typing import Any" in generated
+    assert "from datetime import date" in generated
