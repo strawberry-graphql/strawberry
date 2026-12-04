@@ -9,6 +9,7 @@ from strawberry.codegen import CodegenFile, QueryCodegenPlugin
 from strawberry.codegen.types import (
     GraphQLEnum,
     GraphQLEnumValue,
+    GraphQLFragmentType,
     GraphQLList,
     GraphQLNullValue,
     GraphQLObjectType,
@@ -48,20 +49,104 @@ class PythonPlugin(QueryCodegenPlugin):
         "Decimal": PythonType("Decimal", "decimal"),
     }
 
-    def __init__(self, query: Path) -> None:
+    def __init__(
+        self,
+        query: Path,
+        shared_fragments: bool = False,
+        shared_fragment_types: dict[str, GraphQLType] | None = None,
+    ) -> None:
         self.imports: dict[str, set[str]] = defaultdict(set)
         self.outfile_name: str = query.with_suffix(".py").name
         self.query = query
+        self.shared_fragments = shared_fragments
+        self.shared_fragment_types = shared_fragment_types
+
+    def _collect_deps(self, type_: GraphQLType, seen: set[int]) -> list[GraphQLType]:
+        tid = id(type_)
+        if tid in seen:
+            return []
+        seen.add(tid)
+        deps: list[GraphQLType] = []
+        if isinstance(type_, GraphQLObjectType):
+            for fld in type_.fields:
+                deps.extend(self._collect_deps(fld.type, seen))
+        elif isinstance(type_, (GraphQLOptional, GraphQLList)):
+            deps.extend(self._collect_deps(type_.of_type, seen))
+        elif isinstance(type_, GraphQLUnion):
+            for member in type_.types:
+                deps.extend(self._collect_deps(member, seen))
+        deps.append(type_)
+        return deps
 
     def generate_code(
         self, types: list[GraphQLType], operation: GraphQLOperation
     ) -> list[CodegenFile]:
-        printed_types = list(filter(None, (self._print_type(type) for type in types)))
-        imports = self._print_imports()
+        if not self.shared_fragments:
+            printed_types = list(
+                filter(None, (self._print_type(type) for type in types))
+            )
+            imports = self._print_imports()
 
-        code = imports + "\n\n" + "\n\n".join(printed_types)
+            code = imports + "\n\n" + "\n\n".join(printed_types)
 
-        return [CodegenFile(self.outfile_name, code.strip())]
+            return [CodegenFile(self.outfile_name, code.strip())]
+
+        fragment_types = [t for t in types if isinstance(t, GraphQLFragmentType)]
+        operation_types = [t for t in types if not isinstance(t, GraphQLFragmentType)]
+
+        if not fragment_types and not self.shared_fragment_types:
+            printed_types = list(
+                filter(None, (self._print_type(type) for type in operation_types))
+            )
+            imports = self._print_imports()
+            code = imports + "\n\n" + "\n\n".join(printed_types)
+            return [CodegenFile(self.outfile_name, code.strip())]
+
+        # Collect all fragment types and their dependencies for fragments.py
+        frag_seen: set[int] = set()
+        frag_deps: list[GraphQLType] = []
+        for frag in fragment_types:
+            frag_deps.extend(self._collect_deps(frag, frag_seen))
+
+        if self.shared_fragment_types is not None:
+            for dep in frag_deps:
+                if hasattr(dep, "name"):
+                    self.shared_fragment_types.setdefault(dep.name, dep)
+            all_frag_types = list(self.shared_fragment_types.values())
+        else:
+            all_frag_types = frag_deps
+
+        # Print operation module, importing any referenced fragment types
+        op_seen: set[int] = set()
+        op_dep_names: set[str] = set()
+        for op_t in operation_types:
+            for dep in self._collect_deps(op_t, op_seen):
+                if isinstance(dep, GraphQLFragmentType):
+                    op_dep_names.add(dep.name)
+
+        printed_op_types = list(
+            filter(None, (self._print_type(type) for type in operation_types))
+        )
+        for frag_name in sorted(op_dep_names):
+            self.imports["fragments"].add(frag_name)
+        op_imports = self._print_imports()
+        op_code = (op_imports + "\n\n" + "\n\n".join(printed_op_types)).strip()
+
+        files: list[CodegenFile] = []
+        if all_frag_types:
+            frag_plugin = PythonPlugin(
+                self.query.with_name("fragments.py"),
+                shared_fragments=False,
+            )
+            printed_frags = list(
+                filter(None, (frag_plugin._print_type(t) for t in all_frag_types))
+            )
+            frag_imports = frag_plugin._print_imports()
+            frag_code = (frag_imports + "\n\n" + "\n\n".join(printed_frags)).strip()
+            files.append(CodegenFile("fragments.py", frag_code))
+
+        files.append(CodegenFile(self.outfile_name, op_code))
+        return files
 
     def _print_imports(self) -> str:
         imports = [
