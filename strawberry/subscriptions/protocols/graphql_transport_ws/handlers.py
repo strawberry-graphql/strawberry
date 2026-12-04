@@ -139,6 +139,10 @@ class BaseGraphQLTransportWSHandler(Generic[Context, RootValue]):
 
     async def handle_message(self, message: Message) -> None:
         try:
+            if not isinstance(message, dict):
+                await self.handle_invalid_message("Failed to parse message")
+                return
+
             if message["type"] == "connection_init":
                 await self.handle_connection_init(message)
 
@@ -158,7 +162,7 @@ class BaseGraphQLTransportWSHandler(Generic[Context, RootValue]):
                 error_message = f"Unknown message type: {message['type']}"
                 await self.handle_invalid_message(error_message)
 
-        except KeyError:
+        except (KeyError, TypeError):
             await self.handle_invalid_message("Failed to parse message")
 
     async def handle_connection_init(self, message: ConnectionInitMessage) -> None:

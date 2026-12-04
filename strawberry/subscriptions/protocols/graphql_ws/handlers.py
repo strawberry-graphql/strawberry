@@ -103,14 +103,20 @@ class BaseGraphQLWSHandler(Generic[Context, RootValue]):
         self,
         message: OperationMessage,
     ) -> None:
-        if message["type"] == "connection_init":
-            await self.handle_connection_init(message)
-        elif message["type"] == "connection_terminate":
-            await self.handle_connection_terminate(message)
-        elif message["type"] == "start":
-            await self.handle_start(message)
-        elif message["type"] == "stop":
-            await self.handle_stop(message)
+        try:
+            if not isinstance(message, dict):
+                return
+
+            if message["type"] == "connection_init":
+                await self.handle_connection_init(message)
+            elif message["type"] == "connection_terminate":
+                await self.handle_connection_terminate(message)
+            elif message["type"] == "start":
+                await self.handle_start(message)
+            elif message["type"] == "stop":
+                await self.handle_stop(message)
+        except (KeyError, TypeError):
+            pass
 
     async def handle_connection_init_timeout(self) -> None:
         assert self.connection_init_wait_timeout is not None
