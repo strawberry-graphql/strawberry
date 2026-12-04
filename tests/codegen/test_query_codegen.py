@@ -106,3 +106,43 @@ def test_nested_fragment_spread_does_not_depend_on_definition_order(
 
     assert inner_last == inner_first
     assert "PersonFields" in inner_last
+
+
+def test_deterministic_enum_placement_across_python_versions(tmp_path):
+    from enum import Enum
+    from typing import Optional
+
+    import strawberry
+
+    @strawberry.enum
+    class Order(Enum):
+        CREATED_AT = "createdAt"
+        UPDATED_AT = "updatedAt"
+
+    @strawberry.type
+    class Issue:
+        id: strawberry.ID
+
+    @strawberry.type
+    class Query:
+        @strawberry.field
+        def issues(self, order_by: Optional[Order] = None) -> list[Issue]:
+            return []
+
+    local_schema = strawberry.Schema(query=Query)
+    query = tmp_path / "issues.graphql"
+    output = (
+        QueryCodegen(local_schema, plugins=[PythonPlugin(query)])
+        .run("query Issues($orderBy: Order) { issues(orderBy: $orderBy) { id } }")
+        .to_string()
+    )
+
+    class_headers = [
+        line for line in output.splitlines() if line.startswith("class ")
+    ]
+    assert class_headers == [
+        "class IssuesResultIssues:",
+        "class IssuesResult:",
+        "class Order(Enum):",
+        "class IssuesVariables:",
+    ]

@@ -3,7 +3,7 @@ from __future__ import annotations
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import MISSING, dataclass
 from enum import Enum
-from functools import cmp_to_key, partial
+from functools import partial
 from pathlib import Path
 from typing import (
     TYPE_CHECKING,
@@ -288,26 +288,29 @@ class QueryCodegenPluginManager:
         self.console_plugin = console_plugin
 
     def _sort_types(self, types: list[GraphQLType]) -> list[GraphQLType]:
-        """Sort the types.
+        """Sort types in deterministic topological order (dependencies first).
 
-        t1 < t2 iff t2 has a dependency on t1.
-        t1 == t2 iff neither type has a dependency on the other.
+        Preserves input order for independent types so output does not vary
+        across Python versions.
         """
+        type_ids = {id(t) for t in types}
+        visited: set[int] = set()
+        ordered: list[GraphQLType] = []
 
-        def type_cmp(t1: GraphQLType, t2: GraphQLType) -> int:
-            """Compare the types."""
-            if t1 is t2:
-                retval = 0
-            elif t1 in _get_deps(t2):
-                retval = -1
-            elif t2 in _get_deps(t1):
-                retval = 1
-            else:
-                retval = 0
+        def visit(t: GraphQLType) -> None:
+            tid = id(t)
+            if tid in visited:
+                return
+            visited.add(tid)
+            for dep in _get_deps(t):
+                if id(dep) != tid and id(dep) in type_ids:
+                    visit(dep)
+            ordered.append(t)
 
-            return retval
+        for t in types:
+            visit(t)
 
-        return sorted(types, key=cmp_to_key(type_cmp))
+        return ordered
 
     def generate_code(
         self, types: list[GraphQLType], operation: GraphQLOperation
