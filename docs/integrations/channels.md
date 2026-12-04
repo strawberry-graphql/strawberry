@@ -247,7 +247,7 @@ application = GraphQLProtocolTypeRouter(
 This approach is not very flexible, taking away some useful capabilities of
 Channels. For more complex deployments, i.e you want to integrate several ASGI
 applications on different URLs and protocols, like what is described in the
-[Channels documentation](https://channels.readthedocs.io/en/stable/topics/protocols.html).
+[Channels documentation](https://channels.readthedocs.io/en/stable/topics/routing.html).
 You will probably craft your own
 [`ProtocolTypeRouter`](https://channels.readthedocs.io/en/stable/topics/routing.html#protocoltyperouter).
 
