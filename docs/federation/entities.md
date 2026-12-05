@@ -66,7 +66,7 @@ class Book:
 or `SimpleNamespace`) instead of an instance of the Strawberry entity class.
 Strawberry uses the entity representation's `__typename` to resolve it as that
 entity and resolves its fields using `default_resolver` and any inline field
-resolvers, just like regular fields.
+resolvers, as with regular fields.
 
 Strawberry provides a default implementation of `resolve_reference` that
 instantiates the object type using the data coming from the key. This means that
