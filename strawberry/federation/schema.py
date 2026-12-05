@@ -1,5 +1,6 @@
-from collections import defaultdict
-from collections.abc import Callable, Iterable, Mapping
+import inspect
+from collections import OrderedDict, defaultdict, deque
+from collections.abc import Awaitable, Callable, Iterable, Mapping
 from typing import (
     TYPE_CHECKING,
     Any,
@@ -10,9 +11,10 @@ from typing import (
     cast,
 )
 
-from graphql import GraphQLError
+from graphql import GraphQLError, GraphQLUnionType, Undefined
 
 from strawberry.annotation import StrawberryAnnotation
+from strawberry.exceptions import WrongReturnTypeForUnion
 from strawberry.printer import print_schema
 from strawberry.schema import Schema as BaseSchema
 from strawberry.schema.config import StrawberryConfig
@@ -23,6 +25,7 @@ from strawberry.types.base import (
     WithStrawberryObjectDefinition,
     check_is_not_undecorated_subclass,
     get_object_definition,
+    has_object_definition,
 )
 from strawberry.types.info import Info
 from strawberry.types.scalar import ScalarDefinition, ScalarWrapper, scalar
@@ -33,11 +36,18 @@ from .schema_directive import StrawberryFederationSchemaDirective
 from .versions import format_version, parse_version
 
 if TYPE_CHECKING:
+    from graphql import (
+        GraphQLAbstractType,
+        GraphQLResolveInfo,
+        GraphQLTypeResolver,
+    )
     from graphql.execution import Executor as GraphQLExecutionContext
+    from graphql.pyutils import AwaitableOrValue
 
     from strawberry.extensions import SchemaExtension
     from strawberry.federation.schema_directives import ComposeDirective
     from strawberry.schema.exception_handlers import ExceptionHandler
+    from strawberry.schema.types.concrete_type import TypeMap
     from strawberry.schema_directive import StrawberrySchemaDirective
     from strawberry.types.enum import StrawberryEnumDefinition
     from strawberry.types.field import StrawberryField
@@ -82,6 +92,9 @@ class Schema(BaseSchema):
     ) -> None:
         # Convert version string (e.g., "2.5") to version tuple (e.g., (2, 5))
         self.federation_version = parse_version(federation_version)
+        self._entity_type_hints: OrderedDict[int, defaultdict[int, deque[str]]] = (
+            OrderedDict()
+        )
 
         config = config or StrawberryConfig()
 
@@ -158,7 +171,13 @@ class Schema(BaseSchema):
 
         fields: list[StrawberryField] = [_service]
 
-        entity_type = _get_entity_type(query, mutation, subscription, additional_types)
+        entity_type = _get_entity_type(
+            query,
+            mutation,
+            subscription,
+            additional_types,
+            entity_type_hints=self._entity_type_hints,
+        )
 
         if entity_type:
             self.entities_resolver.__annotations__["return"] = list[
@@ -212,10 +231,46 @@ class Schema(BaseSchema):
             extend=query_definition.extend,
         )
 
+    def _record_entity_type_hint(
+        self,
+        raw_info: "GraphQLResolveInfo",
+        obj: Any,
+        type_name: str,
+    ) -> None:
+        info_id = id(raw_info)
+        bucket = self._entity_type_hints.get(info_id)
+        if bucket is None:
+            bucket = defaultdict(deque)
+            self._entity_type_hints[info_id] = bucket
+            if len(self._entity_type_hints) > 1024:
+                self._entity_type_hints.popitem(last=False)
+        else:
+            self._entity_type_hints.move_to_end(info_id)
+        bucket[id(obj)].append(type_name)
+
+    async def _resolve_async_entity(
+        self,
+        awaitable: Awaitable[Any],
+        raw_info: "GraphQLResolveInfo",
+        type_name: str,
+    ) -> Any:
+        resolved = await awaitable
+        if (
+            resolved is not None
+            and resolved is not Undefined
+            and not isinstance(resolved, Exception)
+            and not has_object_definition(resolved)
+        ):
+            self._record_entity_type_hint(raw_info, resolved, type_name)
+        return resolved
+
     def entities_resolver(
         self, info: Info, representations: list[FederationAny]
     ) -> list[FederationAny]:
         results = []
+        sync_hints: list[tuple[Any, str]] = []
+        # Clear any stale bucket if a previous execution aborted and Python reused id(raw_info)
+        self._entity_type_hints.pop(id(info._raw_info), None)
 
         for index, representation in enumerate(representations):
             type_name = representation.pop("__typename")  # type: ignore[attr-defined]
@@ -237,6 +292,18 @@ class Schema(BaseSchema):
                     result = resolve_reference(**kwargs)  # type: ignore[arg-type]
                 except Exception as e:  # noqa: BLE001
                     result = e
+                else:
+                    if inspect.isawaitable(result):
+                        result = self._resolve_async_entity(
+                            result, info._raw_info, type_name
+                        )
+                    elif (
+                        result is not None
+                        and result is not Undefined
+                        and not isinstance(result, Exception)
+                        and not has_object_definition(result)
+                    ):
+                        sync_hints.append((result, type_name))
             else:
                 from strawberry.types.arguments import convert_argument
 
@@ -260,6 +327,9 @@ class Schema(BaseSchema):
                     result = TypeError(f"Unable to resolve reference for {type_name}")
 
             results.append(result)
+
+        for obj, type_name in sync_hints:
+            self._record_entity_type_hint(info._raw_info, obj, type_name)
 
         return results
 
@@ -399,11 +469,55 @@ class Schema(BaseSchema):
         self._add_link_directives(composed_directives)
 
 
+class _EntityUnion(StrawberryUnion):
+    def __init__(
+        self,
+        name: str,
+        type_annotations: tuple[StrawberryAnnotation, ...],
+        entity_type_hints: OrderedDict[int, defaultdict[int, deque[str]]],
+    ) -> None:
+        super().__init__(name=name, type_annotations=type_annotations)
+        self._entity_type_hints = entity_type_hints
+
+    def get_type_resolver(self, type_map: "TypeMap") -> "GraphQLTypeResolver":
+        base_resolver = super().get_type_resolver(type_map)
+
+        def _resolve_entity_type(
+            root: Any, info: "GraphQLResolveInfo", type_: "GraphQLAbstractType"
+        ) -> "AwaitableOrValue[str | None]":
+            info_id = id(info)
+            obj_id = id(root)
+            hint: str | None = None
+            bucket = self._entity_type_hints.get(info_id)
+            if bucket is not None:
+                hints = bucket.get(obj_id)
+                if hints:
+                    hint = hints.popleft()
+                    if not hints:
+                        del bucket[obj_id]
+                if not bucket:
+                    del self._entity_type_hints[info_id]
+
+            try:
+                return base_resolver(root, info, type_)
+            except WrongReturnTypeForUnion:
+                if (
+                    hint is not None
+                    and isinstance(type_, GraphQLUnionType)
+                    and any(inner_type.name == hint for inner_type in type_.types)
+                ):
+                    return hint
+                raise
+
+        return _resolve_entity_type
+
+
 def _get_entity_type(
     query: type[WithStrawberryObjectDefinition] | None,
     mutation: type[WithStrawberryObjectDefinition] | None,
     subscription: type[WithStrawberryObjectDefinition] | None,
     additional_types: Iterable[type[WithStrawberryObjectDefinition]],
+    entity_type_hints: OrderedDict[int, defaultdict[int, deque[str]]],
 ) -> StrawberryUnion | None:
     # recursively iterate over the schema to find all types annotated with @key
     # if no types are annotated with @key, then the _Entity union and Query._entities
@@ -445,9 +559,10 @@ def _get_entity_type(
 
     sorted_types = sorted(entity_types, key=lambda t: t.__strawberry_definition__.name)
 
-    return StrawberryUnion(
+    return _EntityUnion(
         "_Entity",
         type_annotations=tuple(StrawberryAnnotation(type_) for type_ in sorted_types),
+        entity_type_hints=entity_type_hints,
     )
 
 
