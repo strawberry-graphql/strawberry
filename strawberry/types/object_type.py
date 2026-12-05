@@ -225,7 +225,11 @@ def _get_annotations(cls: builtins.type[Any]) -> dict[str, Any]:
     try:
         return get_annotations(cls)
     except NameError:
-        return get_annotations(cls, format=Format.FORWARDREF)
+        annotations = get_annotations(cls, format=Format.FORWARDREF)
+        # Kept on the class, so later reads (ours and dataclasses') take these
+        # instead of evaluating the annotations again.
+        cls.__annotations__ = annotations
+        return annotations
 
 
 def _check_field_annotations(cls: builtins.type[Any]) -> set[str]:
