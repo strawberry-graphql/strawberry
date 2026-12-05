@@ -701,3 +701,44 @@ def test_resolve_reference_returning_unallowed_strawberry_type_still_errors():
 
     assert result.errors
     assert isinstance(result.errors[0].original_error, UnallowedReturnTypeForUnion)
+
+
+def test_resolve_reference_respects_is_type_of_rejection():
+    from types import SimpleNamespace
+
+    from strawberry.exceptions import WrongReturnTypeForUnion
+
+    @strawberry.federation.type(keys=["id"])
+    class Group:
+        id: strawberry.ID
+        name: str
+
+        @classmethod
+        def is_type_of(cls, obj: object, info: strawberry.Info) -> bool:
+            return getattr(obj, "kind", None) == "group"
+
+        @classmethod
+        def resolve_reference(cls, id: str) -> "Group":
+            return SimpleNamespace(id=id, name="NotAGroup", kind="other")  # type: ignore[return-value]
+
+    schema = strawberry.federation.Schema(types=[Group])
+
+    query = """
+        query ($representations: [_Any!]!) {
+            _entities(representations: $representations) {
+                ... on Group {
+                    id
+                    name
+                }
+            }
+        }
+    """
+
+    result = schema.execute_sync(
+        query,
+        variable_values={"representations": [{"__typename": "Group", "id": "1"}]},
+    )
+
+    assert result.errors
+    assert isinstance(result.errors[0].original_error, WrongReturnTypeForUnion)
+    assert not schema._entity_type_hints

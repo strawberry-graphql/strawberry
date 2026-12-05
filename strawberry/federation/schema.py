@@ -1,5 +1,6 @@
 import inspect
-from collections import OrderedDict, defaultdict, deque
+import weakref
+from collections import defaultdict, deque
 from collections.abc import Awaitable, Callable, Iterable, Mapping
 from typing import (
     TYPE_CHECKING,
@@ -92,9 +93,7 @@ class Schema(BaseSchema):
     ) -> None:
         # Convert version string (e.g., "2.5") to version tuple (e.g., (2, 5))
         self.federation_version = parse_version(federation_version)
-        self._entity_type_hints: OrderedDict[int, defaultdict[int, deque[str]]] = (
-            OrderedDict()
-        )
+        self._entity_type_hints: dict[int, defaultdict[int, deque[str]]] = {}
 
         config = config or StrawberryConfig()
 
@@ -242,10 +241,6 @@ class Schema(BaseSchema):
         if bucket is None:
             bucket = defaultdict(deque)
             self._entity_type_hints[info_id] = bucket
-            if len(self._entity_type_hints) > 1024:
-                self._entity_type_hints.popitem(last=False)
-        else:
-            self._entity_type_hints.move_to_end(info_id)
         bucket[id(obj)].append(type_name)
 
     async def _resolve_async_entity(
@@ -267,9 +262,9 @@ class Schema(BaseSchema):
     def entities_resolver(
         self, info: Info, representations: list[FederationAny]
     ) -> list[FederationAny]:
-        results = []
+        results = _EntityResults()
         sync_hints: list[tuple[Any, str]] = []
-        # Clear any stale bucket if a previous execution aborted and Python reused id(raw_info)
+        # Clear any stale bucket if Python reused id(raw_info) from an aborted execution
         self._entity_type_hints.pop(id(info._raw_info), None)
 
         for index, representation in enumerate(representations):
@@ -328,8 +323,12 @@ class Schema(BaseSchema):
 
             results.append(result)
 
-        for obj, type_name in sync_hints:
-            self._record_entity_type_hint(info._raw_info, obj, type_name)
+        if sync_hints:
+            for obj, type_name in sync_hints:
+                self._record_entity_type_hint(info._raw_info, obj, type_name)
+            weakref.finalize(
+                results, self._entity_type_hints.pop, id(info._raw_info), None
+            )
 
         return results
 
@@ -469,12 +468,16 @@ class Schema(BaseSchema):
         self._add_link_directives(composed_directives)
 
 
+class _EntityResults(list[Any]):
+    """List subclass supporting weakref finalization for entity type hints."""
+
+
 class _EntityUnion(StrawberryUnion):
     def __init__(
         self,
         name: str,
         type_annotations: tuple[StrawberryAnnotation, ...],
-        entity_type_hints: OrderedDict[int, defaultdict[int, deque[str]]],
+        entity_type_hints: dict[int, defaultdict[int, deque[str]]],
     ) -> None:
         super().__init__(name=name, type_annotations=type_annotations)
         self._entity_type_hints = entity_type_hints
@@ -501,12 +504,18 @@ class _EntityUnion(StrawberryUnion):
             try:
                 return base_resolver(root, info, type_)
             except WrongReturnTypeForUnion:
-                if (
-                    hint is not None
-                    and isinstance(type_, GraphQLUnionType)
-                    and any(inner_type.name == hint for inner_type in type_.types)
-                ):
-                    return hint
+                if hint is not None and isinstance(type_, GraphQLUnionType):
+                    target_type = next(
+                        (
+                            inner_type
+                            for inner_type in type_.types
+                            if inner_type.name == hint
+                        ),
+                        None,
+                    )
+                    # Only fall back when the target entity did not explicitly reject root via is_type_of
+                    if target_type is not None and target_type.is_type_of is None:
+                        return hint
                 raise
 
         return _resolve_entity_type
@@ -517,7 +526,7 @@ def _get_entity_type(
     mutation: type[WithStrawberryObjectDefinition] | None,
     subscription: type[WithStrawberryObjectDefinition] | None,
     additional_types: Iterable[type[WithStrawberryObjectDefinition]],
-    entity_type_hints: OrderedDict[int, defaultdict[int, deque[str]]],
+    entity_type_hints: dict[int, defaultdict[int, deque[str]]],
 ) -> StrawberryUnion | None:
     # recursively iterate over the schema to find all types annotated with @key
     # if no types are annotated with @key, then the _Entity union and Query._entities
