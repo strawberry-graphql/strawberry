@@ -967,7 +967,7 @@ class GraphQLCoreConverter:
                     # TODO: we should find the correct type here from the
                     # generic
                     if not type_definition.is_graphql_generic:
-                        return type_definition.name
+                        return self.config.name_converter.from_type(type_definition)
 
                     # here we don't all the implementations of the generic
                     # we need to find a way to find them, for now maybe
