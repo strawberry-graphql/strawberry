@@ -18,7 +18,7 @@ from typing import (
     cast,
     get_origin,
 )
-from typing_extensions import Protocol
+from typing_extensions import Format, Protocol
 
 from strawberry.annotation import StrawberryAnnotation
 from strawberry.exceptions import (
@@ -281,7 +281,20 @@ class StrawberryResolver(Generic[T]):
 
     @cached_property
     def signature(self) -> inspect.Signature:
-        return Signature.from_callable(self._unbound_wrapped_func, follow_wrapped=True)
+        try:
+            return Signature.from_callable(
+                self._unbound_wrapped_func, follow_wrapped=True
+            )
+        except NameError:
+            if sys.version_info < (3, 14):
+                raise
+            # Python 3.14 evaluates annotations lazily: one naming a type defined
+            # later in the module is resolved when the schema is built.
+            return Signature.from_callable(
+                self._unbound_wrapped_func,
+                follow_wrapped=True,
+                annotation_format=Format.FORWARDREF,
+            )
 
     # TODO: find better name
     @cached_property
