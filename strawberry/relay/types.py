@@ -822,6 +822,25 @@ class ListConnection(Connection[NodeType]):
             prefix=edge_class.CURSOR_PREFIX,
         )
 
+        if not should_resolve_list_connection_edges(info):
+            empty = cls(
+                edges=[],
+                page_info=PageInfo(
+                    start_cursor=None,
+                    end_cursor=None,
+                    has_previous_page=False,
+                    has_next_page=False,
+                ),
+            )
+            if isinstance(nodes, (AsyncIterator, AsyncIterable)) and in_async_context():
+
+                async def empty_resolver() -> Self:
+                    return empty
+
+                return empty_resolver()
+
+            return empty
+
         if isinstance(nodes, (AsyncIterator, AsyncIterable)) and in_async_context():
 
             async def resolver() -> Self:
@@ -889,17 +908,6 @@ class ListConnection(Connection[NodeType]):
                 )
 
             return resolver()
-
-        if not should_resolve_list_connection_edges(info):
-            return cls(
-                edges=[],
-                page_info=PageInfo(
-                    start_cursor=None,
-                    end_cursor=None,
-                    has_previous_page=False,
-                    has_next_page=False,
-                ),
-            )
 
         assert isinstance(nodes, (Iterable, Iterator))
 
