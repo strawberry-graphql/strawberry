@@ -57,11 +57,12 @@ in your `StrawberryConfig`.
 
 Authentication establishes who the caller is, while authorization decides which
 operations and objects that caller may access. Authenticate requests in your web
-integration or context as described in the [authentication guide](../guides/authentication.md),
-then enforce field-level checks with [permissions](../guides/permissions.md) and
-object-level rules in your resolvers. Apply the same authorization checks to
-queries, mutations and subscriptions; hiding a field or disabling introspection
-does not protect it from direct requests.
+integration or context as described in the
+[authentication guide](../guides/authentication.md), then enforce field-level
+checks with [permissions](../guides/permissions.md) and object-level rules in
+your resolvers. Apply the same authorization checks to queries, mutations and
+subscriptions; hiding a field or disabling introspection does not protect it
+from direct requests.
 
 ### Mask unexpected errors
 
