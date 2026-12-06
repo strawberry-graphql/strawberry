@@ -627,3 +627,47 @@ def test_one_of_nullable_variable_in_fragment_is_rejected():
         result.errors[0].message
         == "Variable 'email' must be non-nullable to be used for OneOf Input Object 'FindUserInput'."
     )
+
+
+@pytest.mark.parametrize(
+    "query",
+    [
+        """
+        query OpA($email: String!) { ...UserField }
+        fragment UserField on Query { user(where: { email: $email }) }
+        query OpB($email: String) { ...UserField }
+        """,
+        """
+        query OpA($email: String) { ...UserField }
+        fragment UserField on Query { user(where: { email: $email }) }
+        query OpB($email: String!) { ...UserField }
+        """,
+    ],
+)
+def test_one_of_shared_fragment_rejects_if_any_operation_uses_nullable_variable(
+    query: str,
+):
+    @strawberry.input(one_of=True)
+    class FindUserInput:
+        id: strawberry.ID | None = strawberry.UNSET
+        email: str | None = strawberry.UNSET
+
+    @strawberry.type
+    class Query:
+        @strawberry.field
+        def user(self, where: FindUserInput) -> str:
+            return "ok"
+
+    local_schema = strawberry.Schema(query=Query)
+    result = local_schema.execute_sync(
+        query,
+        operation_name="OpA",
+        variable_values={"email": "a@example.com"},
+    )
+    assert result.errors is not None
+    assert len(result.errors) == 1
+    assert isinstance(result.errors[0], StrawberryInputCoercionError)
+    assert (
+        result.errors[0].message
+        == "Variable 'email' must be non-nullable to be used for OneOf Input Object 'FindUserInput'."
+    )
