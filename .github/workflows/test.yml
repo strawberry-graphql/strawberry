@@ -88,6 +88,7 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: read
+      code-quality: write
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -123,6 +124,22 @@ jobs:
         with:
           name: html-report
           path: coverage_html_report
+
+      # Feeds the repository's Code coverage view (Security and quality tab).
+      # Only main is uploaded, from complete test runs, so the history isn't
+      # skewed by partial data and PRs don't get coverage comments. The upload
+      # is best-effort and must not fail Required CI.
+      - name: Upload coverage to GitHub Code Quality
+        if: >-
+          github.event_name == 'push'
+          && needs.unit-tests.result == 'success'
+          && needs.unit-tests-on-windows.result == 'success'
+        uses: actions/upload-code-coverage@2b21a77928be8d5168c2b9581a67f2adbebacc52 # v1.4.4
+        with:
+          file: coverage.xml
+          language: Python
+          label: code-coverage/pytest
+          fail-on-error: false
 
   benchmarks:
     name: 📈 Benchmarks (${{ matrix.shard }}/4)
