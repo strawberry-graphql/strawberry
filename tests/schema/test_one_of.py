@@ -590,7 +590,10 @@ def test_one_of_undefined_variable_reports_graphql_validation_error():
     result = local_schema.execute_sync(query)
     assert result.errors is not None
     assert len(result.errors) == 1
-    assert "Variable '$missingVar' is not defined by operation 'Find'." in result.errors[0].message
+    assert (
+        "Variable '$missingVar' is not defined by operation 'Find'."
+        in result.errors[0].message
+    )
 
 
 def test_one_of_nullable_variable_in_fragment_is_rejected():
