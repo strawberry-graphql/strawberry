@@ -495,3 +495,250 @@ async def test_can_use_async_resolve_reference_multiple_representations():
     assert not result.errors
 
     assert result.data == {"_entities": [{"upc": "B00005N5PF"}, {"upc": "B00005N5PG"}]}
+
+
+def test_resolve_reference_returning_plain_object_with_inline_resolver():
+    from types import SimpleNamespace
+
+    groups = {
+        "1": SimpleNamespace(id="1", name="Hello", altname="Hey"),
+        "2": SimpleNamespace(id="2", name="Strawberry"),
+    }
+
+    @strawberry.federation.type(keys=["id"])
+    class Group:
+        id: strawberry.ID
+        name: str
+        altname: str = strawberry.field(
+            resolver=lambda root: getattr(root, "altname", root.name),
+        )
+
+        @classmethod
+        def resolve_reference(cls, id: str) -> "Group | None":
+            return groups.get(id)  # type: ignore[return-value]
+
+    schema = strawberry.federation.Schema(types=[Group])
+
+    query = """
+        query ($representations: [_Any!]!) {
+            _entities(representations: $representations) {
+                ... on Group {
+                    id
+                    name
+                    altname
+                }
+            }
+        }
+    """
+
+    result = schema.execute_sync(
+        query,
+        variable_values={
+            "representations": [
+                {"__typename": "Group", "id": "1"},
+                {"__typename": "Group", "id": "2"},
+                {"__typename": "Group", "id": "999"},
+            ]
+        },
+    )
+
+    assert not result.errors
+    assert result.data == {
+        "_entities": [
+            {"id": "1", "name": "Hello", "altname": "Hey"},
+            {"id": "2", "name": "Strawberry", "altname": "Strawberry"},
+            None,
+        ]
+    }
+    assert not hasattr(groups["1"], "__as_strawberry_type__")
+
+
+async def test_async_resolve_reference_returning_plain_objects():
+    import asyncio
+    from types import SimpleNamespace
+
+    @strawberry.federation.type(keys=["id"])
+    class Group:
+        id: strawberry.ID
+        name: str
+
+        @classmethod
+        async def resolve_reference(cls, id: str) -> "Group":
+            if id == "1":
+                await asyncio.sleep(0.01)
+            return SimpleNamespace(id=id, name=f"Group {id}")  # type: ignore[return-value]
+
+    @strawberry.federation.type(keys=["id"])
+    class User:
+        id: strawberry.ID
+        username: str
+
+        @classmethod
+        async def resolve_reference(cls, id: str) -> "User":
+            return SimpleNamespace(id=id, username=f"user-{id}")  # type: ignore[return-value]
+
+    schema = strawberry.federation.Schema(types=[Group, User])
+
+    query = """
+        query ($r1: [_Any!]!, $r2: [_Any!]!) {
+            first: _entities(representations: $r1) {
+                ... on Group { id name }
+                ... on User { id username }
+            }
+            second: _entities(representations: $r2) {
+                ... on Group { id name }
+            }
+        }
+    """
+
+    result = await schema.execute(
+        query,
+        variable_values={
+            "r1": [
+                {"__typename": "Group", "id": "1"},
+                {"__typename": "User", "id": "2"},
+            ],
+            "r2": [{"__typename": "Group", "id": "3"}],
+        },
+    )
+
+    assert not result.errors
+    assert result.data == {
+        "first": [
+            {"id": "1", "name": "Group 1"},
+            {"id": "2", "username": "user-2"},
+        ],
+        "second": [{"id": "3", "name": "Group 3"}],
+    }
+
+
+def test_resolve_reference_returning_dict_with_custom_default_resolver():
+    from strawberry.schema.config import StrawberryConfig
+
+    def dict_or_attr_resolver(root: object, field: str) -> object:
+        if isinstance(root, dict):
+            return root[field]
+        return getattr(root, field)
+
+    shared_row = {"id": "1", "name": "Shared"}
+
+    @strawberry.federation.type(keys=["id"])
+    class Group:
+        id: strawberry.ID
+        name: str
+
+        @classmethod
+        def resolve_reference(cls, id: str) -> "Group":
+            return shared_row  # type: ignore[return-value]
+
+    schema = strawberry.federation.Schema(
+        types=[Group],
+        config=StrawberryConfig(default_resolver=dict_or_attr_resolver),
+    )
+
+    query = """
+        query ($representations: [_Any!]!) {
+            _entities(representations: $representations) {
+                ... on Group {
+                    id
+                    name
+                }
+            }
+        }
+    """
+
+    result = schema.execute_sync(
+        query,
+        variable_values={
+            "representations": [
+                {"__typename": "Group", "id": "1"},
+                {"__typename": "Group", "id": "1"},
+            ]
+        },
+    )
+
+    assert not result.errors
+    assert result.data == {
+        "_entities": [
+            {"id": "1", "name": "Shared"},
+            {"id": "1", "name": "Shared"},
+        ]
+    }
+    assert not schema._entity_type_hints
+
+
+def test_resolve_reference_returning_unallowed_strawberry_type_still_errors():
+    @strawberry.type
+    class NotAnEntity:
+        id: strawberry.ID
+
+    @strawberry.federation.type(keys=["id"])
+    class Group:
+        id: strawberry.ID
+
+        @classmethod
+        def resolve_reference(cls, id: str) -> "Group":
+            return NotAnEntity(id=strawberry.ID(id))  # type: ignore[return-value]
+
+    schema = strawberry.federation.Schema(types=[Group])
+
+    query = """
+        query ($representations: [_Any!]!) {
+            _entities(representations: $representations) {
+                ... on Group {
+                    id
+                }
+            }
+        }
+    """
+
+    result = schema.execute_sync(
+        query,
+        variable_values={"representations": [{"__typename": "Group", "id": "1"}]},
+    )
+
+    from strawberry.exceptions import UnallowedReturnTypeForUnion
+
+    assert result.errors
+    assert isinstance(result.errors[0].original_error, UnallowedReturnTypeForUnion)
+
+
+def test_resolve_reference_respects_is_type_of_rejection():
+    from types import SimpleNamespace
+
+    from strawberry.exceptions import WrongReturnTypeForUnion
+
+    @strawberry.federation.type(keys=["id"])
+    class Group:
+        id: strawberry.ID
+        name: str
+
+        @classmethod
+        def is_type_of(cls, obj: object, info: strawberry.Info) -> bool:
+            return getattr(obj, "kind", None) == "group"
+
+        @classmethod
+        def resolve_reference(cls, id: str) -> "Group":
+            return SimpleNamespace(id=id, name="NotAGroup", kind="other")  # type: ignore[return-value]
+
+    schema = strawberry.federation.Schema(types=[Group])
+
+    query = """
+        query ($representations: [_Any!]!) {
+            _entities(representations: $representations) {
+                ... on Group {
+                    id
+                    name
+                }
+            }
+        }
+    """
+
+    result = schema.execute_sync(
+        query,
+        variable_values={"representations": [{"__typename": "Group", "id": "1"}]},
+    )
+
+    assert result.errors
+    assert isinstance(result.errors[0].original_error, WrongReturnTypeForUnion)
+    assert not schema._entity_type_hints
