@@ -1,4 +1,4 @@
-from collections.abc import Iterable
+from collections.abc import AsyncIterator, Iterable, Iterator
 from typing import Annotated, Any, Optional, Self
 
 import pytest
@@ -359,3 +359,153 @@ def test_invalid_cursor_offsets_are_rejected(
     assert result.errors[0].message == (
         f"Argument '{argument}' contains a non-existing value."
     )
+
+
+@pytest.mark.parametrize(
+    ("after_offset", "before_offset", "extra_args", "total_items"),
+    [
+        (0, 0, "", 0),
+        (2, 2, "", 5),
+        (2, 2, ", last: 2", 0),
+        (5, 2, ", first: 2", 10),
+    ],
+)
+@pytest.mark.parametrize("as_iterator", [False, True])
+def test_crossed_or_equal_cursors_return_empty_page(
+    after_offset: int,
+    before_offset: int,
+    extra_args: str,
+    total_items: int,
+    as_iterator: bool,
+):
+    consumed = 0
+
+    @strawberry.type
+    class User(Node):
+        id: strawberry.relay.NodeID[str]
+
+    @strawberry.type
+    class Query:
+        @strawberry.relay.connection(ListConnection[User], max_results=5)
+        def users(self) -> Iterable[User]:
+            if as_iterator:
+
+                def _gen() -> Iterator[User]:
+                    nonlocal consumed
+                    for i in range(total_items):
+                        consumed += 1
+                        yield User(id=str(i))
+
+                return _gen()
+            return [User(id=str(i)) for i in range(total_items)]
+
+    schema = strawberry.Schema(query=Query)
+    query = f"""
+      query ($after: String, $before: String) {{
+        users(after: $after, before: $before{extra_args}) {{
+          edges {{
+            cursor
+            node {{
+              id
+            }}
+          }}
+          pageInfo {{
+            hasNextPage
+            hasPreviousPage
+            startCursor
+            endCursor
+          }}
+        }}
+      }}
+    """
+    result = schema.execute_sync(
+        query,
+        variable_values={
+            "after": to_base64("arrayconnection", after_offset),
+            "before": to_base64("arrayconnection", before_offset),
+        },
+    )
+    assert result.errors is None
+    assert result.data == {
+        "users": {
+            "edges": [],
+            "pageInfo": {
+                "hasNextPage": False,
+                "hasPreviousPage": False,
+                "startCursor": None,
+                "endCursor": None,
+            },
+        }
+    }
+    if as_iterator:
+        assert consumed == 0
+
+
+@pytest.mark.parametrize(
+    ("after_offset", "before_offset", "extra_args", "total_items"),
+    [
+        (0, 0, "", 0),
+        (2, 2, "", 5),
+        (5, 2, ", last: 2", 10),
+    ],
+)
+async def test_crossed_or_equal_cursors_return_empty_page_async(
+    after_offset: int,
+    before_offset: int,
+    extra_args: str,
+    total_items: int,
+):
+    consumed = 0
+
+    @strawberry.type
+    class User(Node):
+        id: strawberry.relay.NodeID[str]
+
+    @strawberry.type
+    class Query:
+        @strawberry.relay.connection(ListConnection[User], max_results=5)
+        async def users(self) -> AsyncIterator[User]:
+            nonlocal consumed
+            for i in range(total_items):
+                consumed += 1
+                yield User(id=str(i))
+
+    schema = strawberry.Schema(query=Query)
+    query = f"""
+      query ($after: String, $before: String) {{
+        users(after: $after, before: $before{extra_args}) {{
+          edges {{
+            cursor
+            node {{
+              id
+            }}
+          }}
+          pageInfo {{
+            hasNextPage
+            hasPreviousPage
+            startCursor
+            endCursor
+          }}
+        }}
+      }}
+    """
+    result = await schema.execute(
+        query,
+        variable_values={
+            "after": to_base64("arrayconnection", after_offset),
+            "before": to_base64("arrayconnection", before_offset),
+        },
+    )
+    assert result.errors is None
+    assert result.data == {
+        "users": {
+            "edges": [],
+            "pageInfo": {
+                "hasNextPage": False,
+                "hasPreviousPage": False,
+                "startCursor": None,
+                "endCursor": None,
+            },
+        }
+    }
+    assert consumed == 0
