@@ -15,8 +15,10 @@ import dataclasses
 from typing import TYPE_CHECKING, Any, Union
 
 from graphql.language import FieldNode as GQLFieldNode
+from graphql.language import FloatValueNode as GQLFloatValueNode
 from graphql.language import FragmentSpreadNode as GQLFragmentSpreadNode
 from graphql.language import InlineFragmentNode as GQLInlineFragmentNode
+from graphql.language import IntValueNode as GQLIntValueNode
 from graphql.language import ListValueNode as GQLListValueNode
 from graphql.language import ObjectValueNode as GQLObjectValueNode
 from graphql.language import VariableNode as GQLVariableNode
@@ -56,6 +58,12 @@ def convert_value(info: GraphQLResolveInfo, node: GQLValueNode) -> Any:
         return {
             field.name.value: convert_value(info, field.value) for field in node.fields
         }
+    # The AST keeps numeric literals as their source text, convert them so that
+    # `first: 10` gives the same value as `first: $first` with `{"first": 10}`
+    if isinstance(node, GQLIntValueNode):
+        return int(node.value)
+    if isinstance(node, GQLFloatValueNode):
+        return float(node.value)
     return getattr(node, "value", None)
 
 

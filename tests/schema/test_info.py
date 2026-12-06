@@ -296,6 +296,84 @@ def test_info_arguments():
     ]
 
 
+def test_info_arguments_numeric_literals():
+    @strawberry.input
+    class Range:
+        start: int
+        ratios: list[float]
+
+    @strawberry.type
+    class Item:
+        @strawberry.field
+        def tags(self, first: int, ratio: float) -> list[str]:
+            return []
+
+    selected_fields = None
+
+    @strawberry.type
+    class Query:
+        @strawberry.field
+        def items(
+            self, info: strawberry.Info[str, str], first: int, range: Range
+        ) -> list[Item]:
+            nonlocal selected_fields
+            selected_fields = info.selected_fields
+            return []
+
+    schema = strawberry.Schema(query=Query)
+
+    expected = [
+        SelectedField(
+            name="items",
+            directives={},
+            arguments={
+                "first": 10,
+                "range": {"start": -3, "ratios": [0.5, 1e3]},
+            },
+            selections=[
+                SelectedField(
+                    name="tags",
+                    directives={},
+                    arguments={"first": 2, "ratio": 1.5},
+                    selections=[],
+                )
+            ],
+        )
+    ]
+
+    query = """{
+        items(first: 10, range: {start: -3, ratios: [0.5, 1e3]}) {
+            tags(first: 2, ratio: 1.5)
+        }
+    }
+    """
+    result = schema.execute_sync(query)
+
+    assert not result.errors
+    assert selected_fields == expected
+
+    # Literals and variables give the same values
+    query = """
+    query ($first: Int!, $range: Range!, $tagsFirst: Int!, $ratio: Float!) {
+        items(first: $first, range: $range) {
+            tags(first: $tagsFirst, ratio: $ratio)
+        }
+    }
+    """
+    result = schema.execute_sync(
+        query,
+        variable_values={
+            "first": 10,
+            "range": {"start": -3, "ratios": [0.5, 1e3]},
+            "tagsFirst": 2,
+            "ratio": 1.5,
+        },
+    )
+
+    assert not result.errors
+    assert selected_fields == expected
+
+
 def test_info_inline_fragment_without_type_condition():
     @strawberry.type
     class Result:
