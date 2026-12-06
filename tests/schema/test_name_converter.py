@@ -224,3 +224,34 @@ def test_can_use_enum_value_with_variable():
     assert not result.errors
 
     assert result.data == {"printX": "a"}
+
+
+def test_interface_resolves_its_implementation_by_its_converted_name():
+    @strawberry.interface
+    class Animal:
+        name: str
+
+    @strawberry.type
+    class Dog(Animal):
+        breed: str
+
+    @strawberry.type
+    class Query:
+        @strawberry.field
+        def animal(self) -> Animal:
+            return Dog(name="Rex", breed="Beagle")
+
+    schema = strawberry.Schema(
+        query=Query,
+        types=[Dog],
+        config=StrawberryConfig(name_converter=AppendsNameConverter("X")),
+    )
+
+    result = schema.execute_sync(
+        "{ animalX { __typename nameX ... on DogX { breedX } } }"
+    )
+
+    assert not result.errors
+    assert result.data == {
+        "animalX": {"__typename": "DogX", "nameX": "Rex", "breedX": "Beagle"}
+    }
