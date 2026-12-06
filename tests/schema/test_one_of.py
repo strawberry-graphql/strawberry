@@ -504,3 +504,123 @@ def test_one_of_field_with_an_unresolvable_type_raises_unresolved_error():
 
     with pytest.raises(UnresolvedFieldTypeError):
         _schema_with(SearchBy)
+
+
+def test_one_of_variable_in_fragment_before_and_after_operation():
+    @strawberry.input(one_of=True)
+    class FindUserInput:
+        id: strawberry.ID | None = strawberry.UNSET
+        email: str | None = strawberry.UNSET
+
+    @strawberry.type
+    class Query:
+        @strawberry.field
+        def user(self, where: FindUserInput) -> str:
+            return "ok"
+
+        @strawberry.field
+        def ping(self, email: str | None = None) -> str:
+            return "pong"
+
+    local_schema = strawberry.Schema(query=Query)
+
+    # Fragment defined before the operation
+    q_fragment_first = """
+    fragment UserField on Query {
+      user(where: { email: $email })
+    }
+    query Find($email: String!) {
+      ...UserField
+    }
+    """
+    res1 = local_schema.execute_sync(
+        q_fragment_first, variable_values={"email": "a@example.com"}
+    )
+    assert res1.errors is None
+    assert res1.data == {"user": "ok"}
+
+    # Operation defined before the fragment
+    q_operation_first = """
+    query Find($email: String!) {
+      ...UserField
+    }
+    fragment UserField on Query {
+      user(where: { email: $email })
+    }
+    """
+    res2 = local_schema.execute_sync(
+        q_operation_first, variable_values={"email": "a@example.com"}
+    )
+    assert res2.errors is None
+    assert res2.data == {"user": "ok"}
+
+    # Multi-operation document with intervening fragment
+    q_multi_op = """
+    query OpA($email: String) { ping(email: $email) }
+    fragment UserField on Query { user(where: { email: $email }) }
+    query OpB($email: String!) { ...UserField }
+    """
+    res_multi = local_schema.execute_sync(
+        q_multi_op,
+        operation_name="OpB",
+        variable_values={"email": "a@example.com"},
+    )
+    assert res_multi.errors is None
+    assert res_multi.data == {"user": "ok"}
+
+
+def test_one_of_undefined_variable_reports_graphql_validation_error():
+    @strawberry.input(one_of=True)
+    class FindUserInput:
+        id: strawberry.ID | None = strawberry.UNSET
+        email: str | None = strawberry.UNSET
+
+    @strawberry.type
+    class Query:
+        @strawberry.field
+        def user(self, where: FindUserInput) -> str:
+            return "ok"
+
+    local_schema = strawberry.Schema(query=Query)
+    query = """
+    query Find {
+      user(where: { email: $missingVar })
+    }
+    """
+    result = local_schema.execute_sync(query)
+    assert result.errors is not None
+    assert len(result.errors) == 1
+    assert "Variable '$missingVar' is not defined by operation 'Find'." in result.errors[0].message
+
+
+def test_one_of_nullable_variable_in_fragment_is_rejected():
+    @strawberry.input(one_of=True)
+    class FindUserInput:
+        id: strawberry.ID | None = strawberry.UNSET
+        email: str | None = strawberry.UNSET
+
+    @strawberry.type
+    class Query:
+        @strawberry.field
+        def user(self, where: FindUserInput) -> str:
+            return "ok"
+
+    local_schema = strawberry.Schema(query=Query)
+    query = """
+    fragment UserField on Query {
+      user(where: { email: $email })
+    }
+    query Find($email: String) {
+      ...UserField
+    }
+    """
+    result = local_schema.execute_sync(
+        query, variable_values={"email": "a@example.com"}
+    )
+    assert result.errors is not None
+    assert len(result.errors) == 1
+    assert isinstance(result.errors[0], StrawberryInputCoercionError)
+    assert (
+        result.errors[0].message
+        == "Variable 'email' must be non-nullable to be used for OneOf Input Object 'FindUserInput'."
+    )

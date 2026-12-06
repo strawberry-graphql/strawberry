@@ -1,9 +1,11 @@
+from collections import defaultdict
 from typing import Any
 
 from graphql import (
-    ExecutableDefinitionNode,
+    FragmentDefinitionNode,
     GraphQLNamedType,
     ObjectValueNode,
+    OperationDefinitionNode,
     ValidationContext,
     ValidationRule,
     VariableDefinitionNode,
@@ -16,16 +18,44 @@ from strawberry.exceptions import StrawberryInputCoercionError
 class OneOfInputValidationRule(ValidationRule):
     def __init__(self, validation_context: ValidationContext) -> None:
         super().__init__(validation_context)
+        self._operation_var_defs: dict[
+            OperationDefinitionNode, dict[str, VariableDefinitionNode]
+        ] = {}
+        self._fragment_operations: dict[str, list[OperationDefinitionNode]] = (
+            defaultdict(list)
+        )
+        self._active_operations: list[OperationDefinitionNode] = []
+
+        for definition in self.context.document.definitions:
+            if isinstance(definition, OperationDefinitionNode):
+                self._operation_var_defs[definition] = {
+                    var_def.variable.name.value: var_def
+                    for var_def in (definition.variable_definitions or ())
+                }
+                for fragment in self.context.get_recursively_referenced_fragments(
+                    definition
+                ):
+                    self._fragment_operations[fragment.name.value].append(definition)
 
     def enter_operation_definition(
-        self, node: ExecutableDefinitionNode, *_args: Any
+        self, node: OperationDefinitionNode, *_args: Any
     ) -> None:
-        self.variable_definitions: dict[str, VariableDefinitionNode] = {}
+        self._active_operations = [node]
 
-    def enter_variable_definition(
-        self, node: VariableDefinitionNode, *_args: Any
+    def leave_operation_definition(
+        self, node: OperationDefinitionNode, *_args: Any
     ) -> None:
-        self.variable_definitions[node.variable.name.value] = node
+        self._active_operations = []
+
+    def enter_fragment_definition(
+        self, node: FragmentDefinitionNode, *_args: Any
+    ) -> None:
+        self._active_operations = self._fragment_operations.get(node.name.value, [])
+
+    def leave_fragment_definition(
+        self, node: FragmentDefinitionNode, *_args: Any
+    ) -> None:
+        self._active_operations = []
 
     def enter_object_value(self, node: ObjectValueNode, *_args: Any) -> None:
         type_ = get_named_type(self.context.get_input_type())
@@ -69,16 +99,21 @@ class OneOfInputValidationRule(ValidationRule):
 
         if is_variable:
             variable_name = value.name.value  # type: ignore
-            definition = self.variable_definitions[variable_name]
-            is_nullable_variable = definition.type.kind != "non_null_type"
+            for operation in self._active_operations:
+                definition = self._operation_var_defs[operation].get(variable_name)
+                if definition is None:
+                    continue
 
-            if is_nullable_variable:
-                self.report_error(
-                    StrawberryInputCoercionError(
-                        f"Variable '{variable_name}' must be non-nullable to be used for OneOf Input Object '{type.name}'.",
-                        nodes=[node],
+                is_nullable_variable = definition.type.kind != "non_null_type"
+
+                if is_nullable_variable:
+                    self.report_error(
+                        StrawberryInputCoercionError(
+                            f"Variable '{variable_name}' must be non-nullable to be used for OneOf Input Object '{type.name}'.",
+                            nodes=[node],
+                        )
                     )
-                )
+                    break
 
 
 __all__ = ["OneOfInputValidationRule"]
