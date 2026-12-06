@@ -1,6 +1,207 @@
 CHANGELOG
 =========
 
+0.345.1 - 2026-12-06
+--------------------
+
+This release fixes interfaces in schemas with a custom `NameConverter`.
+
+An interface's default `resolve_type` returned its implementation's definition
+name rather than the name the converter gives it in the schema, so a field
+typed as an interface failed with "Abstract type ... was resolved to a type
+... that does not exist inside the schema" whenever the converter renamed the
+implementation. It now returns the converted name, as unions already did.
+
+This release was contributed by [@timwm](https://github.com/timwm) in [#4858](https://github.com/strawberry-graphql/strawberry/pull/4858)
+
+0.345.0 - 2026-12-03
+--------------------
+
+This release fixes `strawberry dev` being reachable from other machines and from
+other websites by default. It now listens on `127.0.0.1` and only lets pages
+served from the same machine read its responses cross-origin. It also pins the
+Apollo Sandbox and Pathfinder IDE pages to known versions and adds a production
+checklist to the deployment docs.
+
+- `strawberry dev` now binds to the loopback interface instead of `0.0.0.0`. If
+  you reach it from a Docker container with a published port, a dev container or
+  another device on your network, pass `--host 0.0.0.0`.
+- The dev server's CORS policy now only allows `localhost`, `127.0.0.1` and
+  `[::1]` origins on any port, instead of `*`. A frontend dev server on another
+  local port keeps working, but other websites open in your browser can no
+  longer read responses from your dev server.
+- The Apollo Sandbox page loads Apollo's script from the `v2` path of Apollo's
+  CDN instead of `_latest`, and the Pathfinder page pins the versions of React,
+  React DOM and scheduler that esm.sh resolves for Pathfinder. Neither page can
+  use subresource integrity hashes; use GraphiQL, which does, if you need them.
+- The [deployment guide](https://strawberry.rocks/docs/operations/deployment)
+  now walks through the settings to review before going to production.
+
+This release was contributed by [@patrick91](https://github.com/patrick91) in [#4846](https://github.com/strawberry-graphql/strawberry/pull/4846)
+
+Additional contributors: [@ampagent](https://github.com/ampagent)
+
+0.344.0 - 2026-12-03
+--------------------
+
+This release fixes connection initialisation on the legacy `graphql-ws`
+WebSocket protocol and async overrides of the WebSocket origin check.
+
+- A repeated `connection_init` message on a `graphql-ws` connection is now
+  ignored. Previously each one replaced the `connection_params` that running
+  operations read before `on_ws_connect` had checked them, called
+  `on_ws_connect` again and started another keep-alive task.
+- `connection_init_wait_timeout` now applies to `graphql-ws` too. A connection
+  that doesn't send `connection_init` in time is closed with code `4408`, as on
+  `graphql-transport-ws`. Previously it stayed open indefinitely.
+- An override of `is_websocket_origin_allowed` that returns an awaitable, such
+  as one written as `async def`, now rejects the handshake and logs an error
+  naming the method. Previously the coroutine it returned counted as `True`,
+  so every origin was accepted. The hook must be a regular method.
+
+See the [0.344.0 breaking changes](https://strawberry.rocks/docs/breaking-changes/0.344.0)
+for what to check when upgrading.
+
+This release was contributed by [@patrick91](https://github.com/patrick91) in [#4845](https://github.com/strawberry-graphql/strawberry/pull/4845)
+
+Additional contributors: [@ampagent](https://github.com/ampagent)
+
+0.343.3 - 2026-12-01
+--------------------
+
+This release fixes slow validation and execution for documents that spread
+the same fragment many times, and makes `ListConnection` cheaper for `last`
+without `before`.
+
+`QueryDepthLimiter` and `MaxAliasesLimiter` now measure each fragment once per
+document instead of once per spread, and `info.selected_fields` converts each
+fragment once and shares the result between its spreads. `ListConnection`
+decides whether edges were requested by looking only at the connection's own
+selection, following each fragment once. Previously a small document whose
+fragments spread other fragments several times could take a very long time to
+validate or resolve. Limits and query results are unchanged; a fragment that
+is too deep is now reported once per depth it is spread at, instead of once
+per spread.
+
+`QueryDepthLimiter` also no longer raises `KeyError` on a spread of an
+undefined fragment, so the usual `Unknown fragment` validation error is
+returned instead.
+
+`ListConnection` queried with `last` and no `before` now builds edges, cursors
+and `resolve_node` calls only for the items on the page. Previously it built
+them for every item from the start of the list (or from `after`), then kept
+only the last ones.
+
+This release was contributed by [@patrick91](https://github.com/patrick91) in [#4841](https://github.com/strawberry-graphql/strawberry/pull/4841)
+
+Additional contributors: [@pre-commit-ci[bot]](https://github.com/pre-commit-ci[bot]), [@ampagent](https://github.com/ampagent)
+
+0.343.2 - 2026-12-01
+--------------------
+
+This release fixes `ListConnection` pagination with `before` and with cursors
+that don't point to a valid offset.
+
+`before` on its own (without `first` or `last`) now respects `max_results` and
+`relay_max_results`. Previously a query like `users(before: $cursor)` returned
+every item before the cursor, no matter how many there were.
+
+Cursors with a negative or non-integer offset are now rejected with the same
+`Argument 'before' contains a non-existing value.` (or `'after'`) error used for
+cursors with the wrong prefix. Previously a negative `before` offset was used as
+a negative Python index, so a `before` cursor encoding `arrayconnection:-5`
+returned all but the last 4 items of the list, bypassing `max_results` too.
+With iterators and generators these cursors failed with an internal `islice()`
+error, and non-integer offsets failed with an `int()` parsing error.
+
+This release was contributed by [@officialasishkumar](https://github.com/officialasishkumar) in [#4807](https://github.com/strawberry-graphql/strawberry/pull/4807)
+
+Additional contributors: [@patrick91](https://github.com/patrick91), [@ampagent](https://github.com/ampagent)
+
+0.343.1 - 2026-12-01
+--------------------
+
+This release fixes `ListConnection` returning every item when queried with
+`last: 0` (without `before`).
+
+The connection now returns no edges, with `hasPreviousPage` set to `true` when
+there are items, as described by the Relay connection spec. Previously the
+whole list was returned, ignoring `relay_max_results`. It also no longer reads
+and resolves the whole source to answer such a query, only fetching a single
+item to determine `hasPreviousPage`.
+
+This release was contributed by [@subham-hq](https://github.com/subham-hq) in [#4646](https://github.com/strawberry-graphql/strawberry/pull/4646)
+
+Additional contributors: [@patrick91](https://github.com/patrick91), [@ampagent](https://github.com/ampagent)
+
+0.343.0 - 2026-12-01
+--------------------
+
+This release fixes fields that lose the permission classes and extensions of the
+inherited field they override.
+
+A field declared with `strawberry.field()`, or with a resolver, that overrides
+an inherited field now keeps its permission classes and extensions, unless it
+passes its own. Before, an override that only changed the description,
+directives or resolver of a guarded field made it readable by anyone, without
+any error:
+
+```python
+@strawberry.interface
+class Account:
+    email: str = strawberry.field(permission_classes=[IsStaff])
+
+
+@strawberry.type
+class Company(Account):
+    # was readable by anyone, now only by staff
+    email: str = strawberry.field(description="Billing email")
+```
+
+Fields that should be readable without them now need `permission_classes=[]` or
+`extensions=[]`. Overrides that change the resolver of a field with its own
+extensions raise `GuardedFieldOverrideError` until they pass `extensions`.
+
+Plain annotations overriding a guarded field now raise
+`GuardedFieldOverrideError` on `strawberry.pydantic` types too, and a type
+inheriting a field from parents, or `merge_types` types, that guard it
+differently raises `ConflictingInheritedFieldsError`. That error is no longer
+raised for parents that only differ in other options, like their resolver, and
+input types are no longer checked.
+
+See the
+[breaking changes](https://strawberry.rocks/docs/breaking-changes/0.343.0) for
+the details.
+
+This release was contributed by [@patrick91](https://github.com/patrick91) in [#4840](https://github.com/strawberry-graphql/strawberry/pull/4840)
+
+Additional contributors: [@ampagent](https://github.com/ampagent)
+
+0.342.0 - 2026-12-01
+--------------------
+
+This release fixes types inheriting a field without the permission classes or extensions it was declared with: Strawberry now raises at schema build time instead.
+
+A plain annotation re-declaring an inherited field that has permission classes or extensions in any parent, like `email: str` on a type implementing an interface that declares `email: str = strawberry.field(permission_classes=[IsStaff])`, now raises `GuardedFieldOverrideError`. A plain annotation replaces the inherited field with a new one, like it does for dataclasses, so the field was published without its permission classes and extensions on that type. Override such fields with `strawberry.field(...)`, passing the options they should have, or remove the annotation to inherit the field as it is. This also covers `strawberry.auto` on `strawberry.experimental.pydantic` types. Fields that only have directives, like the ones of Apollo Federation, can still be re-declared with a plain annotation, which drops the directives as before.
+
+A type inheriting a field from two parents that share an ancestor, where only one of them re-declares the field, now raises `ConflictingInheritedFieldsError`. Dataclasses picked the declaration that the last base inherited instead of the one Python's method resolution order gives, so which declaration the type published depended on the order of its bases. Declare the field on the type itself. This also applies to resolvers re-declared by one parent of a diamond.
+
+Schemas that relied on either pattern no longer build. See the [0.342.0 breaking changes](https://strawberry.rocks/docs/breaking-changes/0.342.0) page for how to update them.
+
+This release was contributed by [@patrick91](https://github.com/patrick91) in [#4837](https://github.com/strawberry-graphql/strawberry/pull/4837)
+
+Additional contributors: [@ampagent](https://github.com/ampagent)
+
+0.341.3 - 2026-11-23
+--------------------
+
+This release fixes the error raised when a field, argument or input field is
+annotated with a bare `list` or `typing.List`, with no item type. Strawberry now
+raises a `MissingListItemTypeError` telling you to specify the item type, for
+example `list[int]`, instead of an unhelpful `ValueError`.
+
+This release was contributed by [@imsurya26](https://github.com/imsurya26) in [#4821](https://github.com/strawberry-graphql/strawberry/pull/4821)
+
 0.341.2 - 2026-11-07
 --------------------
 

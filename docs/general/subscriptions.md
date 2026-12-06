@@ -104,7 +104,7 @@ const wsLink = new GraphQLWsLink(
 );
 ```
 
-and then, upon the establishment of the Susbcription request and underlying
+and then, upon the establishment of the Subscription request and underlying
 websocket connection, Strawberry injects this `connectionParams` object as
 follows:
 
@@ -208,6 +208,10 @@ class MyGraphQLRouter(GraphQLRouter):
         host = urlsplit(origin).hostname or ""
         return host == "example.com" or host.endswith(".example.com")
 ```
+
+`is_websocket_origin_allowed` must be a regular method. An `async def` override
+can't be awaited during the handshake, so Strawberry rejects the connection and
+logs an error on the `strawberry.ws` logger.
 
 <Warning>
 

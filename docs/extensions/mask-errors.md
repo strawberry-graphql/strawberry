@@ -113,7 +113,7 @@ class Query:
 schema = strawberry.Schema(
     Query,
     extensions=[
-        MaskErrors(error_message="Oh no! An error occured. Very sorry about that."),
+        MaskErrors(error_message="Oh no! An error occurred. Very sorry about that."),
     ],
 )
 ```

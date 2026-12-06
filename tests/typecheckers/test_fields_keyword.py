@@ -66,13 +66,13 @@ def test():
             ),
             Result(
                 type="error",
-                message="Too many positional arguments: expected 0, got 1",
+                message="Too many positional arguments: expected 1, got 2",
                 line=10,
                 column=6,
             ),
             Result(
                 type="information",
-                message="Revealed type: `(self: User, *, name: str) -> None`",
+                message="Revealed type: `(self: User, /, *, name: str) -> None`",
                 line=12,
                 column=13,
             ),

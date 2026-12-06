@@ -5,10 +5,13 @@ import dataclasses
 import sys
 from typing import TYPE_CHECKING, Any, Self, assert_never
 
+from graphql import FieldNode, FragmentSpreadNode, InlineFragmentNode
+
 from strawberry.types.base import StrawberryObjectDefinition
-from strawberry.types.nodes import InlineFragment
 
 if TYPE_CHECKING:
+    from graphql import SelectionSetNode
+
     import strawberry
 
 
@@ -73,6 +76,14 @@ def to_base64(type_: str | type | StrawberryObjectDefinition, node_id: Any) -> s
 def should_resolve_list_connection_edges(info: strawberry.Info) -> bool:
     """Check if the user requested to resolve the `edges` field of a connection.
 
+    Everything selected below the field is inspected directly on the document
+    nodes, at any depth, following inline fragments and fragment spreads (each
+    fragment once), so a connection built by hand and returned several levels
+    below the resolver is still found. The walk is linear in the size of the
+    selection and stops at the first match. `info.selected_fields` is not used:
+    it converts everything nested under the field, and would do so again for
+    every object the connection is resolved on.
+
     Args:
         info:
             The strawberry execution info resolve the type name from
@@ -82,20 +93,74 @@ def should_resolve_list_connection_edges(info: strawberry.Info) -> bool:
 
     """
     resolve_for_field_names = {"edges", "pageInfo"}
-    # Recursively inspect the selection to check if the user requested to resolve the `edges` field.
-    stack = []
-    for selection_field in info.selected_fields:
-        stack.extend(selection_field.selections)
+    raw_info = info._raw_info
+
+    stack: list[SelectionSetNode | None] = [
+        field_node.selection_set for field_node in raw_info.field_nodes
+    ]
+    # A fragment selects the same fields wherever it is spread, so it is
+    # inspected once no matter how many times it is spread
+    visited_fragments: set[str] = set()
+
     while stack:
-        selection = stack.pop()
-        if (
-            not isinstance(selection, InlineFragment)
-            and selection.name in resolve_for_field_names
-        ):
-            return True
-        if nested_selections := getattr(selection, "selections", None):
-            stack.extend(nested_selections)
+        selection_set = stack.pop()
+        if selection_set is None:
+            continue
+
+        for selection in selection_set.selections:
+            if isinstance(selection, FieldNode):
+                if selection.name.value in resolve_for_field_names:
+                    return True
+                stack.append(selection.selection_set)
+            elif isinstance(selection, InlineFragmentNode):
+                stack.append(selection.selection_set)
+            elif isinstance(selection, FragmentSpreadNode):
+                fragment_name = selection.name.value
+                if fragment_name in visited_fragments:
+                    continue
+                visited_fragments.add(fragment_name)
+
+                fragment = raw_info.fragments.get(fragment_name)
+                if fragment is not None:
+                    stack.append(fragment.selection_set)
+
     return False
+
+
+# `sys.maxsize` is used as the "unbounded" end marker for `last`, and slicing
+# iterators fails above it, so leave plenty of room for `start + max_results`
+_MAX_CURSOR_OFFSET = sys.maxsize // 2
+
+
+def _parse_cursor_offset(cursor: str, *, prefix: str, argument: str) -> int:
+    """Parse the offset from a `ListConnection` cursor.
+
+    Raises:
+        TypeError:
+            If the cursor is malformed, has a different prefix or doesn't
+            point to a non-negative offset that fits in a slice index.
+
+    """
+    try:
+        cursor_type, offset = from_base64(cursor)
+    except ValueError:
+        cursor_type, offset = None, ""
+
+    # Only accept the plain digits produced by `to_base64`, so that negative
+    # offsets can't turn into Python's negative indexing when slicing
+    error = TypeError(f"Argument '{argument}' contains a non-existing value.")
+    if cursor_type != prefix or not (offset.isascii() and offset.isdigit()):
+        raise error
+
+    try:
+        value = int(offset)
+    except ValueError:  # more digits than Python's int conversion limit
+        raise error from None
+
+    if value > _MAX_CURSOR_OFFSET:
+        raise error
+
+    return value
 
 
 @dataclasses.dataclass
@@ -136,16 +201,13 @@ class SliceMetadata:
         end: int | None = None
 
         if after:
-            after_type, after_parsed = from_base64(after)
-            if after_type != prefix:
-                raise TypeError("Argument 'after' contains a non-existing value.")
-
-            start = int(after_parsed) + 1
+            start = _parse_cursor_offset(after, prefix=prefix, argument="after") + 1
         if before:
-            before_type, before_parsed = from_base64(before)
-            if before_type != prefix:
-                raise TypeError("Argument 'before' contains a non-existing value.")
-            end = int(before_parsed)
+            end = _parse_cursor_offset(before, prefix=prefix, argument="before")
+
+        if not isinstance(first, int) and not isinstance(last, int):
+            # Return at most `max_results` items, also when only `before` is given
+            first = max_results
 
         if isinstance(first, int):
             if first < 0:
@@ -171,9 +233,7 @@ class SliceMetadata:
             else:
                 end = sys.maxsize
 
-        if end is None:
-            end = start + max_results
-
+        assert end is not None  # `first` defaults to `max_results` above
         expected = end - start if end != sys.maxsize else None
 
         return cls(

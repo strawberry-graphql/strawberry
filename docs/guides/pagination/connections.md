@@ -103,7 +103,7 @@ class Connection(Generic[GenericType]):
     )
 ```
 
-Connections must have atleast two fields: `edges` and `page_info`.
+Connections must have at least two fields: `edges` and `page_info`.
 
 The `page_info` field contains metadata about the connection. Following the
 Relay specification, we can define a `PageInfo` type like this:
@@ -205,8 +205,8 @@ class Edge(Generic[GenericType]):
     cursor: str = strawberry.field(description="A cursor for use in pagination.")
 ```
 
-EdgeTypes must have atleast two fields - `cursor` and `node`. Each edge has it's
-own cursor and item (represented by the `node` field).
+EdgeTypes must have at least two fields - `cursor` and `node`. Each edge has
+it's own cursor and item (represented by the `node` field).
 
 Now that we have the types needed to implement pagination using Relay
 Connections, let us use them to paginate a list of users. For simplicity's sake,
@@ -563,7 +563,7 @@ class Query:
         ]
 
         if edges:
-            # we have atleast one edge. Get the cursor
+            # we have at least one edge. Get the cursor
             # of the first edge we have.
             start_cursor = edges[0].cursor
         else:
@@ -571,7 +571,7 @@ class Query:
             start_cursor = None
 
         if len(edges) > 1:
-            # We have atleast 2 edges. Get the cursor
+            # We have at least 2 edges. Get the cursor
             # of the last edge we have.
             end_cursor = edges[-1].cursor
         else:

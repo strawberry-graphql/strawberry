@@ -57,8 +57,14 @@ def create_validator(max_alias_count: int) -> type[ValidationRule]:
                 for def_ in document.definitions
                 if isinstance(def_, OperationDefinitionNode)
             )
+            # A fragment selects the same fields wherever it is spread, so its
+            # alias count is computed once per document and reused by every
+            # spread (and every operation) that references it
+            fragment_counts: dict[str, int] = {}
             total_aliases = sum(
-                count_fields_with_alias(def_node, fragments)
+                count_fields_with_alias(
+                    def_node, fragments, fragment_counts=fragment_counts
+                )
                 for def_node in def_that_can_contain_alias
             )
             if total_aliases > max_alias_count:
@@ -79,12 +85,24 @@ def count_fields_with_alias(
     ),
     fragments: Mapping[str, FragmentDefinitionNode] | None = None,
     visited_fragments: frozenset[str] | None = None,
+    fragment_counts: dict[str, int] | None = None,
 ) -> int:
+    """Count the aliased fields selected by ``selection_set_owner``.
+
+    Fragment spreads are expanded, so an alias inside a fragment is counted once
+    per spread. ``visited_fragments`` holds the fragments on the current path and
+    stops cyclic documents from recursing forever; ``fragment_counts`` memoises
+    the count of every fragment walked so far, so a fragment that is spread many
+    times (or by many operations) is walked once instead of once per spread.
+    """
     if selection_set_owner.selection_set is None:
         return 0
 
     if visited_fragments is None:
         visited_fragments = frozenset()
+
+    if fragment_counts is None:
+        fragment_counts = {}
 
     result = 0
 
@@ -95,18 +113,24 @@ def count_fields_with_alias(
             isinstance(selection, (FieldNode, InlineFragmentNode))
             and selection.selection_set
         ):
-            result += count_fields_with_alias(selection, fragments, visited_fragments)
+            result += count_fields_with_alias(
+                selection, fragments, visited_fragments, fragment_counts
+            )
         if isinstance(selection, FragmentSpreadNode) and fragments:
             fragment_name = selection.name.value
             fragment = fragments.get(fragment_name)
             if fragment is None or fragment_name in visited_fragments:
                 continue
 
-            result += count_fields_with_alias(
-                fragment,
-                fragments,
-                visited_fragments | {fragment_name},
-            )
+            if fragment_name not in fragment_counts:
+                fragment_counts[fragment_name] = count_fields_with_alias(
+                    fragment,
+                    fragments,
+                    visited_fragments | {fragment_name},
+                    fragment_counts,
+                )
+
+            result += fragment_counts[fragment_name]
 
     return result
 
