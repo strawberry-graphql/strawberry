@@ -88,7 +88,6 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: read
-      code-quality: write
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -125,21 +124,38 @@ jobs:
           name: html-report
           path: coverage_html_report
 
-      # Feeds the repository's Code coverage view (Security and quality tab).
-      # Only main is uploaded, from complete test runs, so the history isn't
-      # skewed by partial data and PRs don't get coverage comments. The upload
-      # is best-effort and must not fail Required CI.
+      - name: Upload XML report
+        if: github.event_name == 'push'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: coverage-xml
+          path: coverage.xml
+
+  # Feeds the repository's Code coverage view (Security and quality tab).
+  # Only pushes to main are uploaded, so PRs get no coverage comments and the
+  # code-quality write token never exists in PR runs. Without `always()` this
+  # job is skipped when any test job failed, so partial coverage never reaches
+  # the history. It is not part of Required CI.
+  upload-coverage:
+    name: 📤 Upload coverage to GitHub
+    if: github.event_name == 'push'
+    needs: [unit-tests, unit-tests-on-windows, coverage]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      code-quality: write
+
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: coverage-xml
+
       - name: Upload coverage to GitHub Code Quality
-        if: >-
-          github.event_name == 'push'
-          && needs.unit-tests.result == 'success'
-          && needs.unit-tests-on-windows.result == 'success'
         uses: actions/upload-code-coverage@2b21a77928be8d5168c2b9581a67f2adbebacc52 # v1.4.4
         with:
           file: coverage.xml
           language: Python
           label: code-coverage/pytest
-          fail-on-error: false
 
   benchmarks:
     name: 📈 Benchmarks (${{ matrix.shard }}/4)
