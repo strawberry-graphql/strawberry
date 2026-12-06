@@ -8,7 +8,9 @@ import pytest
 
 import strawberry
 from strawberry import relay
-from strawberry.relay.utils import to_base64
+from strawberry.relay.utils import should_resolve_list_connection_edges, to_base64
+from strawberry.schema.config import StrawberryConfig
+from strawberry.schema.name_converter import NameConverter
 from strawberry.types.info import Info
 from strawberry.types.nodes import SelectedField
 
@@ -402,6 +404,114 @@ async def test_async_list_connection_without_edges_or_page_info_direct_await():
     assert ret.errors is None
     assert ret.data == {"fruits": {"totalCount": 5}}
     assert consumed == 0
+
+
+async def test_list_connection_auto_camel_case_false_resolves_page_info():
+    consumed = 0
+
+    @strawberry.type(name="Connection")
+    class CountingConnection(relay.ListConnection[relay.NodeType]):
+        @strawberry.field
+        def total_count(self) -> int:
+            return 5
+
+    @strawberry.type
+    class Query:
+        @relay.connection(CountingConnection[Fruit])
+        def fruits_sync(self) -> list[Fruit]:
+            return list(fruits_resolver())
+
+        @relay.connection(CountingConnection[Fruit])
+        async def fruits_async(self) -> AsyncGenerator[Fruit, None]:
+            nonlocal consumed
+            for fruit in fruits_resolver():
+                consumed += 1
+                yield fruit
+
+        @strawberry.field
+        def check_default_helper(self, info: Info) -> CountingConnection[Fruit]:
+            assert should_resolve_list_connection_edges(info) is True
+            return CountingConnection(
+                edges=[],
+                page_info=relay.PageInfo(
+                    has_next_page=False,
+                    has_previous_page=False,
+                    start_cursor=None,
+                    end_cursor=None,
+                ),
+            )
+
+    schema = strawberry.Schema(
+        query=Query, config=StrawberryConfig(auto_camel_case=False)
+    )
+
+    sync_res = schema.execute_sync(
+        "{ fruits_sync(first: 1) { page_info { has_next_page end_cursor } } }"
+    )
+    assert sync_res.errors is None
+    assert sync_res.data == {
+        "fruits_sync": {
+            "page_info": {
+                "has_next_page": True,
+                "end_cursor": to_base64("arrayconnection", 0),
+            }
+        }
+    }
+
+    async_res = await schema.execute(
+        "{ fruits_async(first: 1) { page_info { has_next_page end_cursor } } }"
+    )
+    assert async_res.errors is None
+    assert async_res.data == {
+        "fruits_async": {
+            "page_info": {
+                "has_next_page": True,
+                "end_cursor": to_base64("arrayconnection", 0),
+            }
+        }
+    }
+    assert consumed == 2
+
+    consumed = 0
+    skip_res = await schema.execute("{ fruits_async { total_count } }")
+    assert skip_res.errors is None
+    assert skip_res.data == {"fruits_async": {"total_count": 5}}
+    assert consumed == 0
+
+    helper_res = schema.execute_sync(
+        "{ check_default_helper { page_info { has_next_page } } }"
+    )
+    assert helper_res.errors is None
+
+
+async def test_list_connection_custom_name_converter_resolves_page_info():
+    class PrefixNameConverter(NameConverter):
+        def from_field(self, field) -> str:
+            return f"x_{field.python_name}"
+
+    @strawberry.type
+    class Query:
+        @relay.connection(relay.ListConnection[Fruit])
+        async def fruits(self) -> AsyncGenerator[Fruit, None]:
+            for fruit in fruits_resolver():
+                yield fruit
+
+    schema = strawberry.Schema(
+        query=Query,
+        config=StrawberryConfig(name_converter=PrefixNameConverter()),
+    )
+    res = await schema.execute(
+        "{ x_fruits(first: 1) { x_page_info { x_has_next_page x_end_cursor } } }"
+    )
+    assert res.errors is None
+    assert res.data == {
+        "x_fruits": {
+            "x_page_info": {
+                "x_has_next_page": True,
+                "x_end_cursor": to_base64("arrayconnection", 0),
+            }
+        }
+    }
 
 
 def test_list_connection_with_nested_fragments():

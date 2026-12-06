@@ -805,6 +805,8 @@ class ListConnection(Connection[NodeType]):
         assert type_def
         field_def = type_def.get_field("edges")
         assert field_def
+        page_info_field = type_def.get_field("page_info")
+        assert page_info_field
 
         field = field_def.resolve_type(type_definition=type_def)
         while isinstance(field, StrawberryContainer):
@@ -822,7 +824,12 @@ class ListConnection(Connection[NodeType]):
             prefix=edge_class.CURSOR_PREFIX,
         )
 
-        if not should_resolve_list_connection_edges(info):
+        name_converter = info.schema.config.name_converter
+        edge_field_names = (
+            name_converter.from_field(field_def),
+            name_converter.from_field(page_info_field),
+        )
+        if not should_resolve_list_connection_edges(info, field_names=edge_field_names):
             empty = cls(
                 edges=[],
                 page_info=PageInfo(
