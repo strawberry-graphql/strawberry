@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import ast
 import textwrap
+import warnings
 from collections import defaultdict
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, ClassVar
@@ -48,10 +50,103 @@ class PythonPlugin(QueryCodegenPlugin):
         "Decimal": PythonType("Decimal", "decimal"),
     }
 
-    def __init__(self, query: Path) -> None:
+    def __init__(
+        self,
+        query: Path,
+        scalar_map: dict[str, str] | None = None,
+    ) -> None:
         self.imports: dict[str, set[str]] = defaultdict(set)
+        self._import_aliases: dict[tuple[str, str], str] = {}
+        self._used_symbols: set[str] = set()
         self.outfile_name: str = query.with_suffix(".py").name
         self.query = query
+        self.scalar_map: dict[str, str] = scalar_map or {}
+
+    def _register_import(self, module: str, symbol: str) -> str:
+        key = (module, symbol)
+        if key in self._import_aliases:
+            return self._import_aliases[key]
+
+        alias = symbol
+        if alias in self._used_symbols:
+            suffix = 2
+            while f"{symbol}_{suffix}" in self._used_symbols:
+                suffix += 1
+            alias = f"{symbol}_{suffix}"
+            self.imports[module].add(f"{symbol} as {alias}")
+        else:
+            self.imports[module].add(symbol)
+
+        self._used_symbols.add(alias)
+        self._import_aliases[key] = alias
+        return alias
+
+    def _transform_type_ast(self, node: ast.AST, annotation: str) -> ast.expr:
+        if isinstance(node, ast.Name):
+            if node.id == "Any":
+                self._register_import("typing", "Any")
+            return ast.Name(id=node.id, ctx=ast.Load())
+
+        if isinstance(node, ast.Constant) and (
+            node.value is None or isinstance(node.value, str) or node.value is Ellipsis
+        ):
+            return ast.Constant(value=node.value)
+
+        if isinstance(node, ast.Attribute):
+            parts: list[str] = []
+            cur: ast.AST = node
+            while isinstance(cur, ast.Attribute):
+                parts.append(cur.attr)
+                cur = cur.value
+            if not isinstance(cur, ast.Name):
+                raise ValueError(  # noqa: TRY004
+                    f"Unsupported scalar type annotation: {annotation!r}"
+                )
+            parts.append(cur.id)
+            parts.reverse()
+            module = ".".join(parts[:-1])
+            symbol = parts[-1]
+            alias = self._register_import(module, symbol)
+            return ast.Name(id=alias, ctx=ast.Load())
+
+        if isinstance(node, ast.Subscript):
+            return ast.Subscript(
+                value=self._transform_type_ast(node.value, annotation),
+                slice=self._transform_type_ast(node.slice, annotation),
+                ctx=ast.Load(),
+            )
+
+        if isinstance(node, ast.Tuple):
+            return ast.Tuple(
+                elts=[self._transform_type_ast(el, annotation) for el in node.elts],
+                ctx=ast.Load(),
+            )
+
+        if isinstance(node, ast.List):
+            return ast.List(
+                elts=[self._transform_type_ast(el, annotation) for el in node.elts],
+                ctx=ast.Load(),
+            )
+
+        if isinstance(node, ast.BinOp) and isinstance(node.op, ast.BitOr):
+            return ast.BinOp(
+                left=self._transform_type_ast(node.left, annotation),
+                op=ast.BitOr(),
+                right=self._transform_type_ast(node.right, annotation),
+            )
+
+        raise ValueError(f"Unsupported scalar type annotation: {annotation!r}")
+
+    def _resolve_scalar_annotation(self, annotation: str) -> str:
+        stripped = annotation.strip()
+        if not stripped:
+            raise ValueError("Scalar type annotation cannot be empty")
+        try:
+            tree = ast.parse(stripped, mode="eval")
+        except SyntaxError as exc:
+            raise ValueError(f"Invalid scalar type annotation: {annotation!r}") from exc
+        transformed = self._transform_type_ast(tree.body, annotation)
+        return ast.unparse(transformed)
 
     def generate_code(
         self, types: list[GraphQLType], operation: GraphQLOperation
@@ -92,16 +187,17 @@ class PythonPlugin(QueryCodegenPlugin):
 
             return type_.name
 
-        if (
-            isinstance(type_, GraphQLScalar)
-            and type_.name in self.SCALARS_TO_PYTHON_TYPES
-        ):
-            python_type = self.SCALARS_TO_PYTHON_TYPES[type_.name]
+        if isinstance(type_, GraphQLScalar):
+            if type_.name in self.scalar_map:
+                return self._resolve_scalar_annotation(self.scalar_map[type_.name])
 
-            if python_type.module is not None:
-                self.imports[python_type.module].add(python_type.type)
+            if type_.name in self.SCALARS_TO_PYTHON_TYPES:
+                python_type = self.SCALARS_TO_PYTHON_TYPES[type_.name]
 
-            return python_type.type
+                if python_type.module is not None:
+                    self.imports[python_type.module].add(python_type.type)
+
+                return python_type.type
 
         self.imports["typing"].add("NewType")
 
@@ -182,12 +278,16 @@ class PythonPlugin(QueryCodegenPlugin):
         )
 
     def _print_scalar_type(self, type_: GraphQLScalar) -> str:
-        if type_.name in self.SCALARS_TO_PYTHON_TYPES:
+        if type_.name in self.scalar_map or type_.name in self.SCALARS_TO_PYTHON_TYPES:
             return ""
 
-        assert type_.python_type is not None, (
-            f"Scalar type must have a python type: {type_.name}"
-        )
+        if type_.python_type is None:
+            warnings.warn(
+                f"Scalar type {type_.name!r} has no Python type; falling back to Any",
+                stacklevel=2,
+            )
+            self.imports["typing"].add("Any")
+            return f'{type_.name} = NewType("{type_.name}", Any)'
 
         return f'{type_.name} = NewType("{type_.name}", {type_.python_type.__name__})'
 
