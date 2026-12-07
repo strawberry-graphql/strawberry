@@ -61,7 +61,13 @@ def convert_value(info: GraphQLResolveInfo, node: GQLValueNode) -> Any:
     # The AST keeps numeric literals as their source text, convert them so that
     # `first: 10` gives the same value as `first: $first` with `{"first": 10}`
     if isinstance(node, GQLIntValueNode):
-        return int(node.value)
+        try:
+            return int(node.value)
+        except ValueError:
+            # Longer than Python's integer string conversion limit (see
+            # `sys.set_int_max_str_digits`), keep the source text instead of
+            # failing the resolver that reads `info.selected_fields`
+            return node.value
     if isinstance(node, GQLFloatValueNode):
         return float(node.value)
     return getattr(node, "value", None)

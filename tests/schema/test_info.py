@@ -1,6 +1,7 @@
 import dataclasses
 import json
-from typing import Annotated, Optional
+import sys
+from typing import Annotated, Any, Optional
 
 import pytest
 from pytest_mock import MockerFixture
@@ -320,6 +321,17 @@ def test_info_arguments_numeric_literals():
             selected_fields = info.selected_fields
             return []
 
+    def assert_numeric_types(fields: list[Any] | None) -> None:
+        # `==` treats `10` and `10.0` as equal, so also check the exact types
+        assert fields is not None
+        arguments = fields[0].arguments
+        assert type(arguments["first"]) is int
+        assert type(arguments["range"]["start"]) is int
+        assert [type(ratio) for ratio in arguments["range"]["ratios"]] == [
+            float,
+            float,
+        ]
+
     schema = strawberry.Schema(query=Query)
 
     expected = [
@@ -351,6 +363,7 @@ def test_info_arguments_numeric_literals():
 
     assert not result.errors
     assert selected_fields == expected
+    assert_numeric_types(selected_fields)
 
     # Literals and variables give the same values
     query = """
@@ -372,6 +385,31 @@ def test_info_arguments_numeric_literals():
 
     assert not result.errors
     assert selected_fields == expected
+    assert_numeric_types(selected_fields)
+
+
+def test_info_selected_fields_oversized_int_literal():
+    """An integer literal longer than Python's integer string conversion limit
+    is accepted for an ``ID`` argument, so reading ``info.selected_fields``
+    must not fail on it."""
+    selected_fields = None
+
+    @strawberry.type
+    class Query:
+        @strawberry.field
+        def node(self, info: strawberry.Info[str, str], id: strawberry.ID) -> str:
+            nonlocal selected_fields
+            selected_fields = info.selected_fields
+            return "ok"
+
+    schema = strawberry.Schema(query=Query)
+    digits = "9" * (sys.get_int_max_str_digits() + 1)
+
+    result = schema.execute_sync(f"{{ node(id: {digits}) }}")
+
+    assert not result.errors
+    assert selected_fields is not None
+    assert selected_fields[0].arguments == {"id": digits}
 
 
 def test_info_inline_fragment_without_type_condition():
