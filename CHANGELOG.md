@@ -1,6 +1,15 @@
 CHANGELOG
 =========
 
+0.345.2 - 2026-12-07
+--------------------
+
+This release fixes a `TypeError` raised when decorating an enum with
+`strawberry.enum` if a member uses `strawberry.enum_value` with an unhashable
+value, such as a list.
+
+This release was contributed by [@imsurya26](https://github.com/imsurya26) in [#4822](https://github.com/strawberry-graphql/strawberry/pull/4822)
+
 0.345.1 - 2026-12-06
 --------------------
 
