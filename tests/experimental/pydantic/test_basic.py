@@ -939,3 +939,37 @@ def test_nested_annotated():
     assert isinstance(field_b.type, StrawberryOptional)
     assert isinstance(field_b.type.of_type, StrawberryList)
     assert field_b.type.of_type.of_type is int
+
+
+def test_keeps_methods_and_properties_defined_on_the_type():
+    class User(pydantic.BaseModel):
+        age: int
+
+    @strawberry.experimental.pydantic.type(User)
+    class UserType:
+        age: strawberry.auto
+
+        @staticmethod
+        def double(value: int) -> int:
+            return value * 2
+
+        @classmethod
+        def create(cls, age: int) -> "UserType":
+            return cls(age=age)
+
+        def next_age(self) -> int:
+            return self.age + 1
+
+        @property
+        def is_adult(self) -> bool:
+            return self.age >= 18
+
+    assert UserType.double(2) == 4
+
+    user = UserType.create(age=17)
+    assert user.next_age() == 18
+    assert user.is_adult is False
+    assert UserType.from_pydantic(User(age=20)).is_adult is True
+
+    [field] = UserType.__strawberry_definition__.fields
+    assert field.python_name == "age"

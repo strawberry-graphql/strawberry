@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import dataclasses
+import types
 from typing import (
     TYPE_CHECKING,
     Any,
@@ -181,6 +182,14 @@ def type(
             include_computed=include_computed,
         )
 
+        user_members = {
+            name: value
+            for name, value in vars(cls).items()
+            if isinstance(
+                value, (staticmethod, classmethod, property, types.FunctionType)
+            )
+        }
+
         wrapped = _wrap_dataclass(cls)
         extra_strawberry_fields = _get_fields(wrapped, {}, is_input=is_input)
         extra_fields = cast("list[dataclasses.Field]", extra_strawberry_fields)
@@ -220,7 +229,15 @@ def type(
 
             return isinstance(obj, (cls, model))
 
-        namespace = {"is_type_of": is_type_of}
+        # The class is rebuilt below, so keep the methods and properties the user
+        # defined on it, except the ones that would replace a field
+        field_names = {field.name for field in all_model_fields}
+        namespace: dict[str, Any] = {
+            name: value
+            for name, value in user_members.items()
+            if name not in field_names
+        }
+        namespace["is_type_of"] = is_type_of
         # We need to tell the difference between a from_pydantic method that is
         # inherited from a base class and one that is defined by the user in the
         # decorated class. We want to override the method only if it is
