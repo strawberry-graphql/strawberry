@@ -3,7 +3,8 @@ from __future__ import annotations
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import MISSING, dataclass
 from enum import Enum
-from functools import cmp_to_key, partial
+from functools import partial
+from heapq import heappop, heappush
 from pathlib import Path
 from typing import (
     TYPE_CHECKING,
@@ -288,26 +289,52 @@ class QueryCodegenPluginManager:
         self.console_plugin = console_plugin
 
     def _sort_types(self, types: list[GraphQLType]) -> list[GraphQLType]:
-        """Sort the types.
+        """Sort types in deterministic topological order (dependencies first).
 
-        t1 < t2 iff t2 has a dependency on t1.
-        t1 == t2 iff neither type has a dependency on the other.
+        Uses Kahn's algorithm with a min-heap over original indices so output
+        preserves input order for independent types and is identical across
+        Python versions without deep recursion.
         """
+        index_by_id = {id(t): idx for idx, t in enumerate(types)}
+        dependents: list[list[int]] = [[] for _ in types]
+        in_degree = [0] * len(types)
 
-        def type_cmp(t1: GraphQLType, t2: GraphQLType) -> int:
-            """Compare the types."""
-            if t1 is t2:
-                retval = 0
-            elif t1 in _get_deps(t2):
-                retval = -1
-            elif t2 in _get_deps(t1):
-                retval = 1
-            else:
-                retval = 0
+        for idx, t in enumerate(types):
+            seen_deps: set[int] = set()
+            stack: list[GraphQLType] = [t]
+            while stack:
+                cur = stack.pop()
+                if isinstance(cur, GraphQLObjectType):
+                    stack.extend(fld.type for fld in cur.fields)
+                elif isinstance(cur, (GraphQLOptional, GraphQLList)):
+                    stack.append(cur.of_type)
+                elif isinstance(cur, GraphQLUnion):
+                    stack.extend(cur.types)
+                dep_idx = index_by_id.get(id(cur))
+                if dep_idx is not None and dep_idx != idx and dep_idx not in seen_deps:
+                    seen_deps.add(dep_idx)
+                    dependents[dep_idx].append(idx)
+                    in_degree[idx] += 1
 
-            return retval
+        heap: list[int] = [i for i, deg in enumerate(in_degree) if deg == 0]
+        ordered: list[GraphQLType] = []
+        emitted = [False] * len(types)
 
-        return sorted(types, key=cmp_to_key(type_cmp))
+        while heap:
+            idx = heappop(heap)
+            emitted[idx] = True
+            ordered.append(types[idx])
+            for dep_of in dependents[idx]:
+                in_degree[dep_of] -= 1
+                if in_degree[dep_of] == 0:
+                    heappush(heap, dep_of)
+
+        # Fallback for any cyclic types (preserve original order)
+        for idx, t in enumerate(types):
+            if not emitted[idx]:
+                ordered.append(t)
+
+        return ordered
 
     def generate_code(
         self, types: list[GraphQLType], operation: GraphQLOperation
