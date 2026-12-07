@@ -168,11 +168,14 @@ class SliceMetadata:
     start: int
     end: int
     expected: int | None
+    overfetch_next: bool = dataclasses.field(default=True, kw_only=True)
 
     @property
     def overfetch(self) -> int:
         # Overfetch by 1 to check if we have a next result
-        return self.end + 1 if self.end != sys.maxsize else self.end
+        if not self.overfetch_next or self.end == sys.maxsize:
+            return self.end
+        return self.end + 1
 
     @classmethod
     def from_arguments(
@@ -234,6 +237,9 @@ class SliceMetadata:
                 end = sys.maxsize
 
         assert end is not None  # `first` defaults to `max_results` above
+        if end < start:
+            return cls(start=0, end=0, expected=0, overfetch_next=False)
+
         expected = end - start if end != sys.maxsize else None
 
         return cls(
