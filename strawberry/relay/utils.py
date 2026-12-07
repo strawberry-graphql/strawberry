@@ -7,9 +7,11 @@ from typing import TYPE_CHECKING, Any, Self, assert_never
 
 from graphql import FieldNode, FragmentSpreadNode, InlineFragmentNode
 
-from strawberry.types.base import StrawberryObjectDefinition
+from strawberry.types.base import StrawberryObjectDefinition, get_object_definition
 
 if TYPE_CHECKING:
+    from collections.abc import Collection
+
     from graphql import SelectionSetNode
 
     import strawberry
@@ -73,7 +75,11 @@ def to_base64(type_: str | type | StrawberryObjectDefinition, node_id: Any) -> s
     return base64.b64encode(f"{type_name}:{node_id}".encode()).decode()
 
 
-def should_resolve_list_connection_edges(info: strawberry.Info) -> bool:
+def should_resolve_list_connection_edges(
+    info: strawberry.Info,
+    *,
+    field_names: Collection[str] | None = None,
+) -> bool:
     """Check if the user requested to resolve the `edges` field of a connection.
 
     Everything selected below the field is inspected directly on the document
@@ -87,12 +93,30 @@ def should_resolve_list_connection_edges(info: strawberry.Info) -> bool:
     Args:
         info:
             The strawberry execution info resolve the type name from
+        field_names:
+            GraphQL field names that require resolving connection edges. Defaults
+            to the converted names of `ListConnection.edges` and
+            `ListConnection.page_info` for `info.schema`.
 
     Returns:
         True if the user requested to resolve the `edges` field of a connection, False otherwise.
 
     """
-    resolve_for_field_names = {"edges", "pageInfo"}
+    if field_names is None:
+        from strawberry.relay.types import ListConnection
+
+        type_def = get_object_definition(ListConnection, strict=True)
+        name_converter = info.schema.config.name_converter
+        edges_field = type_def.get_field("edges")
+        page_info_field = type_def.get_field("page_info")
+        assert edges_field
+        assert page_info_field
+        resolve_for_field_names: Collection[str] = (
+            name_converter.from_field(edges_field),
+            name_converter.from_field(page_info_field),
+        )
+    else:
+        resolve_for_field_names = field_names
     raw_info = info._raw_info
 
     stack: list[SelectionSetNode | None] = [
