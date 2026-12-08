@@ -1,8 +1,10 @@
+import inspect
 import textwrap
 from enum import Enum
 from typing import Any, NoReturn
 
 import pytest
+from graphql import MiddlewareManager
 
 import strawberry
 from strawberry import Info
@@ -862,3 +864,58 @@ async def test_directive_with_custom_info_class() -> NoReturn:
     assert result.errors is None
     assert result.data
     assert result.data["greeting"] == "Hi foo, bar"
+
+
+async def test_fields_without_custom_directives_are_not_made_async(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    @strawberry.type
+    class Person:
+        name: str = "Duck"
+
+    @strawberry.type
+    class Query:
+        @strawberry.field
+        def people(self) -> list[Person]:
+            return [Person(), Person()]
+
+    @strawberry.directive(locations=[DirectiveLocation.FIELD])
+    def uppercase(value: DirectiveValue[str]):
+        return value.upper()
+
+    # Record which fields hand graphql-core an awaitable, after all extensions
+    awaitable_paths = []
+    get_field_resolver = MiddlewareManager.get_field_resolver
+
+    def record_awaitables(self: MiddlewareManager, field_resolver: Any) -> Any:
+        resolver = get_field_resolver(self, field_resolver)
+
+        def record(root: Any, info: Any, **kwargs: Any) -> Any:
+            result = resolver(root, info, **kwargs)
+            if inspect.isawaitable(result):
+                awaitable_paths.append(".".join(map(str, info.path.as_list())))
+            return result
+
+        return record
+
+    monkeypatch.setattr(MiddlewareManager, "get_field_resolver", record_awaitables)
+
+    schema = strawberry.Schema(query=Query, directives=[uppercase])
+
+    query = """query ($skip: Boolean!) {
+        people {
+            name @skip(if: $skip)
+        }
+        loud: people {
+            name @uppercase
+        }
+    }"""
+
+    result = await schema.execute(query, variable_values={"skip": False})
+
+    assert not result.errors
+    assert result.data == {
+        "people": [{"name": "Duck"}, {"name": "Duck"}],
+        "loud": [{"name": "DUCK"}, {"name": "DUCK"}],
+    }
+    assert awaitable_paths == ["loud.0.name", "loud.1.name"]
