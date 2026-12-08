@@ -47,7 +47,7 @@ class GraphQLProtocolTypeRouter(ProtocolTypeRouter):
     and everything else to the Django application.
     """
 
-    def __init__(
+    def __init__(  # noqa: PLR0917
         self,
         schema: BaseSchema,
         django_application: str | None = None,
@@ -57,6 +57,7 @@ class GraphQLProtocolTypeRouter(ProtocolTypeRouter):
             GRAPHQL_WS_PROTOCOL,
         ),
         allowed_origins: Sequence[str] = (),
+        multipart_uploads_enabled: bool = False,
     ) -> None:
         http_urls = [
             re_path(
@@ -64,6 +65,7 @@ class GraphQLProtocolTypeRouter(ProtocolTypeRouter):
                 GraphQLHTTPConsumer.as_asgi(
                     schema=schema,
                     subscription_protocols=subscription_protocols,
+                    multipart_uploads_enabled=multipart_uploads_enabled,
                 ),
             )
         ]
