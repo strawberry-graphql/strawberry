@@ -23,22 +23,29 @@ def _format_host(hostname: str) -> str:
     return f"[{hostname}]" if ":" in hostname else hostname
 
 
+def _has_forbidden_chars(value: str) -> bool:
+    # `urlsplit` drops bare `?`/`#`, strips ASCII `\t`/`\r`/`\n`, and trims leading C0 controls
+    return any(ch in "?#" or ord(ch) <= 0x20 or ord(ch) == 0x7F for ch in value)
+
+
 def _has_extra_components(
     parts: SplitResult, *, allow_root_slash: bool = False
 ) -> bool:
     allowed_paths = ("", "/") if allow_root_slash else ("",)
     return bool(
         parts.path not in allowed_paths
-        or parts.query
-        or parts.fragment
         or parts.username is not None
         or parts.password is not None
     )
 
 
 def _normalize_origin(origin: str, *, allow_root_slash: bool = False) -> str | None:
+    stripped = origin.strip(" ")
+    if _has_forbidden_chars(stripped):
+        return None
+
     try:
-        parts = urlsplit(origin.strip())
+        parts = urlsplit(stripped)
         port = parts.port
     except ValueError:
         return None
@@ -110,9 +117,18 @@ def is_same_origin(origin: str, host: str | None) -> bool:
     if not host:
         return False
 
+    stripped_origin = origin.strip(" ")
+    stripped_host = host.strip(" ")
+    if (
+        not stripped_host
+        or _has_forbidden_chars(stripped_origin)
+        or _has_forbidden_chars(stripped_host)
+    ):
+        return False
+
     try:
-        origin_parts = urlsplit(origin.strip())
-        host_parts = urlsplit(f"//{host.strip()}")
+        origin_parts = urlsplit(stripped_origin)
+        host_parts = urlsplit(f"//{stripped_host}")
         origin_raw_port = origin_parts.port
         host_raw_port = host_parts.port
     except ValueError:

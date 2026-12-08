@@ -32,6 +32,15 @@ from strawberry.http.websocket_origin import (
         ("https://example.com?x=1", None),
         ("https://example.com#x", None),
         ("//example.com", None),
+        ("https://example.com?", None),
+        ("https://example.com#", None),
+        ("https://exa\tmple.com", None),
+        ("https://exa\nmple.com", None),
+        ("https://exa\rmple.com", None),
+        ("https://example.com\n", None),
+        ("\x00https://example.com", None),
+        ("https://exa mple.com", None),
+        (" https://example.com ", "https://example.com"),
     ],
 )
 def test_normalize_origin(origin: str, expected: str | None):
@@ -59,6 +68,13 @@ def test_normalize_allowed_origins():
         "https://:pass@example.com",
         "https://@example.com",
         "//example.com",
+        "https://example.com?",
+        "https://example.com#",
+        "https://example.com/?",
+        "https://example.com/#",
+        "https://exa\tmple.com",
+        "https://exa\nmple.com",
+        "https://exa\rmple.com",
         "null",
     ],
 )
@@ -119,6 +135,17 @@ def test_normalize_allowed_origins_rejects_a_bare_string():
         ("https://example.com", "example.com#x", False),
         ("https://example.com", "http://example.com", False),
         (" https://example.com ", "example.com", True),
+        # Empty query/fragment markers and control characters must be rejected
+        ("https://example.com?", "example.com", False),
+        ("https://example.com#", "example.com", False),
+        ("https://example.com", "example.com?", False),
+        ("https://example.com", "example.com#", False),
+        ("https://exa\tmple.com", "example.com", False),
+        ("https://exa\nmple.com", "example.com", False),
+        ("https://exa\rmple.com", "example.com", False),
+        ("https://example.com", "exa\tmple.com", False),
+        ("https://example.com", "exa\nmple.com", False),
+        ("https://example.com", "   ", False),
     ],
 )
 def test_is_same_origin(origin: str, host: str | None, expected: bool):
