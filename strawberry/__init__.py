@@ -26,6 +26,7 @@ from .types.mutation import mutation, subscription
 from .types.object_type import asdict, input, interface, type  # noqa: A004
 from .types.private import Private
 from .types.scalar import scalar
+from .types.subscription import SubscriptionResult
 from .types.union import union
 from .types.unset import UNSET
 
@@ -63,6 +64,7 @@ __all__ = [
     "Schema",
     "Some",
     "Streamable",
+    "SubscriptionResult",
     "argument",
     "asdict",
     "auto",

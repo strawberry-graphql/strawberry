@@ -47,6 +47,9 @@ is the actual type of the response, in most cases the second argument should be
 left as `None` (more about Generator typing
 [here](https://docs.python.org/3/library/typing.html#typing.AsyncGenerator)).
 
+`strawberry.SubscriptionResult` is a shorthand for this: the annotation above
+can also be written as `strawberry.SubscriptionResult[int]`.
+
 </Note>
 
 We would send the following GraphQL document to our server to subscribe to this
@@ -465,10 +468,11 @@ GraphQL data itself and set `Last-Event-ID` on reconnect.
 Typically a GraphQL subscription is streaming something more interesting back.
 With that in mind your subscription function can return one of:
 
-- `AsyncIterator`, or
-- `AsyncGenerator`
+- `AsyncIterator`,
+- `AsyncGenerator`, or
+- `strawberry.SubscriptionResult`
 
-Both of these types are documented in [PEP-525][pep-525]. Anything yielded from
+All of these types are documented in [PEP-525][pep-525]. Anything yielded from
 these types of resolvers will be shipped across the websocket. Care needs to be
 taken to ensure the returned values conform to the GraphQL schema.
 
