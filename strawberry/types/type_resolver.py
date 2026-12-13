@@ -268,6 +268,18 @@ def _get_fields(
     for field in dataclasses.fields(cls):  # type: ignore
         declarations = inherited.get(field.name, [])
 
+        if (
+            isinstance(field, StrawberryField)
+            and field.type_annotation is None
+            and field.name is not None
+            and field.name in cls.__annotations__
+        ):
+            # ``dataclasses`` assigns annotations through ``StrawberryField.type``.
+            # A literal ``None`` is otherwise mistaken for its initialization value.
+            field.type_annotation = StrawberryAnnotation(
+                annotation=cls.__annotations__[field.name]
+            )
+
         # permission classes and extensions don't do anything on input fields,
         # so input types can override fields that have them
         if is_input:
