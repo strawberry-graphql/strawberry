@@ -1,6 +1,15 @@
 CHANGELOG
 =========
 
+0.345.4 - 2026-12-13
+--------------------
+
+This release fixes schema generation for fields annotated with `None` and declared
+with `strawberry.field()`. They now produce the `Void` scalar instead of raising
+`UnresolvedFieldTypeError`.
+
+This release was contributed by [@Sanjays2402](https://github.com/Sanjays2402) in [#4523](https://github.com/strawberry-graphql/strawberry/pull/4523)
+
 0.345.3 - 2026-12-07
 --------------------
 
