@@ -1,4 +1,5 @@
 from collections.abc import Mapping
+from functools import lru_cache
 
 from graphql import (
     FieldNode,
@@ -37,13 +38,8 @@ class MaxAliasesLimiter(AddValidationRules):
         super().__init__([validator])
 
 
-def create_validator(max_alias_count: int) -> type[ValidationRule]:
-    """Create a validator that checks the number of aliases in a document.
-
-    Args:
-        max_alias_count: The maximum number of aliases allowed in a GraphQL document.
-    """
-
+@lru_cache(maxsize=128)
+def _create_validator_cached(max_alias_count: int) -> type[ValidationRule]:
     class MaxAliasesValidator(ValidationRule):
         def __init__(self, validation_context: ValidationContext) -> None:
             document = validation_context.document
@@ -74,6 +70,15 @@ def create_validator(max_alias_count: int) -> type[ValidationRule]:
             super().__init__(validation_context)
 
     return MaxAliasesValidator
+
+
+def create_validator(max_alias_count: int) -> type[ValidationRule]:
+    """Create a validator that checks the number of aliases in a document.
+
+    Args:
+        max_alias_count: The maximum number of aliases allowed in a GraphQL document.
+    """
+    return _create_validator_cached(max_alias_count)
 
 
 def count_fields_with_alias(
