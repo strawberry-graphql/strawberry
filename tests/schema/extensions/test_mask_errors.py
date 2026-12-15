@@ -1,10 +1,16 @@
+from collections.abc import AsyncGenerator
 from unittest.mock import Mock
 
 import pytest
 from graphql.error import GraphQLError
 
 import strawberry
-from strawberry.extensions import MaskErrors, ValidationCache
+from strawberry.extensions import (
+    MaskErrors,
+    MaxTokensLimiter,
+    ParserCache,
+    ValidationCache,
+)
 
 
 @pytest.mark.parametrize(
@@ -314,3 +320,73 @@ async def test_mask_errors_selective_async():
             "path": ["visibleError"],
         }
     ]
+
+
+@pytest.mark.asyncio
+async def test_mask_errors_with_parser_cache_masks_parse_errors():
+    @strawberry.type
+    class Query:
+        hello: str = "world"
+
+    @strawberry.type
+    class Subscription:
+        @strawberry.subscription
+        async def ticks(self) -> AsyncGenerator[int, None]:
+            yield 1
+
+    schema = strawberry.Schema(
+        query=Query,
+        subscription=Subscription,
+        extensions=[MaskErrors, ParserCache],
+    )
+
+    sync_result = schema.execute_sync("{ hello ")
+    assert sync_result.errors is not None
+    assert [err.message for err in sync_result.errors] == ["Unexpected error."]
+
+    async_result = await schema.execute("{ hello ")
+    assert async_result.errors is not None
+    assert [err.message for err in async_result.errors] == ["Unexpected error."]
+
+    stream = await schema.subscribe("subscription { ticks ")
+    sub_results = [result async for result in stream]
+    assert len(sub_results) == 1
+    assert sub_results[0].errors is not None
+    assert [err.message for err in sub_results[0].errors] == ["Unexpected error."]
+
+
+@pytest.mark.asyncio
+async def test_mask_errors_with_parser_cache_and_max_tokens_limiter():
+    @strawberry.type
+    class Query:
+        hello: str = "world"
+
+    @strawberry.type
+    class Subscription:
+        @strawberry.subscription
+        async def ticks(self) -> AsyncGenerator[int, None]:
+            yield 1
+
+    schema = strawberry.Schema(
+        query=Query,
+        subscription=Subscription,
+        extensions=[
+            MaskErrors,
+            ParserCache,
+            lambda: MaxTokensLimiter(max_token_count=2),
+        ],
+    )
+
+    sync_result = schema.execute_sync("query { hello }")
+    assert sync_result.errors is not None
+    assert [err.message for err in sync_result.errors] == ["Unexpected error."]
+
+    async_result = await schema.execute("query { hello }")
+    assert async_result.errors is not None
+    assert [err.message for err in async_result.errors] == ["Unexpected error."]
+
+    stream = await schema.subscribe("subscription { ticks }")
+    sub_results = [result async for result in stream]
+    assert len(sub_results) == 1
+    assert sub_results[0].errors is not None
+    assert [err.message for err in sub_results[0].errors] == ["Unexpected error."]
