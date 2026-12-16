@@ -726,3 +726,54 @@ async def test_partial_cancellation_during_load(cache: bool):
     # A cancelled cached future must be replaced on the next load.
     assert await asyncio.wait_for(loader.load(1), timeout=1) == 1
     assert calls == [[1, 2], [1]]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("cache", [False, True])
+@pytest.mark.parametrize("force", [False, True])
+async def test_prime_after_cancelled_pending_load(cache: bool, force: bool):
+    calls: list[list[int]] = []
+
+    async def load(keys: list[int]) -> list[int]:
+        calls.append(keys)
+        return keys
+
+    loader = DataLoader(load_fn=load, cache=cache)
+    first = cast("Future[int]", loader.load(1))
+    second = loader.load(2)
+    first.cancel()
+
+    loader.prime_many({1: 10, 2: 20}, force=force)
+
+    assert first.cancelled()
+    assert await second == 20
+    await asyncio.sleep(0)
+    await asyncio.sleep(0)
+    assert calls == []
+
+    if cache:
+        assert await loader.load(1) == 10
+        assert calls == []
+
+
+@pytest.mark.asyncio
+async def test_prime_replaces_cancelled_cached_future_after_dispatch():
+    calls: list[list[int]] = []
+
+    async def load(keys: list[int]) -> list[int]:
+        calls.append(keys)
+        return keys
+
+    loader = DataLoader(load_fn=load, cache=True)
+    first = cast("Future[int]", loader.load(1))
+    second = loader.load(2)
+    first.cancel()
+    assert await second == 2
+    assert loader.batch is not None
+    assert loader.batch.dispatched
+
+    loader.prime(1, 10)
+
+    assert first.cancelled()
+    assert await loader.load(1) == 10
+    assert calls == [[1, 2]]

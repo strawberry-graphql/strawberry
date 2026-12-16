@@ -200,7 +200,8 @@ class DataLoader(Generic[K, T]):
         # Populate the cache with the specified values
         if self.cache:
             for key, value in data.items():
-                if not self.cache_map.get(key) or force:
+                cached = self.cache_map.get(key)
+                if not cached or cached.cancelled() or force:
                     future: Future = Future(loop=self.loop)
                     future.set_result(value)
                     self.cache_map.set(key, future)
@@ -213,7 +214,8 @@ class DataLoader(Generic[K, T]):
             for task in self.batch.tasks:
                 if task.key in data:
                     batch_updated = True
-                    task.future.set_result(data[task.key])
+                    if not task.future.done():
+                        task.future.set_result(data[task.key])
             if batch_updated:
                 self.batch.tasks = [
                     task for task in self.batch.tasks if not task.future.done()
