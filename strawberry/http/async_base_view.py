@@ -251,10 +251,11 @@ class AsyncBaseHTTPView(
 
         if inspect.isawaitable(allowed):
             logger.error(
-                "`%s.is_websocket_origin_allowed` returned an awaitable. It "
-                "must be a regular method, not `async def`. Rejecting the "
+                "`%s.is_websocket_origin_allowed` returned an awaitable (`%s`). "
+                "It must be a regular method, not `async def`. Rejecting the "
                 "WebSocket connection from origin %r.",
                 type(self).__name__,
+                type(allowed).__name__,
                 origin,
             )
         else:

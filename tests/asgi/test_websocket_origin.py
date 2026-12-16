@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 from typing import TYPE_CHECKING, Any
 from urllib.parse import urlsplit
 
@@ -114,9 +115,11 @@ def test_async_is_websocket_origin_allowed_override_is_rejected(
         with pytest.raises(WebSocketDisconnect):
             connect(app, origin=origin)
 
-    assert (
-        "`AsyncOriginGraphQL.is_websocket_origin_allowed` returned an awaitable"
-        in caplog.text
+    assert any(
+        name == "strawberry.ws"
+        and level == logging.ERROR
+        and "returned an awaitable (`coroutine`)" in message
+        for name, level, message in caplog.record_tuples
     )
 
 
@@ -152,9 +155,11 @@ def test_origin_hook_returning_a_truthy_non_boolean_rejects_the_origin(
         connect(make_origin_hook_app(result), origin="https://app.example.com")
 
     assert exc_info.value.code == 1008
-    assert (
-        f"`HookGraphQL.is_websocket_origin_allowed` returned a `{type_name}`. "
-        "It must return True or False." in caplog.text
+    assert any(
+        name == "strawberry.ws"
+        and level == logging.ERROR
+        and f"returned a `{type_name}`. It must return True or False." in message
+        for name, level, message in caplog.record_tuples
     )
 
 
@@ -183,9 +188,11 @@ def test_async_generator_origin_hook_is_rejected(caplog: pytest.LogCaptureFixtur
         with pytest.raises(WebSocketDisconnect):
             connect(app, origin=origin)
 
-    assert (
-        "`AsyncGeneratorGraphQL.is_websocket_origin_allowed` returned a "
-        "`async_generator`" in caplog.text
+    assert any(
+        name == "strawberry.ws"
+        and level == logging.ERROR
+        and "returned a `async_generator`" in message
+        for name, level, message in caplog.record_tuples
     )
 
 
