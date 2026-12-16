@@ -200,8 +200,9 @@ class AsyncBaseHTTPView(
         subdomain. Allowing an origin lets pages on it act with the user's
         cookies, so only allow origins you trust.
 
-        It must be a regular method: an ``async def`` override is rejected,
-        along with the connection, because its result can't be awaited here.
+        It must be a regular method that returns ``True`` or ``False``. Only
+        ``True`` allows the origin: any other result, including the awaitable
+        an ``async def`` override returns, rejects the connection.
         """
         if "*" in self.allowed_origins:
             return True
@@ -229,13 +230,26 @@ class AsyncBaseHTTPView(
 
         allowed = self.is_websocket_origin_allowed(request, origin)
 
-        # The hook is synchronous. An override written as `async def` returns
-        # a coroutine, which is truthy whatever it would resolve to, so
-        # trusting it would accept every origin. Fail closed instead.
-        if inspect.isawaitable(allowed):
-            if inspect.iscoroutine(allowed):
-                allowed.close()
+        if allowed is True:
+            return True
 
+        if allowed is False:
+            logger.warning(
+                "Rejected WebSocket connection from origin %r to host %r. If "
+                "pages on this origin should be able to connect, add it to "
+                "`allowed_origins`.",
+                origin,
+                host,
+            )
+            return False
+
+        # Only a real boolean decides. Anything else fails closed: an
+        # `async def` override returns a coroutine and one that `yield`s
+        # returns an async generator, both truthy whatever the rule says.
+        if inspect.iscoroutine(allowed):
+            allowed.close()
+
+        if inspect.isawaitable(allowed):
             logger.error(
                 "`%s.is_websocket_origin_allowed` returned an awaitable. It "
                 "must be a regular method, not `async def`. Rejecting the "
@@ -243,18 +257,16 @@ class AsyncBaseHTTPView(
                 type(self).__name__,
                 origin,
             )
-            return False
+        else:
+            logger.error(
+                "`%s.is_websocket_origin_allowed` returned a `%s`. It must "
+                "return True or False. Rejecting the WebSocket connection from "
+                "origin %r.",
+                type(self).__name__,
+                type(allowed).__name__,
+                origin,
+            )
 
-        if allowed:
-            return True
-
-        logger.warning(
-            "Rejected WebSocket connection from origin %r to host %r. If pages "
-            "on this origin should be able to connect, add it to "
-            "`allowed_origins`.",
-            origin,
-            host,
-        )
         return False
 
     @property
