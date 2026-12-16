@@ -691,18 +691,21 @@ class Schema(BaseSchema):
         if not context.query and context.graphql_document is None:
             raise MissingQueryError
 
+        parse_error: GraphQLError | None = None
         try:
             async with extensions_runner.parsing():
-                _parse_operation_document(context)
-
-        except GraphQLError as error:
-            context.pre_execution_errors = [error]
-            return PreExecutionError(data=None, errors=[error])
-
+                try:
+                    _parse_operation_document(context)
+                except Exception as error:  # noqa: BLE001
+                    # Capture inside the context so parsing() exits normally and
+                    # extensions (e.g. OpenTelemetry) still run post-yield cleanup.
+                    parse_error = _coerce_error(error)
         except Exception as error:  # noqa: BLE001
-            error = GraphQLError(str(error), original_error=error)
-            context.pre_execution_errors = [error]
-            return PreExecutionError(data=None, errors=[error])
+            parse_error = _coerce_error(error)
+
+        if parse_error is not None:
+            context.pre_execution_errors = [parse_error]
+            return PreExecutionError(data=None, errors=[parse_error])
 
         try:
             operation_type = context.operation_type
@@ -729,16 +732,24 @@ class Schema(BaseSchema):
         if not context.query and context.graphql_document is None:
             raise MissingQueryError
 
+        parse_error: GraphQLError | None = None
         try:
             with extensions_runner.parsing():
-                _parse_operation_document(context)
+                try:
+                    _parse_operation_document(context)
+                except Exception as error:  # noqa: BLE001
+                    # Capture inside the context so parsing() exits normally and
+                    # extensions (e.g. OpenTelemetry) still run post-yield cleanup.
+                    parse_error = _coerce_error(error)
+        except Exception as error:  # noqa: BLE001
+            parse_error = _coerce_error(error)
 
-        except GraphQLError as error:
-            context.pre_execution_errors = [error]
-            self._process_errors([error], context)
+        if parse_error is not None:
+            context.pre_execution_errors = [parse_error]
+            self._process_errors([parse_error], context)
             return ExecutionResult(
                 data=None,
-                errors=[error],
+                errors=[parse_error],
                 extensions=extensions_runner.get_extensions_results_sync(),
             )
 
