@@ -3798,7 +3798,7 @@ wheels = [
 
 [[package]]
 name = "strawberry-graphql"
-version = "0.346.0"
+version = "0.346.1"
 source = { editable = "." }
 default-groups = ["dev", "integrations"]
 dependencies = [
