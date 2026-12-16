@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 from typing import TYPE_CHECKING, Any
 from urllib.parse import urlsplit
 
@@ -114,9 +115,84 @@ def test_async_is_websocket_origin_allowed_override_is_rejected(
         with pytest.raises(WebSocketDisconnect):
             connect(app, origin=origin)
 
-    assert (
-        "`AsyncOriginGraphQL.is_websocket_origin_allowed` returned an awaitable"
-        in caplog.text
+    assert any(
+        name == "strawberry.ws"
+        and level == logging.ERROR
+        and "returned an awaitable (`coroutine`)" in message
+        for name, level, message in caplog.record_tuples
+    )
+
+
+def make_origin_hook_app(result: Any) -> GraphQL:
+    from strawberry.asgi import GraphQL
+
+    class HookGraphQL(GraphQL):
+        def is_websocket_origin_allowed(self, request: Any, origin: str) -> Any:
+            return result
+
+    return HookGraphQL(schema)
+
+
+def test_origin_hook_returning_true_allows_the_origin():
+    connect(make_origin_hook_app(True), origin="https://app.example.com")
+
+
+@pytest.mark.parametrize(
+    ("result", "type_name"),
+    [
+        (1, "int"),
+        ("yes", "str"),
+        (["https://app.example.com"], "list"),
+        (object(), "object"),
+    ],
+)
+def test_origin_hook_returning_a_truthy_non_boolean_rejects_the_origin(
+    result: Any, type_name: str, caplog: pytest.LogCaptureFixture
+):
+    from starlette.websockets import WebSocketDisconnect
+
+    with pytest.raises(WebSocketDisconnect) as exc_info:
+        connect(make_origin_hook_app(result), origin="https://app.example.com")
+
+    assert exc_info.value.code == 1008
+    assert any(
+        name == "strawberry.ws"
+        and level == logging.ERROR
+        and f"returned a `{type_name}`. It must return True or False." in message
+        for name, level, message in caplog.record_tuples
+    )
+
+
+@pytest.mark.parametrize("result", [False, None, 0, ""])
+def test_origin_hook_returning_a_falsy_value_rejects_the_origin(result: Any):
+    from starlette.websockets import WebSocketDisconnect
+
+    with pytest.raises(WebSocketDisconnect):
+        connect(make_origin_hook_app(result), origin="https://app.example.com")
+
+
+def test_async_generator_origin_hook_is_rejected(caplog: pytest.LogCaptureFixture):
+    from starlette.websockets import WebSocketDisconnect
+
+    from strawberry.asgi import GraphQL
+
+    class AsyncGeneratorGraphQL(GraphQL):
+        # an `async def` that `yield`s returns an async generator, which is
+        # truthy and not awaitable
+        async def is_websocket_origin_allowed(self, request: Any, origin: str) -> Any:
+            yield origin == "https://app.example.com"
+
+    app = AsyncGeneratorGraphQL(schema)
+
+    for origin in ("https://evil.example", "https://app.example.com"):
+        with pytest.raises(WebSocketDisconnect):
+            connect(app, origin=origin)
+
+    assert any(
+        name == "strawberry.ws"
+        and level == logging.ERROR
+        and "returned a `async_generator`" in message
+        for name, level, message in caplog.record_tuples
     )
 
 
