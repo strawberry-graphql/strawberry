@@ -90,6 +90,50 @@ def test_multipart_subscription_transport_accepts_header() -> None:
     assert transport.accepts(
         "multipart/mixed;boundary=graphql;subscriptionSpec=1.0,application/json"
     )
+    assert transport.accepts(
+        "multipart/mixed;subscriptionSpec=1.0;boundary=graphql,application/json"
+    )
+    assert transport.accepts(
+        'multipart/mixed;subscriptionSpec=1.0;boundary="graphql", application/json'
+    )
+    assert transport.accepts(
+        "application/json, multipart/mixed;boundary=graphql;subscriptionSpec=1.0"
+    )
+    assert not transport.accepts("application/json, text/event-stream")
+    assert not transport.accepts("")
+    assert not transport.accepts(", ,")
+
+
+def test_multipart_subscription_transport_accepts_custom_separator() -> None:
+    transport = MultipartSubscriptionTransport(separator="custom")
+
+    assert transport.accepts(
+        "multipart/mixed;boundary=custom;subscriptionSpec=1.0,application/json"
+    )
+    assert transport.accepts(
+        "application/json, multipart/mixed;subscriptionSpec=1.0;boundary=custom"
+    )
+    assert not transport.accepts(
+        "multipart/mixed;boundary=graphql;subscriptionSpec=1.0,application/json"
+    )
+    assert transport.accepts_content_type(
+        "multipart/mixed",
+        {"boundary": "custom", "subscriptionspec": "1.0"},
+    )
+    assert not transport.accepts_content_type(
+        "multipart/mixed",
+        {"boundary": "graphql", "subscriptionspec": "1.0"},
+    )
+
+    comma_transport = MultipartSubscriptionTransport(separator="a,b")
+    assert comma_transport.accepts(
+        'multipart/mixed;boundary="a,b";subscriptionSpec="1.0", application/json'
+    )
+
+    escaped_transport = MultipartSubscriptionTransport(separator='a"b')
+    assert escaped_transport.accepts(
+        r'multipart/mixed;boundary="a\"b";subscriptionSpec="1.0", application/json'
+    )
 
 
 def test_multipart_subscription_transport_encodes_messages() -> None:

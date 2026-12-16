@@ -106,6 +106,33 @@ class HTTPStreamTransport(abc.ABC):
     def heartbeat_message(self, encode_json: JSONEncoder) -> str: ...
 
 
+def _split_accept_header(accept: str) -> list[str]:
+    """Split an HTTP Accept header into media ranges on commas outside quoted strings."""
+    parts: list[str] = []
+    current: list[str] = []
+    in_quotes = False
+    escaped = False
+
+    for char in accept:
+        if escaped:
+            current.append(char)
+            escaped = False
+        elif char == "\\" and in_quotes:
+            current.append(char)
+            escaped = True
+        elif char == '"':
+            in_quotes = not in_quotes
+            current.append(char)
+        elif char == "," and not in_quotes:
+            parts.append("".join(current))
+            current = []
+        else:
+            current.append(char)
+
+    parts.append("".join(current))
+    return parts
+
+
 class MultipartSubscriptionTransport(MultipartTransport, HTTPStreamTransport):
     protocol: ClassVar[GraphQLRequestProtocol] = "multipart-subscription"
     batching_error: ClassVar[str] = (
@@ -129,15 +156,16 @@ class MultipartSubscriptionTransport(MultipartTransport, HTTPStreamTransport):
 
         return (
             content_type == "multipart/mixed"
-            and (
-                "boundary" not in params
-                or params["boundary"] == MULTIPART_SUBSCRIPTION_BOUNDARY
-            )
+            and ("boundary" not in params or params["boundary"] == self.separator)
             and subscription_spec.startswith("1.0")
         )
 
     def accepts(self, accept: str) -> bool:
-        return self.accepts_content_type(*parse_content_type(accept))
+        return any(
+            self.accepts_content_type(*parse_content_type(media_range))
+            for part in _split_accept_header(accept)
+            if (media_range := part.strip())
+        )
 
     def allowed_operation_types(
         self, allowed_operation_types: set[OperationType]
