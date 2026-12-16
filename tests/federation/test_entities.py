@@ -495,3 +495,61 @@ async def test_can_use_async_resolve_reference_multiple_representations():
     assert not result.errors
 
     assert result.data == {"_entities": [{"upc": "B00005N5PF"}, {"upc": "B00005N5PG"}]}
+
+
+def test_requires_field_typed_as_interface_keeps_the_concrete_type():
+    @strawberry.interface
+    class Animal:
+        name: str
+
+    @strawberry.type
+    class Dog(Animal):
+        barks: bool
+
+    @strawberry.type
+    class Cat(Animal):
+        lives: int
+
+    @strawberry.federation.type(keys=["id"])
+    class Owner:
+        id: strawberry.ID
+        pets: list[Animal] = strawberry.federation.field(external=True)
+
+        @strawberry.federation.field(requires=["pets { __typename name }"])
+        def pet_types(self) -> list[str]:
+            return [type(pet).__name__ for pet in self.pets]
+
+    @strawberry.type
+    class Query:
+        hello: str
+
+    schema = strawberry.federation.Schema(query=Query, types=[Owner, Dog, Cat])
+
+    query = """
+        query ($representations: [_Any!]!) {
+            _entities(representations: $representations) {
+                ... on Owner {
+                    petTypes
+                }
+            }
+        }
+    """
+
+    result = schema.execute_sync(
+        query,
+        variable_values={
+            "representations": [
+                {
+                    "__typename": "Owner",
+                    "id": "1",
+                    "pets": [
+                        {"__typename": "Dog", "name": "Rex", "barks": True},
+                        {"__typename": "Cat", "name": "Tom", "lives": 9},
+                    ],
+                }
+            ]
+        },
+    )
+
+    assert not result.errors
+    assert result.data == {"_entities": [{"petTypes": ["Dog", "Cat"]}]}
