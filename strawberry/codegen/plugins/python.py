@@ -107,6 +107,23 @@ class PythonPlugin(QueryCodegenPlugin):
 
         return type_.name
 
+    def _format_docstring(self, description: str) -> str:
+        escaped = description.replace("\\", "\\\\").replace('"""', '\\"\\"\\"')
+        escaped = "".join(
+            ch
+            if ch in ("\n", "\t") or (ord(ch) >= 32 and ord(ch) != 127)
+            else ch.encode("unicode_escape").decode("ascii")
+            for ch in escaped
+        )
+        if escaped.endswith('"'):
+            preceding = escaped[:-1]
+            trailing_backslashes = len(preceding) - len(preceding.rstrip("\\"))
+            if trailing_backslashes % 2 == 0:
+                escaped = preceding + '\\"'
+        if "\n" in escaped:
+            return f'"""\n{escaped}\n"""'
+        return f'"""{escaped}"""'
+
     def _print_field(self, field: GraphQLField) -> str:
         name = field.name
 
@@ -116,7 +133,10 @@ class PythonPlugin(QueryCodegenPlugin):
         default_value = ""
         if field.default_value is not None:
             default_value = f" = {self._print_argument_value(field.default_value)}"
-        return f"{name}: {self._get_type_name(field.type)}{default_value}"
+        line = f"{name}: {self._get_type_name(field.type)}{default_value}"
+        if field.description is not None:
+            return f"{line}\n{self._format_docstring(field.description)}"
+        return line
 
     def _print_argument_value(self, argval: GraphQLArgumentValue) -> str:
         if hasattr(argval, "values"):
@@ -163,6 +183,12 @@ class PythonPlugin(QueryCodegenPlugin):
         lines = [
             f"class {type_.name}:",
         ]
+        if type_.description is not None:
+            lines.append(
+                textwrap.indent(self._format_docstring(type_.description), indent)
+            )
+            if fields or type_.graphql_typename:
+                lines.append("")
         if type_.graphql_typename:
             lines.append(
                 textwrap.indent(f"# typename: {type_.graphql_typename}", indent)

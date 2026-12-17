@@ -629,6 +629,7 @@ class QueryCodegen:
             type_ = GraphQLObjectType(
                 strawberry_type.name,
                 [],
+                description=strawberry_type.description,
             )
 
             for field in strawberry_type.fields:
@@ -638,7 +639,11 @@ class QueryCodegen:
                     default = _py_to_graphql_value(field.default)
                 type_.fields.append(
                     GraphQLField(
-                        _get_field_name(field), None, field_type, default_value=default
+                        _get_field_name(field),
+                        None,
+                        field_type,
+                        default_value=default,
+                        description=field.description,
                     )
                 )
 
@@ -689,6 +694,7 @@ class QueryCodegen:
             _get_field_name(field),
             selection.alias.value if selection.alias else None,
             field_type,
+            description=field.description,
         )
 
     def _unwrap_type(
@@ -773,6 +779,7 @@ class QueryCodegen:
             _get_field_name(selected_field),
             selection.alias.value if selection.alias else None,
             field_type,
+            description=selected_field.description,
         )
 
     def _get_field(
@@ -826,6 +833,7 @@ class QueryCodegen:
             )
 
         current_type = graph_ql_object_type_factory(class_name)
+        current_type.description = parent_type.description
         fields: list[GraphQLFragmentSpread | GraphQLField] = []
 
         for sub_selection in selection_set.selections:
@@ -895,10 +903,18 @@ class QueryCodegen:
             type_condition_name = fragment.type_condition.name.value
             fragment_class_name = class_name + type_condition_name
 
+            type_condition_def = self.schema.get_type_by_name(type_condition_name)
+            description = (
+                type_condition_def.description
+                if isinstance(type_condition_def, StrawberryObjectDefinition)
+                else None
+            )
+
             current_type = GraphQLObjectType(
                 fragment_class_name,
                 list(common_fields),
                 graphql_typename=type_condition_name,
+                description=description,
             )
             fields: list[GraphQLFragmentSpread | GraphQLField] = []
 
