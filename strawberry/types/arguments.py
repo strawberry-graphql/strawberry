@@ -18,6 +18,7 @@ from strawberry.scalars import is_scalar
 from strawberry.types.base import (
     StrawberryList,
     StrawberryMaybe,
+    StrawberryObjectDefinition,
     StrawberryOptional,
     StrawberryType,
     has_object_definition,
@@ -328,6 +329,25 @@ def convert_argument(
     if has_object_definition(type_):
         type_definition = type_.__strawberry_definition__
         type_ = cast("type", type_)
+        resolved_from_interface = False
+
+        if (
+            type_definition.is_interface
+            and info is not None
+            and isinstance(value, dict)
+            and "__typename" in value
+        ):
+            # e.g. a federation `@requires` field typed as an interface, the
+            # representation names the concrete type to build
+            concrete = info.schema.get_type_by_name(value["__typename"])
+            if (
+                isinstance(concrete, StrawberryObjectDefinition)
+                and not concrete.is_interface
+                and issubclass(concrete.origin, type_)
+            ):
+                type_definition = concrete
+                type_ = concrete.origin
+                resolved_from_interface = True
 
         if type_definition.from_input is not None:
             return type_definition.from_input(
@@ -367,6 +387,15 @@ def convert_argument(
                     info,
                     path=(*path, graphql_name),
                 )
+
+        if resolved_from_interface and dataclasses.is_dataclass(type_):
+            for dataclass_field in dataclasses.fields(type_):
+                if (
+                    dataclass_field.init
+                    and dataclass_field.default is MISSING
+                    and dataclass_field.default_factory is MISSING
+                ):
+                    kwargs.setdefault(dataclass_field.name, UNSET)
 
         return type_(**kwargs)
 
