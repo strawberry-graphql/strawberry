@@ -107,6 +107,29 @@ async def test_parsing_an_invalid_message(ws: WebSocketClient):
     assert ws.close_reason == "Failed to parse message"
 
 
+@pytest.mark.parametrize(
+    "payload",
+    [
+        [],
+        "hello",
+        1,
+        None,
+        {"type": "subscribe", "id": "1", "payload": "{ hello }"},
+        {"type": "subscribe", "id": ["1"], "payload": {"query": "{ hello }"}},
+        {"type": "complete", "id": ["1"]},
+    ],
+)
+async def test_malformed_message_types_close_with_4400(
+    ws: WebSocketClient, payload: object
+):
+    await ws.send_json(payload)
+
+    await ws.receive(timeout=2)
+    assert ws.closed
+    assert ws.close_code == 4400
+    assert ws.close_reason == "Failed to parse message"
+
+
 async def test_non_text_ws_messages_result_in_socket_closure(ws_raw: WebSocketClient):
     ws = ws_raw
 
