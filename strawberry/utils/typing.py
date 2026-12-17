@@ -228,10 +228,7 @@ def _get_namespace_from_ast(
         and isinstance(expr.value, ast.Name)
         and expr.value.id == "Union"
     ):
-        if hasattr(ast, "Index") and isinstance(expr.slice, ast.Index):
-            expr_slice = cast("Any", expr.slice).value
-        else:
-            expr_slice = expr.slice
+        expr_slice = expr.slice
 
         for elt in cast("ast.Tuple", expr_slice).elts:
             extra.update(_get_namespace_from_ast(elt, globalns, localns))
@@ -246,10 +243,7 @@ def _get_namespace_from_ast(
         and isinstance(expr.value, ast.Name)
         and expr.value.id == "Annotated"
     ):
-        if hasattr(ast, "Index") and isinstance(expr.slice, ast.Index):
-            expr_slice = cast("Any", expr.slice).value
-        else:
-            expr_slice = expr.slice
+        expr_slice = expr.slice
 
         args: list[str] = []
         for elt in cast("ast.Tuple", expr_slice).elts:
@@ -272,10 +266,7 @@ def _get_namespace_from_ast(
                 extra[type_name] = evaled_arg.resolve_forward_ref(ForwardRef(type_name))
 
     elif isinstance(expr, ast.Subscript):
-        if hasattr(ast, "Index") and isinstance(expr.slice, ast.Index):
-            expr_slice = cast("Any", expr.slice).value
-        else:
-            expr_slice = expr.slice
+        expr_slice = expr.slice
 
         if isinstance(expr_slice, ast.Tuple):
             for elt in expr_slice.elts:
