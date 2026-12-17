@@ -553,3 +553,80 @@ def test_requires_field_typed_as_interface_keeps_the_concrete_type():
 
     assert not result.errors
     assert result.data == {"_entities": [{"petTypes": ["Dog", "Cat"]}]}
+
+
+def test_requires_field_typed_as_interface_allows_partial_representation():
+    @strawberry.interface
+    class Animal:
+        name: str
+
+    @strawberry.type
+    class Dog(Animal):
+        barks: bool
+        legs: int = 4
+
+        @strawberry.field
+        def sound(self) -> str:
+            return "woof"
+
+    @strawberry.type
+    class Cat(Animal):
+        lives: int
+
+    @strawberry.federation.type(keys=["id"])
+    class Owner:
+        id: strawberry.ID
+        pets: list[Animal] = strawberry.federation.field(external=True)
+
+        @strawberry.federation.field(requires=["pets { __typename name }"])
+        def pet_summary(self) -> list[str]:
+            out = []
+            for pet in self.pets:
+                if isinstance(pet, Dog):
+                    assert pet.barks is strawberry.UNSET
+                    assert pet.legs == 4
+                    out.append(
+                        f"Dog:{'<unset>' if pet.name is strawberry.UNSET else pet.name}"
+                    )
+                elif isinstance(pet, Cat):
+                    assert pet.lives is strawberry.UNSET
+                    out.append(f"Cat:{pet.name}")
+            return out
+
+    @strawberry.type
+    class Query:
+        hello: str
+
+    schema = strawberry.federation.Schema(query=Query, types=[Owner, Dog, Cat])
+
+    query = """
+        query ($representations: [_Any!]!) {
+            _entities(representations: $representations) {
+                ... on Owner {
+                    petSummary
+                }
+            }
+        }
+    """
+
+    result = schema.execute_sync(
+        query,
+        variable_values={
+            "representations": [
+                {
+                    "__typename": "Owner",
+                    "id": "1",
+                    "pets": [
+                        {"__typename": "Dog", "name": "Rex"},
+                        {"__typename": "Cat", "name": "Tom"},
+                        {"__typename": "Dog"},
+                    ],
+                }
+            ]
+        },
+    )
+
+    assert not result.errors
+    assert result.data == {
+        "_entities": [{"petSummary": ["Dog:Rex", "Cat:Tom", "Dog:<unset>"]}]
+    }
