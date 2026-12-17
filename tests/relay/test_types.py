@@ -171,9 +171,17 @@ def test_global_id_resolve_node_sync_ensure_type_with_union():
 def test_global_id_resolve_node_sync_ensure_type_wrong_type():
     class Foo: ...
 
+    class Bar: ...
+
     gid = relay.GlobalID(type_name="Fruit", node_id="1")
     with pytest.raises(TypeError):
         gid.resolve_node_sync(fake_info, ensure_type=Foo)
+
+    with pytest.raises(TypeError):
+        gid.resolve_node_sync(fake_info, ensure_type=Union[Foo, Bar])
+
+    with pytest.raises(TypeError):
+        gid.resolve_node_sync(fake_info, ensure_type=Foo | Bar)
 
 
 def test_global_id_resolve_node_sync_ensure_type_none():
@@ -253,9 +261,17 @@ async def test_global_id_resolve_node_ensure_type_with_union():
 async def test_global_id_resolve_node_ensure_type_wrong_type():
     class Foo: ...
 
+    class Bar: ...
+
     gid = relay.GlobalID(type_name="FruitAsync", node_id="1")
     with pytest.raises(TypeError):
         await gid.resolve_node(fake_info, ensure_type=Foo)
+
+    with pytest.raises(TypeError):
+        await gid.resolve_node(fake_info, ensure_type=Union[Foo, Bar])
+
+    with pytest.raises(TypeError):
+        await gid.resolve_node(fake_info, ensure_type=Foo | Bar)
 
 
 async def test_global_id_resolve_node_ensure_type_none():
