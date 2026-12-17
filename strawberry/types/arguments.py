@@ -134,7 +134,18 @@ class StrawberryArgument:
 
     @property
     def type(self) -> StrawberryType | type:
-        return self.type_annotation.resolve()
+        return self.resolve_type()
+
+    def resolve_type(
+        self,
+        *,
+        type_definition: Any = None,
+        origin: type | None = None,
+    ) -> StrawberryType | type:
+        return self.type_annotation.resolve(
+            type_definition=type_definition,
+            origin=origin,
+        )
 
     @property
     def is_graphql_generic(self) -> bool:
@@ -379,6 +390,9 @@ def convert_arguments(
     scalar_registry: Mapping[object, ScalarWrapper | ScalarDefinition],
     config: StrawberryConfig,
     info: Info | None = None,
+    *,
+    type_definition: Any = None,
+    origin: type | None = None,
 ) -> dict[str, Any]:
     """Converts a nested dictionary to a dictionary of actual types.
 
@@ -403,7 +417,10 @@ def convert_arguments(
 
             kwargs[argument.python_name] = convert_argument(
                 value=current_value,
-                type_=argument.type,
+                type_=argument.resolve_type(
+                    type_definition=type_definition,
+                    origin=origin,
+                ),
                 config=config,
                 scalar_registry=scalar_registry,
                 info=info,
