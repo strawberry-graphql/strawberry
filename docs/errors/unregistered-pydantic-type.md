@@ -33,6 +33,9 @@ schema = strawberry.Schema(query=Query)
 This happens because Strawberry needs to know the GraphQL type of every field,
 and `Address` hasn't been converted to a GraphQL type.
 
+Resolver arguments are inputs too, so an argument that uses an undecorated model
+raises the same error, and needs `@strawberry.pydantic.input`.
+
 ## How to fix this error
 
 You can fix this error by decorating the model used by the field, with

@@ -301,6 +301,26 @@ def test_undecorated_subclasses_of_inputs_cant_be_arguments():
     )
 
 
+@pytest.mark.raises_strawberry_exception(
+    UnregisteredPydanticTypeError,
+    match=(
+        r"`Query\.search` uses `Filter`, which isn't a Strawberry type: "
+        r"decorate it with `@strawberry\.pydantic\.input`"
+    ),
+)
+def test_unregistered_models_as_arguments_need_to_be_decorated():
+    class Filter(pydantic.BaseModel):
+        term: str
+
+    @strawberry.type
+    class Query:
+        @strawberry.field
+        def search(self, filter: Filter) -> str:
+            return ""
+
+    strawberry.Schema(query=Query)
+
+
 def test_undecorated_subclasses_of_types_cant_be_field_types():
     @strawberry.pydantic.type
     class User(pydantic.BaseModel):
