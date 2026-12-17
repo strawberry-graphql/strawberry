@@ -164,6 +164,25 @@ async def test_caches_by_id_when_loading_many(mocker: MockerFixture):
 
 
 @pytest.mark.asyncio
+async def test_cancelling_load_many_with_duplicates_is_local_to_that_call():
+    calls: list[list[list[int]]] = []
+
+    async def load(keys: list[list[int]]) -> list[int]:
+        calls.append(keys)
+        return [key[0] for key in keys]
+
+    loader = DataLoader(load_fn=load, cache_key_fn=lambda key: key[0])
+    first = asyncio.ensure_future(loader.load_many([[1], [1]]))
+    second = loader.load_many([[1], [2], [1]])
+    first.cancel()
+
+    with pytest.raises(asyncio.CancelledError):
+        await first
+    assert await second == [1, 2, 1]
+    assert calls == [[[1], [2]]]
+
+
+@pytest.mark.asyncio
 async def test_cache_disabled(mocker: MockerFixture):
     mock_loader = mocker.Mock(side_effect=idx)
 
