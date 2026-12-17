@@ -27,7 +27,7 @@ SPECIFIED_DIRECTIVES = {"include", "skip"}
 
 
 class DirectivesExtension(SchemaExtension):
-    async def resolve(
+    def resolve(
         self,
         _next: Callable,
         root: Any,
@@ -35,13 +35,27 @@ class DirectivesExtension(SchemaExtension):
         *args: str,
         **kwargs: Any,
     ) -> AwaitableOrValue[Any]:
-        value = await await_maybe(_next(root, info, *args, **kwargs))
+        directives = _custom_directives(info)
 
-        nodes = list(info.field_nodes)
+        # Most fields have no custom directive. Returning their value as is keeps
+        # them on graphql-core's synchronous path instead of wrapping every field
+        # of the response in a coroutine.
+        if not directives:
+            return _next(root, info, *args, **kwargs)
 
-        for directive in nodes[0].directives or ():
-            if directive.name.value in SPECIFIED_DIRECTIVES:
-                continue
+        return self._resolve_with_directives(
+            directives, _next(root, info, *args, **kwargs), info
+        )
+
+    async def _resolve_with_directives(
+        self,
+        directives: list[DirectiveNode],
+        value: AwaitableOrValue[Any],
+        info: GraphQLResolveInfo,
+    ) -> Any:
+        value = await await_maybe(value)
+
+        for directive in directives:
             strawberry_directive, arguments = process_directive(directive, value, info)
             value = await await_maybe(strawberry_directive.resolver(**arguments))
 
@@ -59,15 +73,27 @@ class DirectivesExtensionSync(SchemaExtension):
     ) -> AwaitableOrValue[Any]:
         value = _next(root, info, *args, **kwargs)
 
-        nodes = list(info.field_nodes)
-
-        for directive in nodes[0].directives or ():
-            if directive.name.value in SPECIFIED_DIRECTIVES:
-                continue
+        for directive in _custom_directives(info):
             strawberry_directive, arguments = process_directive(directive, value, info)
             value = strawberry_directive.resolver(**arguments)
 
         return value
+
+
+def _custom_directives(info: GraphQLResolveInfo) -> list[DirectiveNode]:
+    """The field's directives, without `@include` and `@skip`.
+
+    graphql-core applies `@include` and `@skip` itself.
+    """
+    directives = info.field_nodes[0].directives
+    if not directives:
+        return []
+
+    return [
+        directive
+        for directive in directives
+        if directive.name.value not in SPECIFIED_DIRECTIVES
+    ]
 
 
 def process_directive(
