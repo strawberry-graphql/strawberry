@@ -36,6 +36,93 @@ K = TypeVar("K")
 class LoaderTask(Generic[K, T]):
     key: K
     future: Future
+    _batch: Batch[K, T] | None = dataclasses.field(default=None, repr=False)
+
+    @property
+    def _is_abandoned(self) -> bool:
+        """Whether no caller is waiting for the task's result anymore.
+
+        Waiters are checked directly, as their cancellation only reaches
+        `future` once their callbacks run, in a later loop iteration.
+        """
+        if self.future.cancelled():
+            return True
+        return isinstance(self.future, _CachedFuture) and all(
+            w.cancelled() for w in self.future.waiters
+        )
+
+    def _on_future_done(self, future: Future) -> None:
+        if future.cancelled() and self._batch is not None:
+            self._batch._on_task_cancelled()
+        self._batch = None
+
+
+class _Waiter(Future[T]):
+    """Notify the shared future only on cancellation, not on every result."""
+
+    __slots__ = ("shared",)
+
+    shared: _CachedFuture[T]
+
+    def cancel(self, msg: Any = None) -> bool:
+        if not super().cancel(msg):
+            return False
+        if not self.shared.done():
+            # A new caller can still join this load in the same loop turn.
+            self.get_loop().call_soon(self.shared.remove_waiter, self)
+        del self.shared
+        return True
+
+
+class _CachedFuture(Future[T]):
+    """Deliver results directly, without scheduling a callback per caller."""
+
+    __slots__ = ("batch", "waiters")
+
+    batch: Batch[Any, T] | None
+    # An ordered set allows constant-time removal of cancelled callers.
+    waiters: dict[_Waiter[T], None]
+
+    def add_waiter(self) -> _Waiter[T]:
+        waiter: _Waiter[T] = _Waiter(loop=self.get_loop())
+        waiter.shared = self
+        self.waiters[waiter] = None
+        return waiter
+
+    def remove_waiter(self, waiter: _Waiter[T]) -> None:
+        if not self.done():
+            del self.waiters[waiter]
+            if not self.waiters:
+                self.cancel()
+
+    def set_result(self, result: T, /) -> None:
+        super().set_result(result)
+        self.batch = None
+        for waiter in self.waiters:
+            if not waiter.done():
+                waiter.set_result(result)
+        self.waiters.clear()
+
+    def set_exception(self, exception: type | BaseException, /) -> None:
+        super().set_exception(exception)
+        self.batch = None
+        # Only the callers await their futures, not the cache entry itself.
+        self.exception()
+        for waiter in self.waiters:
+            if not waiter.done():
+                waiter.set_exception(exception)
+        self.waiters.clear()
+
+    def cancel(self, msg: Any = None) -> bool:
+        if not super().cancel(msg):
+            return False
+        if self.batch is not None:
+            self.batch._on_task_cancelled()
+            self.batch = None
+        for waiter in self.waiters:
+            waiter.cancel(msg)
+        self.waiters.clear()
+        return True
 
 
 @dataclass(slots=True)
@@ -45,20 +132,52 @@ class Batch(Generic[K, T]):
     _dispatch_task: asyncio.Task[None] | None = dataclasses.field(
         default=None, repr=False
     )
+    # Number of tasks whose future isn't cancelled
+    _live_tasks: int = dataclasses.field(default=0, repr=False)
 
-    def add_task(self, key: Any, future: Future) -> None:
+    def add_task(self, key: Any, future: Future) -> LoaderTask[K, T]:
         task: LoaderTask[K, T] = LoaderTask(key, future)
         self.tasks.append(task)
-        future.add_done_callback(self._on_future_done)
+        self._live_tasks += 1
+        if isinstance(future, _CachedFuture):
+            future.batch = self
+        else:
+            task._batch = self
+            future.add_done_callback(task._on_future_done)
+        return task
 
-    def _on_future_done(self, future: Future) -> None:
-        """Cancel the dispatch task if all futures in the batch are cancelled."""
+    def _remove_done_tasks(self) -> None:
+        tasks = []
+        for task in self.tasks:
+            if task.future.done():
+                # Its pending callback must not update this batch anymore
+                task._batch = None
+            else:
+                tasks.append(task)
+        self.tasks = tasks
+        self._live_tasks = len(tasks)
+
+    def _abandon(self) -> None:
+        """Give up on the batch, as no caller is waiting for any of its keys.
+
+        The batch is closed to new loads and its futures are cancelled, so
+        that new loads of its keys start a new batch instead of waiting for
+        this one.
+        """
+        self.dispatched = True
+        for task in self.tasks:
+            if not task.future.done():
+                task.future.cancel()
+
+    def _on_task_cancelled(self) -> None:
+        self._live_tasks -= 1
+        # Cancel the dispatch task if no caller is waiting for the batch.
         if (
-            future.cancelled()
+            self._live_tasks == 0
             and self._dispatch_task is not None
             and not self._dispatch_task.done()
-            and all(t.future.cancelled() for t in self.tasks)
         ):
+            self._abandon()
             self._dispatch_task.cancel()
 
     def __len__(self) -> int:
@@ -161,24 +280,46 @@ class DataLoader(Generic[K, T]):
         return self._loop
 
     def load(self, key: K) -> Awaitable[T]:
-        if self.cache:
-            future = self.cache_map.get(key)
+        if not self.cache:
+            uncached = self.loop.create_future()
+            get_current_batch(self).add_task(key, uncached)
+            return uncached
 
-            if future and not future.cancelled():
-                return future
+        return self._load_cached(key)
 
-        future = self.loop.create_future()
+    def _load_cached(
+        self, key: K, waiters: dict[Future[T], Future[T]] | None = None
+    ) -> Future[T]:
+        cached = self.cache_map.get(key)
 
-        if self.cache:
-            self.cache_map.set(key, future)
+        if cached is None or cached.cancelled():
+            cached = _CachedFuture(loop=self.loop)
+            cached.batch = None
+            cached.waiters = {}
+            # Cache the future first, so that nothing is loaded if this fails.
+            self.cache_map.set(key, cached)
+            get_current_batch(self).add_task(key, cached)
+        elif cached.done():
+            return cached
+        elif not isinstance(cached, _CachedFuture):
+            # A custom cache can supply a pending future owned by someone else.
+            return asyncio.shield(cached)
+        elif waiters is not None and cached in waiters:
+            return waiters[cached]
 
-        batch = get_current_batch(self)
-        batch.add_task(key, future)
-
-        return future
+        waiter = cached.add_waiter()
+        if waiters is not None:
+            waiters[cached] = waiter
+        return waiter
 
     def load_many(self, keys: Iterable[K]) -> Awaitable[list[T]]:
-        return gather(*map(self.load, keys))
+        if not self.cache or type(self).load is not DataLoader.load:
+            return gather(*map(self.load, keys))
+
+        # Only duplicates in this gather are cancelled together. Key by the
+        # cache entry so custom cache keys and unhashable inputs work too.
+        waiters: dict[Future[T], Future[T]] = {}
+        return gather(*(self._load_cached(key, waiters) for key in keys))
 
     def clear(self, key: K) -> None:
         if self.cache:
@@ -217,9 +358,7 @@ class DataLoader(Generic[K, T]):
                     if not task.future.done():
                         task.future.set_result(data[task.key])
             if batch_updated:
-                self.batch.tasks = [
-                    task for task in self.batch.tasks if not task.future.done()
-                ]
+                self.batch._remove_done_tasks()
 
 
 def should_create_new_batch(loader: DataLoader, batch: Batch) -> bool:
@@ -261,10 +400,10 @@ async def dispatch_batch(loader: DataLoader, batch: Batch) -> None:
         # overridden with preset values
         return
 
-    # Skip the batch entirely if all futures have already been cancelled.
-    # This avoids calling load_fn (e.g. a database query) when no caller
-    # is waiting for the results.
-    if all(task.future.cancelled() for task in batch.tasks):
+    # Skip the batch entirely if no caller is waiting for the results.
+    # This avoids calling load_fn (e.g. a database query) for nothing.
+    if all(task._is_abandoned for task in batch.tasks):
+        batch._abandon()
         return
 
     # TODO: check if load_fn return an awaitable and it is a list
