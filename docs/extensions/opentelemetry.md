@@ -71,7 +71,11 @@ schema = strawberry.Schema(
 ## API reference:
 
 ```python
-class OpenTelemetryExtension(arg_filter=None): ...
+class OpenTelemetryExtension(
+    arg_filter=None,
+    tracer_provider=None,
+    record_exception_filter=None,
+): ...
 ```
 
 #### `arg_filter: Optional[ArgFilter]`
@@ -81,6 +85,16 @@ data.
 
 ```python
 ArgFilter = Callable[[Dict[str, Any], GraphQLResolveInfo], Dict[str, Any]]
+```
+
+#### `record_exception_filter: Optional[ExceptionFilter]`
+
+An optional predicate called with a raised exception. When it returns `False`,
+the exception is not recorded on the resolver span and does not set the span
+status to `ERROR` (useful for expected outcomes such as permission denials).
+
+```python
+ExceptionFilter = Callable[[BaseException], bool]
 ```
 
 ## More examples:
