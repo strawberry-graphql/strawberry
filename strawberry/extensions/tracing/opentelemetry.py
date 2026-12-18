@@ -69,6 +69,8 @@ class OpenTelemetryExtension(SchemaExtension):
                     "ignore_exceptions must contain BaseException subclasses or be a predicate"
                 )
             return (ignore_exceptions,), None
+        if callable(ignore_exceptions):
+            return (), ignore_exceptions
         if isinstance(ignore_exceptions, Iterable):
             exception_types = tuple(ignore_exceptions)
             if not all(
@@ -79,8 +81,6 @@ class OpenTelemetryExtension(SchemaExtension):
                     "ignore_exceptions must contain BaseException subclasses"
                 )
             return exception_types, None
-        if callable(ignore_exceptions):
-            return (), ignore_exceptions
         raise TypeError(
             "ignore_exceptions must be an exception class, iterable of exception classes, or predicate"
         )

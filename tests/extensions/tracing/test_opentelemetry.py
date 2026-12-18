@@ -51,6 +51,19 @@ def test_ignore_exceptions_normalization_and_validation():
     assert ext_pred._should_ignore_exception(RuntimeError("known denial"))
     assert not ext_pred._should_ignore_exception(RuntimeError("unexpected crash"))
 
+    class CallableIterableFilter:
+        def __call__(self, exc: BaseException) -> bool:
+            return isinstance(exc, RuntimeError)
+
+        def __iter__(self):
+            return iter(())
+
+    ext_callable_iter = OpenTelemetryExtension(
+        ignore_exceptions=CallableIterableFilter()
+    )
+    assert ext_callable_iter._should_ignore_exception(RuntimeError("denied"))
+    assert not ext_callable_iter._should_ignore_exception(ValueError("other"))
+
     with pytest.raises(TypeError):
         OpenTelemetryExtension(ignore_exceptions=int)  # type: ignore[arg-type]
 

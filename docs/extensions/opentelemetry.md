@@ -95,6 +95,15 @@ resolver span without recording an exception event or setting the span status to
 `ERROR` (for example, expected `StrawberryGraphQLError` permission denials). The
 exception itself still propagates to GraphQL error formatting.
 
+```python
+ExceptionFilter = Callable[[BaseException], bool]
+IgnoreExceptions = Union[
+    Iterable[Type[BaseException]],
+    Type[BaseException],
+    ExceptionFilter,
+]
+```
+
 ## More examples:
 
 <details>
