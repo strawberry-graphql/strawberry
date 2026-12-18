@@ -76,8 +76,8 @@ def merge_types(
 ) -> type: ...
 ```
 
-Metadata such as `description`, `directives`, and `extend` is not inherited
-from the source types; pass them explicitly to set them on the merged type.
+Metadata such as `description`, `directives`, and `extend` is not inherited from
+the source types; pass them explicitly to set them on the merged type.
 
 Example:
 
@@ -108,7 +108,9 @@ ComboQuery = merge_types(
 ```
 
 ```graphql
-"""Combined root query"""
+"""
+Combined root query
+"""
 type ComboQuery {
   performB: String!
   performA: String!
