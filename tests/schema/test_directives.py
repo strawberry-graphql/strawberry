@@ -876,15 +876,15 @@ async def test_directive_with_custom_info_class() -> NoReturn:
             "DUCK",
         ),
         (
-            '{ name @uppercase ...F } fragment F on Query { name @append(suffix: "!") }',
-            "DUCK!",
+            '{ name @uppercase ...F } fragment F on Query { name @append(suffix: "x") }',
+            "DUCKx",
         ),
         (
             (
                 "{ ...F ...G } fragment F on Query { name @uppercase }"
-                ' fragment G on Query { name @append(suffix: "!") }'
+                ' fragment G on Query { name @append(suffix: "x") }'
             ),
-            "DUCK!",
+            "DUCKx",
         ),
         ("{ alias: name ...F } fragment F on Query { alias: name @uppercase }", "DUCK"),
     ],
