@@ -275,15 +275,22 @@ class StrawberryField(dataclasses.Field):
             if isinstance(argument.type_annotation.annotation, str):
                 continue
 
-            if is_private(argument.type) or isinstance(argument.type, StrawberryUnion):
+            try:
+                argument_type = argument.type
+            except NameError:
+                # Python 3.14: a type defined later in the module, resolved
+                # when the schema is built, as a string annotation is.
+                continue
+
+            if is_private(argument_type) or isinstance(argument_type, StrawberryUnion):
                 raise InvalidArgumentTypeError(
                     resolver,
                     argument,
                 )
 
             if (
-                has_object_definition(argument.type)
-                and argument.type.__strawberry_definition__.is_interface
+                has_object_definition(argument_type)
+                and argument_type.__strawberry_definition__.is_interface
             ):
                 raise InvalidArgumentTypeError(
                     resolver,
