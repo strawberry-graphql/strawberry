@@ -740,10 +740,12 @@ def _prepare(obj: Any) -> Any:
 
     # Recurse into lists, tuples, namedtuples, and dicts to prepare their values.
     # Defensively filter out the `UNSET` value at each level, as well.
+    if isinstance(obj, tuple) and hasattr(obj, "_fields"):
+        # A namedtuple is built from its items as separate arguments, so it
+        # cannot take the generator a plain tuple accepts. Like
+        # `dataclasses.asdict`, keep it a namedtuple of the same type.
+        return builtins.type(obj)(*(_prepare(v) for v in obj))
     if isinstance(obj, (list, tuple)):
-        # NOTE namedtuples are also included in this case.
-        # If more specific handling is needed for a namedtuple, check for
-        # `hasattr(obj, "_fields")` later.
         return builtins.type(obj)(_prepare(v) for v in obj if v is not UNSET)
     if isinstance(obj, dict):
         return {k: _prepare(v) for k, v in obj.items() if v is not UNSET}
