@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from copy import deepcopy
 from inspect import isawaitable
 from typing import (
@@ -17,7 +17,7 @@ from strawberry.extensions.utils import get_path_from_info
 from .utils import should_skip_tracing
 
 if TYPE_CHECKING:
-    from collections.abc import Generator, Iterable
+    from collections.abc import Generator
 
     from graphql import GraphQLResolveInfo
     from opentelemetry.trace import Span, Tracer
@@ -28,10 +28,14 @@ if TYPE_CHECKING:
 DATETIME_FORMAT = "%Y-%m-%dT%H:%M:%S.%fZ"
 
 ArgFilter = Callable[[dict[str, Any], "GraphQLResolveInfo"], dict[str, Any]]
+ExceptionFilter = Callable[[BaseException], bool]
+IgnoreExceptions = Iterable[type[BaseException]] | type[BaseException] | ExceptionFilter
 
 
 class OpenTelemetryExtension(SchemaExtension):
     _arg_filter: ArgFilter | None
+    _ignore_exception_types: tuple[type[BaseException], ...]
+    _ignore_exception_predicate: ExceptionFilter | None
     _span_holder: dict[LifecycleStep, Span]
     _tracer: Tracer
 
@@ -41,12 +45,55 @@ class OpenTelemetryExtension(SchemaExtension):
         execution_context: ExecutionContext | None = None,
         arg_filter: ArgFilter | None = None,
         tracer_provider: trace.TracerProvider | None = None,
+        ignore_exceptions: IgnoreExceptions | None = None,
     ) -> None:
         self._arg_filter = arg_filter
+        self._ignore_exception_types, self._ignore_exception_predicate = (
+            self._normalize_ignore_exceptions(ignore_exceptions)
+        )
         self._tracer = trace.get_tracer("strawberry", tracer_provider=tracer_provider)
         self._span_holder = {}
         if execution_context:
             self.execution_context = execution_context
+
+    @staticmethod
+    def _normalize_ignore_exceptions(
+        ignore_exceptions: IgnoreExceptions | None,
+    ) -> tuple[tuple[type[BaseException], ...], ExceptionFilter | None]:
+        """Normalize an exception class, iterable of classes, or predicate."""
+        if ignore_exceptions is None:
+            return (), None
+        if isinstance(ignore_exceptions, type):
+            if not issubclass(ignore_exceptions, BaseException):
+                raise TypeError(
+                    "ignore_exceptions must contain BaseException subclasses or be a predicate"
+                )
+            return (ignore_exceptions,), None
+        if isinstance(ignore_exceptions, Iterable):
+            exception_types = tuple(ignore_exceptions)
+            if not all(
+                isinstance(exc_type, type) and issubclass(exc_type, BaseException)
+                for exc_type in exception_types
+            ):
+                raise TypeError(
+                    "ignore_exceptions must contain BaseException subclasses"
+                )
+            return exception_types, None
+        if callable(ignore_exceptions):
+            return (), ignore_exceptions
+        raise TypeError(
+            "ignore_exceptions must be an exception class, iterable of exception classes, or predicate"
+        )
+
+    def _should_ignore_exception(self, exc: BaseException) -> bool:
+        """Return whether an exception should close the resolver span without recording an error."""
+        if self._ignore_exception_types and isinstance(
+            exc, self._ignore_exception_types
+        ):
+            return True
+        if self._ignore_exception_predicate is not None:
+            return bool(self._ignore_exception_predicate(exc))
+        return False
 
     def on_operation(self) -> Generator[None, None, None]:
         self._operation_name = self.execution_context.operation_name
@@ -165,6 +212,7 @@ class OpenTelemetryExtension(SchemaExtension):
 
             return result
 
+        ignored_error: BaseException | None = None
         with self._tracer.start_as_current_span(
             f"GraphQL Resolving: {info.field_name}",
             context=trace.set_span_in_context(
@@ -172,12 +220,19 @@ class OpenTelemetryExtension(SchemaExtension):
             ),
         ) as span:
             self.add_tags(span, info, kwargs)
-            result = _next(root, info, *args, **kwargs)
+            try:
+                result = _next(root, info, *args, **kwargs)
 
-            if isawaitable(result):
-                result = await result
+                if isawaitable(result):
+                    result = await result
+            except BaseException as exc:
+                if not self._should_ignore_exception(exc):
+                    raise
+                ignored_error = exc
+            else:
+                return result
 
-            return result
+        raise ignored_error
 
 
 class OpenTelemetryExtensionSync(OpenTelemetryExtension):
@@ -192,6 +247,7 @@ class OpenTelemetryExtensionSync(OpenTelemetryExtension):
         if should_skip_tracing(_next, info):
             return _next(root, info, *args, **kwargs)
 
+        ignored_error: BaseException | None = None
         with self._tracer.start_as_current_span(
             f"GraphQL Resolving: {info.field_name}",
             context=trace.set_span_in_context(
@@ -199,7 +255,16 @@ class OpenTelemetryExtensionSync(OpenTelemetryExtension):
             ),
         ) as span:
             self.add_tags(span, info, kwargs)
-            return _next(root, info, *args, **kwargs)
+            try:
+                result = _next(root, info, *args, **kwargs)
+            except BaseException as exc:
+                if not self._should_ignore_exception(exc):
+                    raise
+                ignored_error = exc
+            else:
+                return result
+
+        raise ignored_error
 
 
 __all__ = ["OpenTelemetryExtension", "OpenTelemetryExtensionSync"]

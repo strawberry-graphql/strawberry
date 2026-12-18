@@ -2,14 +2,19 @@ from typing import Any
 from unittest.mock import MagicMock
 
 import pytest
-from opentelemetry.trace import SpanKind
+from opentelemetry.sdk.trace import TracerProvider
+from opentelemetry.sdk.trace.export import SimpleSpanProcessor
+from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
+from opentelemetry.trace import SpanKind, StatusCode
 from pytest_mock import MockerFixture
 
 import strawberry
+from strawberry.exceptions import StrawberryGraphQLError
 from strawberry.extensions.tracing.opentelemetry import (
     OpenTelemetryExtension,
     OpenTelemetryExtensionSync,
 )
+from strawberry.permission import BasePermission
 
 
 @pytest.fixture
@@ -220,3 +225,111 @@ async def test_tracing_filter_kwargs(global_tracer_mock, mocker):
             mocker.call().__enter__().set_attribute("graphql.param.name", "[...]"),
         ]
     )
+
+
+class _IsAdmin(BasePermission):
+    message = "Not allowed"
+
+    def has_permission(self, source: Any, info: strawberry.Info, **kwargs: Any) -> bool:
+        return False
+
+
+def _make_in_memory_provider() -> tuple[TracerProvider, InMemorySpanExporter]:
+    exporter = InMemorySpanExporter()
+    provider = TracerProvider()
+    provider.add_span_processor(SimpleSpanProcessor(exporter))
+    return provider, exporter
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "ignore_exceptions",
+    [
+        None,
+        (StrawberryGraphQLError,),
+        lambda exc: isinstance(exc, StrawberryGraphQLError),
+    ],
+    ids=["default", "tuple", "predicate"],
+)
+async def test_ignore_exceptions_on_permission_denial(ignore_exceptions):
+    provider, exporter = _make_in_memory_provider()
+
+    @strawberry.type
+    class Query:
+        @strawberry.field(permission_classes=[_IsAdmin])
+        async def secret(self) -> str:
+            return "secret"
+
+        @strawberry.field
+        async def explode(self) -> str:
+            raise RuntimeError("boom")
+
+    schema = strawberry.Schema(
+        query=Query,
+        extensions=[
+            lambda: OpenTelemetryExtension(
+                tracer_provider=provider,
+                ignore_exceptions=ignore_exceptions,
+            )
+        ],
+    )
+
+    denied_result = await schema.execute("{ secret }")
+    assert denied_result.errors is not None
+    assert len(denied_result.errors) == 1
+    assert denied_result.errors[0].message == "Not allowed"
+
+    crash_result = await schema.execute("{ explode }")
+    assert crash_result.errors is not None
+    assert len(crash_result.errors) == 1
+
+    spans = {
+        span.name: span
+        for span in exporter.get_finished_spans()
+        if span.name.startswith("GraphQL Resolving:")
+    }
+    secret_span = spans["GraphQL Resolving: secret"]
+    explode_span = spans["GraphQL Resolving: explode"]
+
+    if ignore_exceptions is None:
+        assert secret_span.status.status_code == StatusCode.ERROR
+        assert [event.name for event in secret_span.events] == ["exception"]
+    else:
+        assert secret_span.status.status_code == StatusCode.UNSET
+        assert secret_span.events == ()
+
+    assert explode_span.status.status_code == StatusCode.ERROR
+    assert [event.name for event in explode_span.events] == ["exception"]
+
+
+def test_ignore_exceptions_sync_on_permission_denial():
+    provider, exporter = _make_in_memory_provider()
+
+    @strawberry.type
+    class Query:
+        @strawberry.field(permission_classes=[_IsAdmin])
+        def secret(self) -> str:
+            return "secret"
+
+    schema = strawberry.Schema(
+        query=Query,
+        extensions=[
+            lambda: OpenTelemetryExtensionSync(
+                tracer_provider=provider,
+                ignore_exceptions=(StrawberryGraphQLError,),
+            )
+        ],
+    )
+
+    result = schema.execute_sync("{ secret }")
+    assert result.errors is not None
+    assert result.errors[0].message == "Not allowed"
+
+    resolving_spans = [
+        span
+        for span in exporter.get_finished_spans()
+        if span.name == "GraphQL Resolving: secret"
+    ]
+    assert len(resolving_spans) == 1
+    assert resolving_spans[0].status.status_code == StatusCode.UNSET
+    assert resolving_spans[0].events == ()
