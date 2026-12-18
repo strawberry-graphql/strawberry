@@ -30,6 +30,7 @@ from __future__ import annotations
 import re
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from functools import lru_cache
 from typing import (
     TYPE_CHECKING,
     TypeAlias,
@@ -135,7 +136,7 @@ class QueryDepthLimiter(AddValidationRules):
         super().__init__([validator])
 
 
-def create_validator(
+def _build_validator(
     max_depth: int,
     should_ignore: ShouldIgnoreType | None,
     callback: Callable[[dict[str, int]], None] | None = None,
@@ -170,6 +171,28 @@ def create_validator(
             super().__init__(validation_context)
 
     return DepthLimitValidator
+
+
+@lru_cache(maxsize=128)
+def _create_validator_cached(
+    max_depth: int,
+    should_ignore: ShouldIgnoreType | None,
+    callback: Callable[[dict[str, int]], None] | None = None,
+) -> type[ValidationRule]:
+    return _build_validator(max_depth, should_ignore, callback)
+
+
+def create_validator(
+    max_depth: int,
+    should_ignore: ShouldIgnoreType | None,
+    callback: Callable[[dict[str, int]], None] | None = None,
+) -> type[ValidationRule]:
+    try:
+        hash((max_depth, should_ignore, callback))
+    except TypeError:
+        return _build_validator(max_depth, should_ignore, callback)
+
+    return _create_validator_cached(max_depth, should_ignore, callback)
 
 
 def get_fragments(
