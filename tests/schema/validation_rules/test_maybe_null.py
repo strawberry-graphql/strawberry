@@ -1,4 +1,12 @@
+from typing import Generic, TypeVar
+
+from graphql import parse, validate
+
 import strawberry
+from strawberry.exceptions import StrawberryInputCoercionError
+from strawberry.schema.config import StrawberryConfig
+from strawberry.schema.name_converter import NameConverter
+from strawberry.schema.validation_rules.maybe_null import MaybeNullValidationRule
 
 
 def test_maybe_null_validation_rule_input_fields():
@@ -257,6 +265,286 @@ def test_maybe_null_validation_rule_custom_graphql_names():
     assert "customName" in str(error)
 
 
-# TODO: Add test for auto_camel_case=False configuration
-# This requires accessing the schema configuration from the validation rule context,
-# which needs further investigation of the GraphQL validation context API.
+async def test_maybe_null_validation_rule_auto_camel_case_false():
+    """Test MaybeNullValidationRule validates snake_case fields when auto_camel_case=False."""
+
+    @strawberry.input
+    class TestInput:
+        strict_field: strawberry.Maybe[str]
+        flexible_field: strawberry.Maybe[str | None]
+
+    executed: list[str] = []
+
+    @strawberry.type
+    class Query:
+        @strawberry.field
+        def hello(self) -> str:
+            return "world"
+
+    @strawberry.type
+    class Mutation:
+        @strawberry.mutation
+        def log_event(self) -> str:
+            executed.append("log_event")
+            return "logged"
+
+        @strawberry.mutation
+        def test(self, input: TestInput) -> str:
+            executed.append("test")
+            return "success"
+
+    schema = strawberry.Schema(
+        query=Query,
+        mutation=Mutation,
+        config=StrawberryConfig(auto_camel_case=False),
+    )
+
+    invalid_query = """
+        mutation {
+            log_event
+            test(input: { strict_field: null, flexible_field: "world" })
+        }
+    """
+
+    validation_errors = validate(
+        schema._schema, parse(invalid_query), [MaybeNullValidationRule]
+    )
+    assert len(validation_errors) == 1
+    assert isinstance(validation_errors[0], StrawberryInputCoercionError)
+    assert "Field 'strict_field' of type 'Maybe[str]'" in str(validation_errors[0])
+
+    sync_result = schema.execute_sync(invalid_query)
+    assert executed == []
+    assert sync_result.errors
+    assert len(sync_result.errors) == 1
+    assert sync_result.errors[0].path is None
+    assert isinstance(sync_result.errors[0], StrawberryInputCoercionError)
+    assert "Field 'strict_field' of type 'Maybe[str]'" in str(sync_result.errors[0])
+
+    async_result = await schema.execute(invalid_query)
+    assert executed == []
+    assert async_result.errors
+    assert len(async_result.errors) == 1
+    assert async_result.errors[0].path is None
+    assert isinstance(async_result.errors[0], StrawberryInputCoercionError)
+
+    valid_result = schema.execute_sync("""
+        mutation {
+            test(input: { strict_field: "hello", flexible_field: null })
+        }
+    """)
+    assert not valid_result.errors
+    assert valid_result.data == {"test": "success"}
+
+
+def test_maybe_null_validation_rule_auto_camel_case_false_does_not_conflate_names():
+    """With auto_camel_case=False, snake_case and camelCase fields stay distinct."""
+
+    @strawberry.input
+    class ConflictingInput:
+        first_name: strawberry.Maybe[str]
+        firstName: strawberry.Maybe[str | None]  # noqa: N815
+
+    @strawberry.type
+    class Query:
+        @strawberry.field
+        def update(self, input: ConflictingInput) -> str:
+            return repr(input.firstName)
+
+    schema = strawberry.Schema(
+        query=Query,
+        config=StrawberryConfig(auto_camel_case=False),
+    )
+
+    # firstName allows null; it must not be mistaken for to_camel_case("first_name")
+    valid_result = schema.execute_sync("{ update(input: { firstName: null }) }")
+    assert not valid_result.errors
+    assert valid_result.data == {"update": "Some(None)"}
+
+    # first_name forbids null and must be caught at validation time
+    invalid_query = "{ update(input: { first_name: null }) }"
+    validation_errors = validate(
+        schema._schema, parse(invalid_query), [MaybeNullValidationRule]
+    )
+    assert len(validation_errors) == 1
+    assert "Field 'first_name' of type 'Maybe[str]'" in str(validation_errors[0])
+
+
+def test_maybe_null_validation_rule_custom_name_converter():
+    """Test MaybeNullValidationRule respects custom NameConverter field names."""
+
+    class PrefixNameConverter(NameConverter):
+        def from_field(self, field) -> str:
+            return f"prefix_{field.python_name}"
+
+    @strawberry.input
+    class TestInput:
+        strict_field: strawberry.Maybe[str]
+        flexible_field: strawberry.Maybe[str | None]
+
+    executed: list[str] = []
+
+    @strawberry.type
+    class Query:
+        @strawberry.field
+        def check(self, input: TestInput) -> str:
+            executed.append("check")
+            return "ok"
+
+    schema = strawberry.Schema(
+        query=Query,
+        config=StrawberryConfig(name_converter=PrefixNameConverter()),
+    )
+
+    invalid_query = "{ prefix_check(input: { prefix_strict_field: null }) }"
+    validation_errors = validate(
+        schema._schema, parse(invalid_query), [MaybeNullValidationRule]
+    )
+    assert len(validation_errors) == 1
+    assert "Field 'prefix_strict_field' of type 'Maybe[str]'" in str(
+        validation_errors[0]
+    )
+
+    result = schema.execute_sync(invalid_query)
+    assert executed == []
+    assert result.errors
+    assert len(result.errors) == 1
+    assert result.errors[0].path is None
+
+    valid_result = schema.execute_sync(
+        "{ prefix_check(input: { prefix_flexible_field: null }) }"
+    )
+    assert not valid_result.errors
+    assert valid_result.data == {"prefix_check": "ok"}
+
+
+def test_maybe_null_validation_rule_generic_input_subclass():
+    """Test MaybeNullValidationRule resolves TypeVars on generic input subclasses."""
+    T = TypeVar("T")
+
+    @strawberry.input
+    class GenericBox(Generic[T]):
+        value: strawberry.Maybe[T]
+
+    @strawberry.input
+    class StrSubBox(GenericBox[str]):
+        pass
+
+    @strawberry.input
+    class OptStrSubBox(GenericBox[str | None]):
+        pass
+
+    @strawberry.type
+    class Query:
+        @strawberry.field
+        def check_strict(self, box: StrSubBox) -> str:
+            return repr(box.value)
+
+        @strawberry.field
+        def check_opt(self, box: OptStrSubBox) -> str:
+            return repr(box.value)
+
+    schema = strawberry.Schema(query=Query)
+
+    # Specialized Maybe[str | None] must allow explicit null
+    opt_result = schema.execute_sync("{ checkOpt(box: { value: null }) }")
+    assert not opt_result.errors
+    assert opt_result.data == {"checkOpt": "Some(None)"}
+
+    # Specialized Maybe[str] must reject null with resolved type name 'str'
+    strict_result = schema.execute_sync("{ checkStrict(box: { value: null }) }")
+    assert strict_result.errors
+    assert len(strict_result.errors) == 1
+    assert strict_result.errors[0].path is None
+    assert "Expected value of type 'str', found null" in str(strict_result.errors[0])
+    assert "Field 'value' of type 'Maybe[str]'" in str(strict_result.errors[0])
+
+
+def test_maybe_null_validation_rule_nested_generic_maybe_subclass():
+    """Nested Maybe[Maybe[str]] from generic specialization must still reject null."""
+    T = TypeVar("T")
+
+    @strawberry.input
+    class Box(Generic[T]):
+        value: strawberry.Maybe[T]
+
+    @strawberry.input
+    class Nested(Box[strawberry.Maybe[str]]):
+        pass
+
+    executed: list[str] = []
+
+    @strawberry.type
+    class Query:
+        @strawberry.field
+        def hello(self) -> str:
+            return "world"
+
+    @strawberry.type
+    class Mutation:
+        @strawberry.mutation
+        def first(self) -> str:
+            executed.append("first")
+            return "ok"
+
+        @strawberry.mutation
+        def second(self, box: Nested) -> str:
+            executed.append("second")
+            return repr(box.value)
+
+    schema = strawberry.Schema(query=Query, mutation=Mutation)
+
+    invalid_query = "mutation { first second(box: { value: null }) }"
+    validation_errors = validate(
+        schema._schema, parse(invalid_query), [MaybeNullValidationRule]
+    )
+    assert len(validation_errors) == 1
+    assert isinstance(validation_errors[0], StrawberryInputCoercionError)
+    assert "Expected value of type 'str', found null" in str(validation_errors[0])
+    assert "Field 'value' of type 'Maybe[str]'" in str(validation_errors[0])
+
+    result = schema.execute_sync(invalid_query)
+    assert executed == []
+    assert result.errors
+    assert len(result.errors) == 1
+    assert result.errors[0].path is None
+    assert isinstance(result.errors[0], StrawberryInputCoercionError)
+
+
+def test_maybe_null_validation_rule_variable_default_value_snake_case():
+    """Test MaybeNullValidationRule validates variable default values with auto_camel_case=False."""
+
+    @strawberry.input
+    class TestInput:
+        strict_field: strawberry.Maybe[str]
+
+    executed: list[str] = []
+
+    @strawberry.type
+    class Query:
+        @strawberry.field
+        def check(self, input: TestInput) -> str:
+            executed.append("check")
+            return "ok"
+
+    schema = strawberry.Schema(
+        query=Query,
+        config=StrawberryConfig(auto_camel_case=False),
+    )
+
+    invalid_query = """
+        query($input: TestInput = { strict_field: null }) {
+            check(input: $input)
+        }
+    """
+    validation_errors = validate(
+        schema._schema, parse(invalid_query), [MaybeNullValidationRule]
+    )
+    assert len(validation_errors) == 1
+    assert "Field 'strict_field' of type 'Maybe[str]'" in str(validation_errors[0])
+
+    result = schema.execute_sync(invalid_query)
+    assert executed == []
+    assert result.errors
+    assert len(result.errors) == 1
+    assert result.errors[0].path is None
