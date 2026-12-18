@@ -55,7 +55,7 @@ def test_ignore_exceptions_normalization_and_validation():
         OpenTelemetryExtension(ignore_exceptions=int)  # type: ignore[arg-type]
 
     with pytest.raises(TypeError):
-        OpenTelemetryExtension(ignore_exceptions=[ValueError, int])  # type: ignore[list-item]
+        OpenTelemetryExtension(ignore_exceptions=[ValueError, int])
 
     with pytest.raises(TypeError):
         OpenTelemetryExtension(ignore_exceptions=123)  # type: ignore[arg-type]
