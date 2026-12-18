@@ -862,3 +862,56 @@ async def test_directive_with_custom_info_class() -> NoReturn:
     assert result.errors is None
     assert result.data
     assert result.data["greeting"] == "Hi foo, bar"
+
+
+@pytest.mark.parametrize(
+    ("query", "expected"),
+    [
+        ("{ name @uppercase }", "DUCK"),
+        ("{ ...F } fragment F on Query { name @uppercase }", "DUCK"),
+        ("{ name ...F } fragment F on Query { name @uppercase }", "DUCK"),
+        ("{ ...F name } fragment F on Query { name @uppercase }", "DUCK"),
+        (
+            "{ ... on Query { name } ... on Query { name @uppercase } }",
+            "DUCK",
+        ),
+        (
+            '{ name @uppercase ...F } fragment F on Query { name @append(suffix: "!") }',
+            "DUCK!",
+        ),
+        (
+            (
+                "{ ...F ...G } fragment F on Query { name @uppercase }"
+                ' fragment G on Query { name @append(suffix: "!") }'
+            ),
+            "DUCK!",
+        ),
+        ("{ alias: name ...F } fragment F on Query { alias: name @uppercase }", "DUCK"),
+    ],
+)
+@pytest.mark.parametrize("is_async", [False, True])
+async def test_directives_on_merged_fields(query: str, expected: str, is_async: bool):
+    @strawberry.type
+    class Query:
+        @strawberry.field
+        def name(self) -> str:
+            return "Duck"
+
+    @strawberry.directive(locations=[DirectiveLocation.FIELD])
+    def uppercase(value: DirectiveValue[str]) -> str:
+        return value.upper()
+
+    @strawberry.directive(locations=[DirectiveLocation.FIELD])
+    def append(value: DirectiveValue[str], suffix: str) -> str:
+        return value + suffix
+
+    schema = strawberry.Schema(query=Query, directives=[uppercase, append])
+
+    if is_async:
+        result = await schema.execute(query)
+    else:
+        result = schema.execute_sync(query)
+
+    assert result.errors is None
+    assert result.data is not None
+    assert list(result.data.values()) == [expected]
