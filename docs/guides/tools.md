@@ -63,7 +63,23 @@ type Query {
 
 ### `merge_types`
 
-Merge multiple Strawberry types into one. Example:
+Merge multiple Strawberry types into one.
+
+```python
+def merge_types(
+    name: str,
+    types: tuple[type, ...],
+    *,
+    description: str | None = None,
+    directives: Sequence[object] | None = (),
+    extend: bool = False,
+) -> type: ...
+```
+
+Metadata such as `description`, `directives`, and `extend` is not inherited
+from the source types; pass them explicitly to set them on the merged type.
+
+Example:
 
 <CodeGrid>
 
@@ -84,10 +100,15 @@ class QueryB:
     def perform_b(self) -> str: ...
 
 
-ComboQuery = merge_types("ComboQuery", (QueryB, QueryA))
+ComboQuery = merge_types(
+    "ComboQuery",
+    (QueryB, QueryA),
+    description="Combined root query",
+)
 ```
 
 ```graphql
+"""Combined root query"""
 type ComboQuery {
   performB: String!
   performA: String!
