@@ -772,6 +772,9 @@ Pass `allowed_origins` to let browser pages on other origins open WebSocket
 connections. See
 [Restricting WebSocket origins](/docs/general/subscriptions#restricting-websocket-origins).
 
+Pass `multipart_uploads_enabled=True` to enable multipart file uploads over
+HTTP. See [File Upload](/docs/guides/file-upload).
+
 ### ChannelsConsumer
 
 Strawberries extended
