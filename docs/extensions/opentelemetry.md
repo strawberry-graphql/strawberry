@@ -91,9 +91,9 @@ ArgFilter = Callable[[Dict[str, Any], GraphQLResolveInfo], Dict[str, Any]]
 
 An exception class, an iterable of exception classes, or a predicate
 (`Callable[[BaseException], bool]`) whose matching exceptions should close the
-resolver span without recording an exception event or setting the span status
-to `ERROR` (for example, expected `StrawberryGraphQLError` permission denials).
-The exception itself still propagates to GraphQL error formatting.
+resolver span without recording an exception event or setting the span status to
+`ERROR` (for example, expected `StrawberryGraphQLError` permission denials). The
+exception itself still propagates to GraphQL error formatting.
 
 ## More examples:
 
