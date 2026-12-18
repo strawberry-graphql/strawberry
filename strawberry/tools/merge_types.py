@@ -1,12 +1,20 @@
 import warnings
 from collections import Counter
+from collections.abc import Sequence
 from itertools import chain
 
 import strawberry
 from strawberry.types.base import has_object_definition
 
 
-def merge_types(name: str, types: tuple[type, ...]) -> type:
+def merge_types(
+    name: str,
+    types: tuple[type, ...],
+    *,
+    description: str | None = None,
+    directives: Sequence[object] | None = (),
+    extend: bool = False,
+) -> type:
     """Merge multiple Strawberry types into one.
 
     For example, given two queries `A` and `B`, one can merge them into a
@@ -18,6 +26,16 @@ def merge_types(name: str, types: tuple[type, ...]) -> type:
 
         class SuperQuery(B, A):
             ...
+
+    Metadata such as `description`, `directives`, and `extend` is not inherited
+    from the source types and can be provided explicitly for the merged type.
+
+    Args:
+        name: The GraphQL name of the merged type.
+        types: The Strawberry types to merge.
+        description: The GraphQL description of the merged type.
+        directives: The directives to attach to the merged type.
+        extend: Whether the merged type is an extension.
     """
     if not types:
         raise ValueError("Can't merge types if none are supplied")
@@ -32,7 +50,12 @@ def merge_types(name: str, types: tuple[type, ...]) -> type:
             "{} has overridden fields: {}".format(name, ", ".join(dupes)), stacklevel=2
         )
 
-    return strawberry.type(type(name, types, {}))
+    return strawberry.type(
+        type(name, types, {}),
+        description=description,
+        directives=directives,
+        extend=extend,
+    )
 
 
 __all__ = ["merge_types"]

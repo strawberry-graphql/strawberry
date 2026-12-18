@@ -4,7 +4,9 @@ import pytest
 
 import strawberry
 from strawberry.exceptions import ConflictingInheritedFieldsError
+from strawberry.schema_directive import Location
 from strawberry.tools import merge_types
+from strawberry.types.base import get_object_definition
 
 
 @strawberry.type
@@ -115,3 +117,132 @@ def test_fields_with_different_permission_classes_conflict():
         pytest.raises(ConflictingInheritedFieldsError, match="Field `secret`"),
     ):
         merge_types("Merged", (Public, Restricted))
+
+
+def test_description():
+    """It should attach an explicit description to the merged type"""
+    ComboQuery = merge_types(
+        "SuperSchema",
+        (ComplexGreeter, Person),
+        description="Combined root query",
+    )
+    definition = get_object_definition(ComboQuery, strict=True)
+    assert definition.description == "Combined root query"
+
+    schema = strawberry.Schema(query=ComboQuery)
+    sdl = '''
+        schema {
+          query: SuperSchema
+        }
+
+        """Combined root query"""
+        type SuperSchema {
+          hi(name: String! = "world"): String!
+          bye(name: String! = "world"): String!
+          name: String!
+          age: Int!
+        }
+    '''
+    assert dedent(sdl).strip() == str(schema)
+
+
+def test_directives():
+    """It should attach explicit schema directives to the merged type"""
+
+    @strawberry.schema_directive(locations=[Location.OBJECT])
+    class Tag:
+        name: str
+
+    tag = Tag(name="public")
+    ComboQuery = merge_types(
+        "SuperSchema",
+        (SimpleGreeter, Person),
+        directives=[tag],
+    )
+    definition = get_object_definition(ComboQuery, strict=True)
+    assert list(definition.directives) == [tag]
+
+    schema = strawberry.Schema(query=ComboQuery)
+    sdl = """
+        directive @tag(name: String!) on OBJECT
+
+        schema {
+          query: SuperSchema
+        }
+
+        type SuperSchema @tag(name: "public") {
+          hi: String!
+          name: String!
+          age: Int!
+        }
+    """
+    assert dedent(sdl).strip() == str(schema)
+
+
+def test_extend_and_combined_metadata():
+    """It should support description, directives, and extend together"""
+
+    @strawberry.schema_directive(locations=[Location.OBJECT], repeatable=True)
+    class Tag:
+        name: str
+
+    tags = [Tag(name="a"), Tag(name="b")]
+    ComboQuery = merge_types(
+        "SuperSchema",
+        (SimpleGreeter, Person),
+        description="Extended query",
+        directives=tags,
+        extend=True,
+    )
+    definition = get_object_definition(ComboQuery, strict=True)
+    assert definition.description == "Extended query"
+    assert list(definition.directives) == tags
+    assert definition.extend is True
+
+    schema = strawberry.Schema(query=ComboQuery)
+    sdl = '''
+        directive @tag(name: String!) repeatable on OBJECT
+
+        schema {
+          query: SuperSchema
+        }
+
+        """Extended query"""
+        extend type SuperSchema @tag(name: "a") @tag(name: "b") {
+          hi: String!
+          name: String!
+          age: Int!
+        }
+    '''
+    assert dedent(sdl).strip() == str(schema)
+
+
+def test_directives_none():
+    """It should accept directives=None consistently with strawberry.type"""
+    ComboQuery = merge_types("SuperSchema", (SimpleGreeter, Person), directives=None)
+    definition = get_object_definition(ComboQuery, strict=True)
+    assert definition.directives is None
+    schema = strawberry.Schema(query=ComboQuery)
+    assert "type SuperSchema" in str(schema)
+
+
+def test_defaults_do_not_inherit_source_metadata():
+    """Omitting metadata keeps existing behavior without copying source metadata"""
+
+    @strawberry.schema_directive(locations=[Location.OBJECT])
+    class Tag:
+        name: str
+
+    @strawberry.type(description="Source A", directives=[Tag(name="a")])
+    class QueryA:
+        a: str
+
+    @strawberry.type(description="Source B", directives=[Tag(name="b")], extend=True)
+    class QueryB:
+        b: int
+
+    ComboQuery = merge_types("ComboQuery", (QueryA, QueryB))
+    definition = get_object_definition(ComboQuery, strict=True)
+    assert definition.description is None
+    assert list(definition.directives) == []
+    assert definition.extend is False
