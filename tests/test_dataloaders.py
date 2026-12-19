@@ -1201,3 +1201,95 @@ async def test_prime_replaces_cancelled_cached_future_after_dispatch():
     assert first.cancelled()
     assert await loader.load(1) == 10
     assert calls == [[1, 2]]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("force", [False, True])
+async def test_prime_matches_pending_load_with_cache_key_fn(force: bool):
+    calls: list[list[str]] = []
+
+    async def load(keys: list[str]) -> list[str]:
+        calls.append(keys)
+        return [f"loaded:{key}" for key in keys]
+
+    loader = DataLoader(load_fn=load, cache_key_fn=str.lower)
+    pending = loader.load("Alice")
+    other = loader.load("Bob")
+
+    loader.prime("alice", "primed-alice", force=force)
+
+    assert await pending == "primed-alice"
+    assert await other == "loaded:Bob"
+    assert await loader.load("alice") == "primed-alice"
+    assert await loader.load("ALICE") == "primed-alice"
+    assert calls == [["Bob"]]
+
+
+@pytest.mark.asyncio
+async def test_prime_many_unhashable_pending_key_with_cache_key_fn():
+    from collections.abc import Sequence
+
+    calls: list[list[Sequence[int]]] = []
+
+    async def load(keys: list[Sequence[int]]) -> list[str]:
+        calls.append(keys)
+        return [f"loaded:{','.join(str(k) for k in key)}" for key in keys]
+
+    loader: DataLoader[Sequence[int], str] = DataLoader(
+        load_fn=load,
+        cache_key_fn=lambda key: ",".join(str(k) for k in key),
+    )
+
+    pending = loader.load([1, 2])
+    other = loader.load([3, 4])
+    loader.prime((1, 2), "primed-1-2")
+    loader.prime_many({})
+
+    assert await pending == "primed-1-2"
+    assert await other == "loaded:3,4"
+    assert calls == [[[3, 4]]]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("force", [False, True])
+async def test_prime_many_duplicate_cache_keys_match_cache_precedence(force: bool):
+    calls: list[list[str]] = []
+
+    async def load(keys: list[str]) -> list[str]:
+        calls.append(keys)
+        return keys
+
+    loader = DataLoader(load_fn=load, cache_key_fn=str.lower)
+    pending = loader.load("Alice")
+
+    loader.prime_many({"alice": "first", "ALICE": "second"}, force=force)
+
+    expected = "second" if force else "first"
+    assert await pending == expected
+    assert await loader.load("alice") == expected
+    assert await loader.load("ALICE") == expected
+    assert calls == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("force", [False, True])
+async def test_prime_matches_pending_user_class_with_cache_key_fn(force: bool):
+    class Key:
+        def __init__(self, key_id: int, label: str):
+            self.id = key_id
+            self.label = label
+
+    calls: list[list[Key]] = []
+
+    async def load(keys: list[Key]) -> list[str]:
+        calls.append(keys)
+        return [f"loaded:{key.label}" for key in keys]
+
+    loader = DataLoader(load_fn=load, cache_key_fn=lambda key: key.id)
+    pending = loader.load(Key(1, "a"))
+
+    loader.prime(Key(1, "b"), "primed", force=force)
+
+    assert await pending == "primed"
+    assert await loader.load(Key(1, "c")) == "primed"
+    assert calls == []

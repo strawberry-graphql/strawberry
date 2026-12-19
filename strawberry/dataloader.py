@@ -350,13 +350,27 @@ class DataLoader(Generic[K, T]):
         # For keys that are pending on the current batch, but the
         # batch hasn't started fetching yet: Remove it from the
         # batch and set to the specified value
-        if self.batch is not None and not self.batch.dispatched:
+        if self.batch is not None and not self.batch.dispatched and data:
             batch_updated = False
-            for task in self.batch.tasks:
-                if task.key in data:
-                    batch_updated = True
-                    if not task.future.done():
-                        task.future.set_result(data[task.key])
+            if self.cache and isinstance(self.cache_map, DefaultCache):
+                cache_key_fn = self.cache_map.cache_key_fn
+                primed: dict[Hashable, T] = {}
+                for key, value in data.items():
+                    cache_key = cache_key_fn(key)
+                    if force or cache_key not in primed:
+                        primed[cache_key] = value
+                for task in self.batch.tasks:
+                    cache_key = cache_key_fn(task.key)
+                    if cache_key in primed:
+                        batch_updated = True
+                        if not task.future.done():
+                            task.future.set_result(primed[cache_key])
+            else:
+                for task in self.batch.tasks:
+                    if task.key in data:
+                        batch_updated = True
+                        if not task.future.done():
+                            task.future.set_result(data[task.key])
             if batch_updated:
                 self.batch._remove_done_tasks()
 
