@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import inspect
 from typing import TYPE_CHECKING, Any, NamedTuple
 from weakref import WeakKeyDictionary
 
@@ -12,6 +13,7 @@ from graphql.execution.values import get_variable_values
 
 from strawberry.execution import optimized_is_awaitable
 from strawberry.extensions import SchemaExtension
+from strawberry.schema._graphql_core import GraphQLIncrementalExecutionResults
 from strawberry.types.arguments import convert_arguments
 from strawberry.types.base import StrawberryContainer, has_object_definition
 from strawberry.types.execution import ExecutionResult
@@ -62,6 +64,8 @@ class DirectivesExtension(SchemaExtension):
         ) = None
 
     async def on_execute(self) -> AsyncIterator[None]:
+        self._subscription_post_directives = None
+
         operation = _get_current_operation(self.execution_context)
         if operation is None or not operation.directives:
             yield
@@ -79,6 +83,12 @@ class DirectivesExtension(SchemaExtension):
             yield
             return
 
+        for directive in pre_directives:
+            strawberry_directive, arguments = process_operation_directive(
+                directive, None, self.execution_context, operation, variable_values
+            )
+            await await_maybe(strawberry_directive.resolver(**arguments))
+
         if post_directives and operation.operation.value == "subscription":
             self._subscription_post_directives = (
                 operation,
@@ -86,22 +96,21 @@ class DirectivesExtension(SchemaExtension):
                 variable_values,
             )
 
-        for directive in pre_directives:
-            strawberry_directive, arguments = process_operation_directive(
-                directive, None, self.execution_context, operation, variable_values
-            )
-            await await_maybe(strawberry_directive.resolver(**arguments))
-
         yield
 
         if post_directives and self._subscription_post_directives is None:
             result = self.execution_context.result
+            target = (
+                result.initial_result
+                if isinstance(result, GraphQLIncrementalExecutionResults)
+                else result
+            )
             if (
-                result is not None
-                and hasattr(result, "data")
-                and result.data is not None
+                target is not None
+                and hasattr(target, "data")
+                and target.data is not None
             ):
-                value = result.data
+                value = target.data
                 for directive in post_directives:
                     strawberry_directive, arguments = process_operation_directive(
                         directive,
@@ -113,7 +122,7 @@ class DirectivesExtension(SchemaExtension):
                     value = await await_maybe(
                         strawberry_directive.resolver(**arguments)
                     )
-                result.data = value
+                target.data = value
 
     async def on_stream_result(
         self, result: StreamExecutionResult
@@ -184,7 +193,7 @@ class DirectivesExtensionSync(SchemaExtension):
             strawberry_directive, arguments = process_operation_directive(
                 directive, None, self.execution_context, operation, variable_values
             )
-            strawberry_directive.resolver(**arguments)
+            _ensure_sync_result(strawberry_directive.resolver(**arguments))
 
         yield
 
@@ -204,7 +213,9 @@ class DirectivesExtensionSync(SchemaExtension):
                         operation,
                         variable_values,
                     )
-                    value = strawberry_directive.resolver(**arguments)
+                    value = _ensure_sync_result(
+                        strawberry_directive.resolver(**arguments)
+                    )
                 result.data = value
 
     def resolve(
@@ -226,6 +237,14 @@ class DirectivesExtensionSync(SchemaExtension):
             value = strawberry_directive.resolver(**arguments)
 
         return value
+
+
+def _ensure_sync_result(result: Any) -> Any:
+    if optimized_is_awaitable(result):
+        if inspect.iscoroutine(result):
+            result.close()
+        raise RuntimeError("GraphQL execution failed to complete synchronously.")
+    return result
 
 
 def _get_current_operation(

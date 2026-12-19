@@ -9,6 +9,8 @@ import strawberry
 from strawberry import Info
 from strawberry.directive import DirectiveLocation, DirectiveValue
 from strawberry.extensions import SchemaExtension
+from strawberry.extensions.directives import DirectivesExtension
+from strawberry.schema._graphql_core import InitialIncrementalExecutionResult
 from strawberry.schema.config import StrawberryConfig
 from strawberry.types import ExecutionResult
 from strawberry.types.base import get_object_definition
@@ -1002,7 +1004,9 @@ def test_runs_directives_on_multiple_operations():
 def test_runs_directives_on_mutation():
     @strawberry.type
     class Query:
-        ok: bool = True
+        @strawberry.field
+        def ok(self) -> bool:
+            return True
 
     @strawberry.type
     class Mutation:
@@ -1037,7 +1041,9 @@ def test_runs_directives_on_mutation():
 async def test_runs_directives_on_subscription():
     @strawberry.type
     class Query:
-        ok: bool = True
+        @strawberry.field
+        def ok(self) -> bool:
+            return True
 
     @strawberry.type
     class Subscription:
@@ -1143,7 +1149,9 @@ def test_operation_directive_invalid_variables_returns_graphql_error():
 
     @strawberry.type
     class Query:
-        ok: bool = True
+        @strawberry.field
+        def ok(self) -> bool:
+            return True
 
     @strawberry.directive(locations=[DirectiveLocation.QUERY])
     def require_lang(lang: str) -> None:
@@ -1160,3 +1168,137 @@ def test_operation_directive_invalid_variables_returns_graphql_error():
     assert called is False
     assert result.errors is not None
     assert result.data is None
+
+
+def test_operation_directive_async_pre_rejected_in_execute_sync():
+    field_called = False
+
+    @strawberry.type
+    class Query:
+        @strawberry.field
+        def ok(self) -> bool:
+            nonlocal field_called
+            field_called = True
+            return True
+
+    @strawberry.directive(locations=[DirectiveLocation.QUERY])
+    async def check_auth() -> None:
+        raise ValueError("should not run")
+
+    schema = strawberry.Schema(query=Query, directives=[check_auth])
+
+    result = schema.execute_sync("query @checkAuth { ok }")
+
+    assert field_called is False
+    assert result.data is None
+    assert result.errors is not None
+    assert len(result.errors) == 1
+    assert (
+        "GraphQL execution failed to complete synchronously."
+        in result.errors[0].message
+    )
+
+
+def test_operation_directive_async_post_rejected_in_execute_sync():
+    @strawberry.type
+    class Query:
+        @strawberry.field
+        def ok(self) -> bool:
+            return True
+
+    @strawberry.directive(locations=[DirectiveLocation.QUERY])
+    async def transform(value: DirectiveValue[Any]) -> Any:
+        return {**value, "extra": True}
+
+    schema = strawberry.Schema(query=Query, directives=[transform])
+
+    result = schema.execute_sync("query @transform { ok }")
+
+    assert result.data is None
+    assert result.errors is not None
+    assert len(result.errors) == 1
+    assert (
+        "GraphQL execution failed to complete synchronously."
+        in result.errors[0].message
+    )
+
+
+async def test_operation_directive_reused_extension_clears_subscription_state():
+    @strawberry.type
+    class Query:
+        @strawberry.field
+        def hello(self) -> str:
+            return "world"
+
+    @strawberry.type
+    class Subscription:
+        @strawberry.subscription
+        async def tick(self) -> AsyncGenerator[int, None]:
+            yield 1
+
+    @strawberry.directive(locations=[DirectiveLocation.SUBSCRIPTION])
+    def tag_sub(value: DirectiveValue[Any]) -> Any:
+        return {**value, "from_sub": True}
+
+    @strawberry.directive(locations=[DirectiveLocation.QUERY])
+    def tag_query(value: DirectiveValue[Any]) -> Any:
+        return {**value, "from_query": True}
+
+    shared_extension = DirectivesExtension()
+    schema = strawberry.Schema(
+        query=Query,
+        subscription=Subscription,
+        directives=[tag_sub, tag_query],
+        extensions=[shared_extension],
+    )
+
+    sub_stream = await schema.subscribe("subscription @tagSub { tick }")
+    assert not isinstance(sub_stream, ExecutionResult)
+    sub_results = [r async for r in sub_stream]
+    assert sub_results[0].data == {"tick": 1, "from_sub": True}
+
+    query_result = await schema.execute("query @tagQuery { hello }")
+    assert query_result.errors is None
+    assert query_result.data == {"hello": "world", "from_query": True}
+
+    plain_sub_stream = await schema.subscribe("subscription { tick }")
+    assert not isinstance(plain_sub_stream, ExecutionResult)
+    plain_sub_results = [r async for r in plain_sub_stream]
+    assert plain_sub_results[0].data == {"tick": 1}
+
+
+async def test_operation_directive_post_execution_incremental_initial_result():
+    @strawberry.type
+    class Query:
+        @strawberry.field
+        def hello(self) -> str:
+            return "world"
+
+        @strawberry.field
+        async def deferred(self) -> str:
+            return "later"
+
+    @strawberry.directive(locations=[DirectiveLocation.QUERY])
+    def tag(value: DirectiveValue[Any]) -> Any:
+        return {**value, "tagged": True}
+
+    schema = strawberry.Schema(
+        query=Query,
+        directives=[tag],
+        config=StrawberryConfig(enable_experimental_incremental_execution=True),
+    )
+
+    results = await schema.stream(
+        """
+        query @tag {
+            hello
+            ... @defer {
+                deferred
+            }
+        }
+        """
+    )
+    frames = [frame async for frame in results]
+    assert len(frames) >= 2
+    assert isinstance(frames[0], InitialIncrementalExecutionResult)
+    assert frames[0].data == {"hello": "world", "tagged": True}
