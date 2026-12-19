@@ -3,6 +3,7 @@ from __future__ import annotations
 import abc
 import asyncio
 import contextlib
+import re
 from collections.abc import AsyncGenerator, Callable, Iterable, Mapping
 from typing import TYPE_CHECKING, Any, ClassVar
 
@@ -24,8 +25,19 @@ MultipartDataStream = Callable[[], AsyncGenerator[object, None]]
 MultipartTextStream = Callable[[], AsyncGenerator[str, None]]
 
 
+_MIME_TOKEN = re.compile(r"[!#$%&'*+.^_`|~0-9A-Za-z-]+")
+
+
+def _quote_mime_parameter(value: str) -> str:
+    if _MIME_TOKEN.fullmatch(value):
+        return value
+    escaped = value.replace("\\", "\\\\").replace('"', '\\"')
+    return f'"{escaped}"'
+
+
 def _multipart_subscription_content_type(separator: str) -> str:
-    return f"multipart/mixed;boundary={separator};subscriptionSpec=1.0,application/json"
+    boundary = _quote_mime_parameter(separator)
+    return f"multipart/mixed;boundary={boundary};subscriptionSpec=1.0,application/json"
 
 
 MULTIPART_SUBSCRIPTION_CONTENT_TYPE = _multipart_subscription_content_type(
@@ -133,6 +145,14 @@ def _split_accept_header(accept: str) -> list[str]:
     return parts
 
 
+def _is_rejected_media_range(params: dict[str, str]) -> bool:
+    """Whether the media range declares `q=0`, meaning the client refuses it."""
+    try:
+        return float(params.get("q", "1").strip("'\"")) == 0
+    except ValueError:
+        return False
+
+
 class MultipartSubscriptionTransport(MultipartTransport, HTTPStreamTransport):
     protocol: ClassVar[GraphQLRequestProtocol] = "multipart-subscription"
     batching_error: ClassVar[str] = (
@@ -161,11 +181,15 @@ class MultipartSubscriptionTransport(MultipartTransport, HTTPStreamTransport):
         )
 
     def accepts(self, accept: str) -> bool:
-        return any(
-            self.accepts_content_type(*parse_content_type(media_range))
-            for part in _split_accept_header(accept)
-            if (media_range := part.strip())
-        )
+        for part in _split_accept_header(accept):
+            if not (media_range := part.strip()):
+                continue
+            content_type, params = parse_content_type(media_range)
+            if _is_rejected_media_range(params):
+                continue
+            if self.accepts_content_type(content_type, params):
+                return True
+        return False
 
     def allowed_operation_types(
         self, allowed_operation_types: set[OperationType]
