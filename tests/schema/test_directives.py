@@ -1,4 +1,5 @@
 import textwrap
+from collections.abc import AsyncGenerator
 from enum import Enum
 from typing import Any, NoReturn
 
@@ -8,7 +9,10 @@ import strawberry
 from strawberry import Info
 from strawberry.directive import DirectiveLocation, DirectiveValue
 from strawberry.extensions import SchemaExtension
+from strawberry.extensions.directives import DirectivesExtension
+from strawberry.schema._graphql_core import InitialIncrementalExecutionResult
 from strawberry.schema.config import StrawberryConfig
+from strawberry.types import ExecutionResult
 from strawberry.types.base import get_object_definition
 from strawberry.utils.await_maybe import await_maybe
 
@@ -862,3 +866,439 @@ async def test_directive_with_custom_info_class() -> NoReturn:
     assert result.errors is None
     assert result.data
     assert result.data["greeting"] == "Hi foo, bar"
+
+
+def test_runs_directives_on_query_sync():
+    @strawberry.type
+    class Query:
+        @strawberry.field
+        def person(self) -> str:
+            return "Bryce"
+
+    @strawberry.directive(locations=[DirectiveLocation.QUERY])
+    def double_values(value: DirectiveValue[dict[str, Any]]) -> dict[str, Any]:
+        return {k: v + v for k, v in value.items()}
+
+    schema = strawberry.Schema(query=Query, directives=[double_values])
+
+    result = schema.execute_sync("query @doubleValues { person }")
+
+    assert result.errors is None
+    assert result.data == {"person": "BryceBryce"}
+
+
+@pytest.mark.asyncio
+async def test_runs_directives_on_query_async():
+    called = False
+
+    @strawberry.type
+    class Query:
+        @strawberry.field
+        def person(self) -> str:
+            return "Bryce"
+
+    @strawberry.directive(locations=[DirectiveLocation.QUERY])
+    async def my_directive(value: DirectiveValue[dict[str, Any]]) -> dict[str, Any]:
+        nonlocal called
+        called = True
+        return {k: v.upper() for k, v in value.items()}
+
+    schema = strawberry.Schema(query=Query, directives=[my_directive])
+
+    result = await schema.execute("query @myDirective { person }")
+
+    assert result.errors is None
+    assert called is True
+    assert result.data == {"person": "BRYCE"}
+
+
+def test_runs_operation_directive_with_info_context_sync():
+    @strawberry.type
+    class Query:
+        @strawberry.field
+        def greeting(self, info: Info) -> str:
+            lang = info.context.get("lang", "en")
+            return "Hallo" if lang == "de" else "Hello"
+
+    @strawberry.directive(locations=[DirectiveLocation.QUERY])
+    def locale(info: Info, lang: str) -> None:
+        info.context["lang"] = lang
+
+    schema = strawberry.Schema(query=Query, directives=[locale])
+
+    result = schema.execute_sync(
+        'query @locale(lang: "de") { greeting }',
+        context_value={},
+    )
+
+    assert result.errors is None
+    assert result.data == {"greeting": "Hallo"}
+
+
+@pytest.mark.asyncio
+async def test_runs_operation_directive_with_custom_info_async():
+    class CustomInfo(Info):
+        tag: str = "custom"
+
+    @strawberry.type
+    class Query:
+        @strawberry.field
+        def greeting(self, info: CustomInfo) -> str:
+            return f"{info.context['lang']}:{info.context['tag']}"
+
+    @strawberry.directive(locations=[DirectiveLocation.QUERY])
+    async def locale(info: CustomInfo, lang: str) -> None:
+        assert isinstance(info, CustomInfo)
+        assert info.operation.operation.value == "query"
+        assert info.schema is schema
+        info.context["lang"] = lang
+        info.context["tag"] = info.tag
+
+    schema = strawberry.Schema(
+        query=Query,
+        directives=[locale],
+        config=StrawberryConfig(info_class=CustomInfo),
+    )
+
+    result = await schema.execute(
+        'query @locale(lang: "fr") { greeting }',
+        context_value={},
+    )
+
+    assert result.errors is None
+    assert result.data == {"greeting": "fr:custom"}
+
+
+def test_runs_directives_on_multiple_operations():
+    @strawberry.type
+    class Query:
+        @strawberry.field
+        def person(self) -> str:
+            return "Bryce"
+
+    @strawberry.directive(locations=[DirectiveLocation.QUERY])
+    def shout(value: DirectiveValue[dict[str, Any]]) -> dict[str, Any]:
+        return {k: v.upper() for k, v in value.items()}
+
+    schema = strawberry.Schema(query=Query, directives=[shout])
+
+    query = """
+    query GetPerson {
+        person
+    }
+
+    query GetPersonLoud @shout {
+        name: person
+    }
+    """
+
+    plain = schema.execute_sync(query, operation_name="GetPerson")
+    assert plain.errors is None
+    assert plain.data == {"person": "Bryce"}
+
+    loud = schema.execute_sync(query, operation_name="GetPersonLoud")
+    assert loud.errors is None
+    assert loud.data == {"name": "BRYCE"}
+
+
+def test_runs_directives_on_mutation():
+    @strawberry.type
+    class Query:
+        @strawberry.field
+        def ok(self) -> bool:
+            return True
+
+    @strawberry.type
+    class Mutation:
+        @strawberry.mutation
+        def echo(self, info: Info) -> str:
+            return info.context.get("prefix", "") + "done"
+
+    @strawberry.directive(locations=[DirectiveLocation.MUTATION])
+    def with_prefix(info: Info, prefix: str) -> None:
+        info.context["prefix"] = prefix
+
+    @strawberry.directive(locations=[DirectiveLocation.MUTATION])
+    def wrap(value: DirectiveValue[dict[str, Any]]) -> dict[str, Any]:
+        return {k: f"[{v}]" for k, v in value.items()}
+
+    schema = strawberry.Schema(
+        query=Query,
+        mutation=Mutation,
+        directives=[with_prefix, wrap],
+    )
+
+    result = schema.execute_sync(
+        'mutation @withPrefix(prefix: "mut:") @wrap { echo }',
+        context_value={},
+    )
+
+    assert result.errors is None
+    assert result.data == {"echo": "[mut:done]"}
+
+
+@pytest.mark.asyncio
+async def test_runs_directives_on_subscription():
+    @strawberry.type
+    class Query:
+        @strawberry.field
+        def ok(self) -> bool:
+            return True
+
+    @strawberry.type
+    class Subscription:
+        @strawberry.subscription
+        async def greet(self, info: Info) -> AsyncGenerator[str, None]:
+            yield f"hi {info.context['who']}"
+            yield f"bye {info.context['who']}"
+
+    @strawberry.directive(locations=[DirectiveLocation.SUBSCRIPTION])
+    async def set_who(info: Info, who: str) -> None:
+        info.context["who"] = who
+
+    @strawberry.directive(locations=[DirectiveLocation.SUBSCRIPTION])
+    def shout(value: DirectiveValue[dict[str, Any]]) -> dict[str, Any]:
+        return {k: v.upper() for k, v in value.items()}
+
+    schema = strawberry.Schema(
+        query=Query,
+        subscription=Subscription,
+        directives=[set_who, shout],
+    )
+
+    sub = await schema.subscribe(
+        'subscription @setWho(who: "world") @shout { greet }',
+        context_value={},
+    )
+    assert not isinstance(sub, ExecutionResult)
+    results = [result async for result in sub]
+    assert len(results) == 2
+    assert results[0].errors is None
+    assert results[0].data == {"greet": "HI WORLD"}
+    assert results[1].errors is None
+    assert results[1].data == {"greet": "BYE WORLD"}
+
+
+def test_operation_directive_error_prevents_execution():
+    resolver_called = False
+
+    @strawberry.type
+    class Query:
+        @strawberry.field
+        def greeting(self) -> str:
+            nonlocal resolver_called
+            resolver_called = True
+            return "Hello"
+
+    @strawberry.directive(locations=[DirectiveLocation.QUERY])
+    def validate_lang(lang: str) -> None:
+        if lang not in {"en", "de"}:
+            raise ValueError(f"Unsupported language: {lang}")
+
+    schema = strawberry.Schema(query=Query, directives=[validate_lang])
+
+    result = schema.execute_sync('query @validateLang(lang: "xx") { greeting }')
+
+    assert resolver_called is False
+    assert result.data is None
+    assert result.errors is not None
+    assert result.errors[0].message == "Unsupported language: xx"
+
+
+def test_operation_directive_with_variables_defaults_and_input():
+    @strawberry.input
+    class LocaleInput:
+        lang: str
+        region: str = "US"
+
+    @strawberry.type
+    class Query:
+        @strawberry.field
+        def current_locale(self, info: Info) -> str:
+            loc: LocaleInput = info.context["locale"]
+            return f"{loc.lang}-{loc.region}"
+
+    @strawberry.directive(locations=[DirectiveLocation.QUERY])
+    def set_locale(info: Info, locale: LocaleInput) -> None:
+        assert isinstance(locale, LocaleInput)
+        info.context["locale"] = locale
+
+    schema = strawberry.Schema(query=Query, directives=[set_locale])
+
+    query = """
+    query($loc: LocaleInput = { lang: "en", region: "GB" }) @setLocale(locale: $loc) {
+        currentLocale
+    }
+    """
+
+    default_result = schema.execute_sync(query, variable_values={}, context_value={})
+    assert default_result.errors is None
+    assert default_result.data == {"currentLocale": "en-GB"}
+
+    custom_result = schema.execute_sync(
+        query,
+        variable_values={"loc": {"lang": "ja", "region": "JP"}},
+        context_value={},
+    )
+    assert custom_result.errors is None
+    assert custom_result.data == {"currentLocale": "ja-JP"}
+
+
+def test_operation_directive_invalid_variables_returns_graphql_error():
+    called = False
+
+    @strawberry.type
+    class Query:
+        @strawberry.field
+        def ok(self) -> bool:
+            return True
+
+    @strawberry.directive(locations=[DirectiveLocation.QUERY])
+    def require_lang(lang: str) -> None:
+        nonlocal called
+        called = True
+
+    schema = strawberry.Schema(query=Query, directives=[require_lang])
+
+    result = schema.execute_sync(
+        "query($lang: String!) @requireLang(lang: $lang) { ok }",
+        variable_values={},
+    )
+
+    assert called is False
+    assert result.errors is not None
+    assert result.data is None
+
+
+def test_operation_directive_async_pre_rejected_in_execute_sync():
+    field_called = False
+
+    @strawberry.type
+    class Query:
+        @strawberry.field
+        def ok(self) -> bool:
+            nonlocal field_called
+            field_called = True
+            return True
+
+    @strawberry.directive(locations=[DirectiveLocation.QUERY])
+    async def check_auth() -> None:
+        raise ValueError("should not run")
+
+    schema = strawberry.Schema(query=Query, directives=[check_auth])
+
+    result = schema.execute_sync("query @checkAuth { ok }")
+
+    assert field_called is False
+    assert result.data is None
+    assert result.errors is not None
+    assert len(result.errors) == 1
+    assert (
+        "GraphQL execution failed to complete synchronously."
+        in result.errors[0].message
+    )
+
+
+def test_operation_directive_async_post_rejected_in_execute_sync():
+    @strawberry.type
+    class Query:
+        @strawberry.field
+        def ok(self) -> bool:
+            return True
+
+    @strawberry.directive(locations=[DirectiveLocation.QUERY])
+    async def transform(value: DirectiveValue[Any]) -> Any:
+        return {**value, "extra": True}
+
+    schema = strawberry.Schema(query=Query, directives=[transform])
+
+    result = schema.execute_sync("query @transform { ok }")
+
+    assert result.data is None
+    assert result.errors is not None
+    assert len(result.errors) == 1
+    assert (
+        "GraphQL execution failed to complete synchronously."
+        in result.errors[0].message
+    )
+
+
+async def test_operation_directive_reused_extension_clears_subscription_state():
+    @strawberry.type
+    class Query:
+        @strawberry.field
+        def hello(self) -> str:
+            return "world"
+
+    @strawberry.type
+    class Subscription:
+        @strawberry.subscription
+        async def tick(self) -> AsyncGenerator[int, None]:
+            yield 1
+
+    @strawberry.directive(locations=[DirectiveLocation.SUBSCRIPTION])
+    def tag_sub(value: DirectiveValue[Any]) -> Any:
+        return {**value, "from_sub": True}
+
+    @strawberry.directive(locations=[DirectiveLocation.QUERY])
+    def tag_query(value: DirectiveValue[Any]) -> Any:
+        return {**value, "from_query": True}
+
+    shared_extension = DirectivesExtension()
+    schema = strawberry.Schema(
+        query=Query,
+        subscription=Subscription,
+        directives=[tag_sub, tag_query],
+        extensions=[shared_extension],
+    )
+
+    sub_stream = await schema.subscribe("subscription @tagSub { tick }")
+    assert not isinstance(sub_stream, ExecutionResult)
+    sub_results = [r async for r in sub_stream]
+    assert sub_results[0].data == {"tick": 1, "from_sub": True}
+
+    query_result = await schema.execute("query @tagQuery { hello }")
+    assert query_result.errors is None
+    assert query_result.data == {"hello": "world", "from_query": True}
+
+    plain_sub_stream = await schema.subscribe("subscription { tick }")
+    assert not isinstance(plain_sub_stream, ExecutionResult)
+    plain_sub_results = [r async for r in plain_sub_stream]
+    assert plain_sub_results[0].data == {"tick": 1}
+
+
+async def test_operation_directive_post_execution_incremental_initial_result():
+    @strawberry.type
+    class Query:
+        @strawberry.field
+        def hello(self) -> str:
+            return "world"
+
+        @strawberry.field
+        async def deferred(self) -> str:
+            return "later"
+
+    @strawberry.directive(locations=[DirectiveLocation.QUERY])
+    def tag(value: DirectiveValue[Any]) -> Any:
+        return {**value, "tagged": True}
+
+    schema = strawberry.Schema(
+        query=Query,
+        directives=[tag],
+        config=StrawberryConfig(enable_experimental_incremental_execution=True),
+    )
+
+    results = await schema.stream(
+        """
+        query @tag {
+            hello
+            ... @defer {
+                deferred
+            }
+        }
+        """
+    )
+    frames = [frame async for frame in results]
+    assert len(frames) >= 2
+    assert isinstance(frames[0], InitialIncrementalExecutionResult)
+    assert frames[0].data == {"hello": "world", "tagged": True}
