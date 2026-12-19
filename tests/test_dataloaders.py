@@ -1293,3 +1293,39 @@ async def test_prime_matches_pending_user_class_with_cache_key_fn(force: bool):
     assert await pending == "primed"
     assert await loader.load(Key(1, "c")) == "primed"
     assert calls == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("force", [False, True])
+async def test_prime_falls_back_to_direct_match_for_overridden_default_cache(
+    force: bool,
+):
+    calls: list[list[str]] = []
+
+    async def load(keys: list[str]) -> list[str]:
+        calls.append(keys)
+        return [f"loaded:{key}" for key in keys]
+
+    class ExactKeyDefaultCache(DefaultCache[str, str]):
+        def __init__(self) -> None:
+            super().__init__(cache_key_fn=str.lower)
+
+        def get(self, key: str) -> Future[str] | None:
+            return self.cache_map.get(key)
+
+        def set(self, key: str, value: Future[str]) -> None:
+            self.cache_map[key] = value
+
+        def delete(self, key: str) -> None:
+            del self.cache_map[key]
+
+    loader = DataLoader(load_fn=load, cache_map=ExactKeyDefaultCache())
+    pending_alice = loader.load("Alice")
+    pending_bob = loader.load("Bob")
+
+    loader.prime_many({"alice": "primed-alice", "Bob": "primed-Bob"}, force=force)
+
+    assert await pending_alice == "loaded:Alice"
+    assert await pending_bob == "primed-Bob"
+    assert await loader.load("alice") == "primed-alice"
+    assert calls == [["Alice"]]

@@ -352,19 +352,29 @@ class DataLoader(Generic[K, T]):
         # batch and set to the specified value
         if self.batch is not None and not self.batch.dispatched and data:
             batch_updated = False
-            if self.cache and isinstance(self.cache_map, DefaultCache):
+            if (
+                self.cache
+                and isinstance(self.cache_map, DefaultCache)
+                and type(self.cache_map).get is DefaultCache.get
+                and type(self.cache_map).set is DefaultCache.set
+            ):
                 cache_key_fn = self.cache_map.cache_key_fn
-                primed: dict[Hashable, T] = {}
-                for key, value in data.items():
-                    cache_key = cache_key_fn(key)
-                    if force or cache_key not in primed:
-                        primed[cache_key] = value
+                pending_tasks: dict[Hashable, list[LoaderTask]] = {}
                 for task in self.batch.tasks:
-                    cache_key = cache_key_fn(task.key)
-                    if cache_key in primed:
+                    pending_tasks.setdefault(cache_key_fn(task.key), []).append(task)
+                if pending_tasks:
+                    primed: dict[Hashable, T] = {}
+                    for key, value in data.items():
+                        cache_key = cache_key_fn(key)
+                        if cache_key in pending_tasks and (
+                            force or cache_key not in primed
+                        ):
+                            primed[cache_key] = value
+                    for cache_key, value in primed.items():
                         batch_updated = True
-                        if not task.future.done():
-                            task.future.set_result(primed[cache_key])
+                        for task in pending_tasks[cache_key]:
+                            if not task.future.done():
+                                task.future.set_result(value)
             else:
                 for task in self.batch.tasks:
                     if task.key in data:
