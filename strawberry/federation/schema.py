@@ -82,6 +82,16 @@ class Schema(BaseSchema):
         ] = "2.11",
         exception_handlers: Iterable["ExceptionHandler[Any]"] = (),
     ) -> None:
+        """Create a Federated GraphQL Schema.
+
+        ``query``, ``mutation``, and ``subscription`` each accept either a
+        Strawberry object type or an instance of one. When an instance is
+        passed, the federated schema is built from its type and the instance is
+        bound as the default ``root_value`` for that operation type unless an
+        explicit ``root_value`` is provided at execution time. The same
+        instance is reused across operations, so request-scoped state should
+        still be supplied per request via ``root_value`` or ``get_root_value``.
+        """
         # Convert version string (e.g., "2.5") to version tuple (e.g., (2, 5))
         self.federation_version = parse_version(federation_version)
 

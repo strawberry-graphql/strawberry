@@ -145,17 +145,17 @@ def test_schema_mixed_class_and_instance_roots():
     @strawberry.type
     class StaticQuery:
         @strawberry.field
-        def ping(self) -> str:
-            return "pong"
+        def has_root(self) -> bool:
+            return self is not None
 
     schema = strawberry.Schema(
         query=StaticQuery,
         mutation=Mutation(prefix="MIX"),
     )
 
-    q_res = schema.execute_sync("{ ping }")
+    q_res = schema.execute_sync("{ hasRoot }")
     assert q_res.errors is None
-    assert q_res.data == {"ping": "pong"}
+    assert q_res.data == {"hasRoot": False}
 
     m_res = schema.execute_sync('mutation { say(text: "ok") }')
     assert m_res.errors is None
