@@ -95,3 +95,19 @@ type ComboQuery {
 ```
 
 </CodeGrid>
+
+Only the fields are merged. The description, directives and `extend` flag of
+the merged types are dropped, just like when subclassing them. You can set them
+on the merged type explicitly:
+
+```python
+ComboQuery = merge_types(
+    "ComboQuery",
+    (QueryB, QueryA),
+    description="All the queries",
+    directives=[],
+    extend=False,
+)
+```
+
+

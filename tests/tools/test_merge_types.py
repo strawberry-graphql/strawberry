@@ -4,7 +4,13 @@ import pytest
 
 import strawberry
 from strawberry.exceptions import ConflictingInheritedFieldsError
+from strawberry.schema_directive import Location
 from strawberry.tools import merge_types
+
+
+@strawberry.schema_directive(locations=[Location.OBJECT])
+class CacheControl:
+    max_age: int
 
 
 @strawberry.type
@@ -89,6 +95,83 @@ def test_fields_override():
     """It should warn when merging results in overriding fields"""
     with pytest.warns(Warning):  # noqa: PT030
         merge_types("FieldsOverride", (ComplexGreeter, SimpleGreeter))
+
+
+def test_metadata_is_not_merged_by_default():
+    """Metadata of the merged types should be dropped unless it is passed"""
+
+    @strawberry.type(
+        description="Product queries",
+        directives=[CacheControl(max_age=60)],
+        extend=True,
+    )
+    class ProductQueries:
+        @strawberry.field
+        def product(self) -> str:
+            return "product"
+
+    @strawberry.type
+    class AccountQueries:
+        @strawberry.field
+        def account(self) -> str:
+            return "account"
+
+    ComboQuery = merge_types("Query", (ProductQueries, AccountQueries))
+
+    definition = ComboQuery.__strawberry_definition__
+    assert definition.description is None
+    assert list(definition.directives or ()) == []
+    assert definition.extend is False
+
+
+def test_description_can_be_set():
+    ComboQuery = merge_types(
+        "SuperType", (ComplexGreeter, Person), description="Merged queries"
+    )
+
+    assert ComboQuery.__strawberry_definition__.description == "Merged queries"
+
+
+def test_directives_can_be_set():
+    directive = CacheControl(max_age=60)
+    ComboQuery = merge_types(
+        "SuperType", (ComplexGreeter, Person), directives=[directive]
+    )
+
+    assert list(ComboQuery.__strawberry_definition__.directives or ()) == [directive]
+
+
+def test_extend_can_be_set():
+    ComboQuery = merge_types("SuperType", (ComplexGreeter, Person), extend=True)
+
+    assert ComboQuery.__strawberry_definition__.extend is True
+
+
+def test_metadata_is_printed_in_schema():
+    ComboQuery = merge_types(
+        "SuperType",
+        (ComplexGreeter, Person),
+        description="Merged queries",
+        directives=[CacheControl(max_age=60)],
+    )
+    schema = strawberry.Schema(query=ComboQuery)
+
+    sdl = """
+        directive @cacheControl(maxAge: Int!) on OBJECT
+
+        schema {
+          query: SuperType
+        }
+
+        \"\"\"Merged queries\"\"\"
+        type SuperType @cacheControl(maxAge: 60) {
+          hi(name: String! = "world"): String!
+          bye(name: String! = "world"): String!
+          name: String!
+          age: Int!
+        }
+    """
+    assert dedent(sdl).strip() == str(schema)
 
 
 def test_fields_with_different_permission_classes_conflict():
