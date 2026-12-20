@@ -55,11 +55,13 @@ class StrawberryUnion(StrawberryType):
         type_annotations: tuple[StrawberryAnnotation, ...] = (),
         description: str | None = None,
         directives: Iterable[object] = (),
+        print_definition: bool = True,
     ) -> None:
         self.graphql_name = name
         self.type_annotations = type_annotations
         self.description = description
         self.directives = tuple(directives)
+        self.print_definition = print_definition
         self._source_file = None
         self._source_line = None
         self.concrete_of: StrawberryUnion | None = None
@@ -259,6 +261,7 @@ def union(
     *,
     description: str | None = None,
     directives: Iterable[object] = (),
+    print_definition: bool = True,
 ) -> StrawberryUnion:
     """Creates a new named Union type.
 
@@ -266,6 +269,7 @@ def union(
         name: The GraphQL name of the Union type.
         description: The GraphQL description of the Union type.
         directives: The directives to attach to the Union type.
+        print_definition: Whether the type is printed in the SDL. It stays part of the schema, available to introspection and execution, when it is False.
 
     Example usages:
 
@@ -289,6 +293,7 @@ def union(
         name=name,
         description=description,
         directives=directives,
+        print_definition=print_definition,
     )
 
     if should_use_rich_exceptions():

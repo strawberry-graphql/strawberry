@@ -354,6 +354,7 @@ def _process_type(
     description: str | None = None,
     directives: Sequence[object] | None = (),
     extend: bool = False,
+    print_definition: bool = True,
     original_type_annotations: dict[str, Any] | None = None,
 ) -> T:
     name = name or to_camel_case(cls.__name__)
@@ -397,6 +398,7 @@ def _process_type(
         directives=directives,
         origin=cls,
         extend=extend,
+        print_definition=print_definition,
         fields=fields,
         is_type_of=is_type_of,
         resolve_type=resolve_type,
@@ -444,6 +446,7 @@ def type(
     description: str | None = None,
     directives: Sequence[object] | None = (),
     extend: bool = False,
+    print_definition: bool = True,
 ) -> T: ...
 
 
@@ -459,6 +462,7 @@ def type(
     description: str | None = None,
     directives: Sequence[object] | None = (),
     extend: bool = False,
+    print_definition: bool = True,
 ) -> Callable[[T], T]: ...
 
 
@@ -474,6 +478,7 @@ def type(
     description: str | None = None,
     directives: Sequence[object] | None = (),
     extend: bool = False,
+    print_definition: bool = True,
 ) -> T | Callable[[T], T]:
     """Annotates a class as a GraphQL type.
 
@@ -488,6 +493,7 @@ def type(
         description: The description of the GraphQL type.
         directives: The directives of the GraphQL type.
         extend: Whether the class is extending an existing type.
+        print_definition: Whether the type is printed in the SDL. It stays part of the schema, available to introspection and execution, when it is False.
 
     Returns:
         The class.
@@ -547,6 +553,7 @@ def type(
             description=description,
             directives=directives,
             extend=extend,
+            print_definition=print_definition,
             original_type_annotations=original_type_annotations,
         )
 
@@ -567,6 +574,7 @@ def input(
     one_of: bool | None = None,
     description: str | None = None,
     directives: Sequence[object] | None = (),
+    print_definition: bool = True,
 ) -> T: ...
 
 
@@ -580,6 +588,7 @@ def input(
     one_of: bool | None = None,
     description: str | None = None,
     directives: Sequence[object] | None = (),
+    print_definition: bool = True,
 ) -> Callable[[T], T]: ...
 
 
@@ -593,6 +602,7 @@ def input(
     one_of: bool | None = None,
     description: str | None = None,
     directives: Sequence[object] | None = (),
+    print_definition: bool = True,
 ):
     """Annotates a class as a GraphQL Input type.
 
@@ -604,6 +614,7 @@ def input(
         description: The description of the GraphQL input type.
         directives: The directives of the GraphQL input type.
         one_of: Whether the input type is a `oneOf` type.
+        print_definition: Whether the type is printed in the SDL. It stays part of the schema, available to introspection and execution, when it is False.
 
     Returns:
         The class.
@@ -635,6 +646,7 @@ def input(
         description=description,
         directives=directives,
         is_input=True,
+        print_definition=print_definition,
     )
 
 
@@ -648,6 +660,7 @@ def interface(
     name: str | None = None,
     description: str | None = None,
     directives: Sequence[object] | None = (),
+    print_definition: bool = True,
 ) -> T: ...
 
 
@@ -660,6 +673,7 @@ def interface(
     name: str | None = None,
     description: str | None = None,
     directives: Sequence[object] | None = (),
+    print_definition: bool = True,
 ) -> Callable[[T], T]: ...
 
 
@@ -672,6 +686,7 @@ def interface(
     name: str | None = None,
     description: str | None = None,
     directives: Sequence[object] | None = (),
+    print_definition: bool = True,
 ):
     """Annotates a class as a GraphQL Interface.
 
@@ -682,6 +697,7 @@ def interface(
         name: The name of the GraphQL interface.
         description: The description of the GraphQL interface.
         directives: The directives of the GraphQL interface.
+        print_definition: Whether the type is printed in the SDL. It stays part of the schema, available to introspection and execution, when it is False.
 
     Returns:
         The class.
@@ -708,6 +724,7 @@ def interface(
         description=description,
         directives=directives,
         is_interface=True,
+        print_definition=print_definition,
     )
 
 

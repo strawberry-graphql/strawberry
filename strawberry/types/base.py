@@ -315,6 +315,10 @@ class StrawberryObjectDefinition(StrawberryType):
 
     fields: list[StrawberryField]
 
+    print_definition: bool = True
+    """Whether the type is printed in the SDL, it is still part of the schema
+    and available to introspection and execution when it is False."""
+
     concrete_of: StrawberryObjectDefinition | None = None
     """Concrete implementations of Generic TypeDefinitions fill this in"""
     type_var_map: Mapping[str, StrawberryType | type] = dataclasses.field(
