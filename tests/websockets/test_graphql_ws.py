@@ -454,6 +454,8 @@ async def test_sends_keep_alive(http_client_class: type[HttpClient]):
         assert ka_or_data_message["payload"]["data"] == {"echo": "Hi"}
 
         complete_message: CompleteMessage = await ws.receive_json()
+        while complete_message["type"] == "ka":
+            complete_message = await ws.receive_json()
         assert complete_message["type"] == "complete"
         assert complete_message["id"] == "demo"
 
@@ -1011,7 +1013,7 @@ async def test_max_subscriptions_per_connection(http_client_class: type[HttpClie
                 "type": "start",
                 "id": "sub1",
                 "payload": {
-                    "query": 'subscription { infinity(message: "Hi") }',
+                    "query": 'subscription { yieldOnceAndWait(message: "Hi") }',
                 },
             }
         )
@@ -1024,7 +1026,7 @@ async def test_max_subscriptions_per_connection(http_client_class: type[HttpClie
                 "type": "start",
                 "id": "sub2",
                 "payload": {
-                    "query": 'subscription { infinity(message: "Hi") }',
+                    "query": 'subscription { yieldOnceAndWait(message: "Hi") }',
                 },
             }
         )
@@ -1038,7 +1040,7 @@ async def test_max_subscriptions_per_connection(http_client_class: type[HttpClie
                 "type": "start",
                 "id": "sub3",
                 "payload": {
-                    "query": 'subscription { infinity(message: "Hi") }',
+                    "query": 'subscription { yieldOnceAndWait(message: "Hi") }',
                 },
             }
         )
@@ -1055,7 +1057,7 @@ async def test_max_subscriptions_per_connection(http_client_class: type[HttpClie
                 "type": "start",
                 "id": "sub4",
                 "payload": {
-                    "query": 'subscription { infinity(message: "Hi") }',
+                    "query": 'subscription { yieldOnceAndWait(message: "Hi") }',
                 },
             }
         )
@@ -1090,7 +1092,7 @@ async def test_reusing_operation_id_does_not_count_against_limit(
                 "type": "start",
                 "id": "sub1",
                 "payload": {
-                    "query": 'subscription { infinity(message: "Hi") }',
+                    "query": 'subscription { yieldOnceAndWait(message: "Hi") }',
                 },
             }
         )
@@ -1103,7 +1105,7 @@ async def test_reusing_operation_id_does_not_count_against_limit(
                 "type": "start",
                 "id": "sub2",
                 "payload": {
-                    "query": 'subscription { infinity(message: "Hi") }',
+                    "query": 'subscription { yieldOnceAndWait(message: "Hi") }',
                 },
             }
         )
@@ -1117,7 +1119,7 @@ async def test_reusing_operation_id_does_not_count_against_limit(
                 "type": "start",
                 "id": "sub1",
                 "payload": {
-                    "query": 'subscription { infinity(message: "Hello") }',
+                    "query": 'subscription { yieldOnceAndWait(message: "Hello") }',
                 },
             }
         )
@@ -1245,7 +1247,7 @@ async def test_max_subscriptions_per_connection_disabled(
                     "type": "start",
                     "id": f"sub{i}",
                     "payload": {
-                        "query": 'subscription { infinity(message: "Hi") }',
+                        "query": 'subscription { yieldOnceAndWait(message: "Hi") }',
                     },
                 }
             )
