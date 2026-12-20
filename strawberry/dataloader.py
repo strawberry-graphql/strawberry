@@ -350,13 +350,37 @@ class DataLoader(Generic[K, T]):
         # For keys that are pending on the current batch, but the
         # batch hasn't started fetching yet: Remove it from the
         # batch and set to the specified value
-        if self.batch is not None and not self.batch.dispatched:
+        if self.batch is not None and not self.batch.dispatched and data:
             batch_updated = False
-            for task in self.batch.tasks:
-                if task.key in data:
-                    batch_updated = True
-                    if not task.future.done():
-                        task.future.set_result(data[task.key])
+            if (
+                self.cache
+                and isinstance(self.cache_map, DefaultCache)
+                and type(self.cache_map).get is DefaultCache.get
+                and type(self.cache_map).set is DefaultCache.set
+            ):
+                cache_key_fn = self.cache_map.cache_key_fn
+                pending_tasks: dict[Hashable, list[LoaderTask]] = {}
+                for task in self.batch.tasks:
+                    pending_tasks.setdefault(cache_key_fn(task.key), []).append(task)
+                if pending_tasks:
+                    primed: dict[Hashable, T] = {}
+                    for key, value in data.items():
+                        cache_key = cache_key_fn(key)
+                        if cache_key in pending_tasks and (
+                            force or cache_key not in primed
+                        ):
+                            primed[cache_key] = value
+                    for cache_key, value in primed.items():
+                        batch_updated = True
+                        for task in pending_tasks[cache_key]:
+                            if not task.future.done():
+                                task.future.set_result(value)
+            else:
+                for task in self.batch.tasks:
+                    if task.key in data:
+                        batch_updated = True
+                        if not task.future.done():
+                            task.future.set_result(data[task.key])
             if batch_updated:
                 self.batch._remove_done_tasks()
 
