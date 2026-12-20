@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import time
 from collections.abc import AsyncGenerator
 from datetime import timedelta
 from typing import TYPE_CHECKING
@@ -453,8 +454,12 @@ async def test_sends_keep_alive(http_client_class: type[HttpClient]):
         assert ka_or_data_message["id"] == "demo"
         assert ka_or_data_message["payload"]["data"] == {"echo": "Hi"}
 
+        # Litestar's receive_json blocks the event loop, so asyncio.timeout can't
+        # interrupt it; check a wall-clock deadline between frames instead.
+        deadline = time.monotonic() + 5
         complete_message: CompleteMessage = await ws.receive_json()
         while complete_message["type"] == "ka":
+            assert time.monotonic() < deadline, "no complete frame within 5s"
             complete_message = await ws.receive_json()
         assert complete_message["type"] == "complete"
         assert complete_message["id"] == "demo"
