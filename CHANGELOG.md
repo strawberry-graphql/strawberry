@@ -1,6 +1,20 @@
 CHANGELOG
 =========
 
+0.347.3 - 2026-12-20
+--------------------
+
+This release fixes custom directives being ignored when a field is selected
+more than once under the same response key, for example directly and through a
+fragment.
+
+Strawberry only looked at the directives on the first of the merged field
+selections, so a directive written on a later selection, such as one inside a
+fragment spread after the field, had no effect. Directives on all of the merged
+selections are now applied, in both sync and async execution.
+
+This release was contributed by [@Nafay-0](https://github.com/Nafay-0) in [#4890](https://github.com/strawberry-graphql/strawberry/pull/4890)
+
 0.347.2 - 2026-12-20
 --------------------
 
