@@ -156,6 +156,7 @@ class StrawberryUnion(StrawberryType):
         new_union = StrawberryUnion(
             type_annotations=tuple(map(StrawberryAnnotation, new_types)),
             description=self.description,
+            print_definition=self.print_definition,
         )
         new_union.concrete_of = self
 

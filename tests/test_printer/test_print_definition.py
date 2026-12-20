@@ -1,7 +1,19 @@
-from typing import Annotated
+from typing import Annotated, Generic, TypeVar
 
 import strawberry
 from strawberry.schema_directive import Location
+
+T = TypeVar("T")
+
+
+def make_query() -> type:
+    @strawberry.type
+    class Query:
+        @strawberry.field
+        def hello(self) -> str:
+            return "hello"
+
+    return Query
 
 
 def test_object_print_definition_is_stored():
@@ -50,6 +62,84 @@ def test_union_print_definition_is_stored():
 
     assert hidden.print_definition is False
     assert visible.print_definition is True
+
+
+def test_hidden_object_registered_as_schema_type_is_not_printed():
+    @strawberry.type(print_definition=False)
+    class Support:
+        name: str
+
+    schema = strawberry.Schema(query=make_query(), types=[Support])
+
+    assert schema._schema.get_type("Support") is not None
+    assert "type Support" not in schema.as_str()
+
+
+def test_hidden_interface_registered_as_schema_type_is_not_printed():
+    @strawberry.interface(print_definition=False)
+    class Support:
+        name: str
+
+    schema = strawberry.Schema(query=make_query(), types=[Support])
+
+    assert schema._schema.get_type("Support") is not None
+    assert "interface Support" not in schema.as_str()
+
+
+def test_hidden_union_resolved_from_annotated_is_not_printed():
+    @strawberry.type
+    class A:
+        a: str
+
+    @strawberry.type
+    class B:
+        b: str
+
+    @strawberry.type(print_definition=False)
+    class Support:
+        value: Annotated[
+            A | B, strawberry.union("SupportUnion", print_definition=False)
+        ]
+
+    schema = strawberry.Schema(query=make_query(), types=[Support])
+
+    assert schema._schema.get_type("SupportUnion") is not None
+    assert "union SupportUnion" not in schema.as_str()
+    assert "type Support" not in schema.as_str()
+
+
+def test_hidden_generic_specialization_is_not_printed():
+    @strawberry.type(print_definition=False)
+    class Support(Generic[T]):
+        value: T
+
+    schema = strawberry.Schema(query=make_query(), types=[Support[int]])
+
+    assert schema._schema.get_type("IntSupport") is not None
+    assert "type IntSupport" not in schema.as_str()
+
+
+def test_federation_decorators_accept_print_definition():
+    @strawberry.federation.type(print_definition=False)
+    class FederatedType:
+        name: str
+
+    @strawberry.federation.input(print_definition=False)
+    class FederatedInput:
+        name: str
+
+    @strawberry.federation.interface(print_definition=False)
+    class FederatedInterface:
+        name: str
+
+    federated_union = strawberry.federation.union(
+        "FederatedUnion", print_definition=False
+    )
+
+    assert FederatedType.__strawberry_definition__.print_definition is False
+    assert FederatedInput.__strawberry_definition__.print_definition is False
+    assert FederatedInterface.__strawberry_definition__.print_definition is False
+    assert federated_union.print_definition is False
 
 
 def test_hidden_input_used_only_by_hidden_directive_is_not_printed():
