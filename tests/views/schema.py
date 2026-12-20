@@ -221,6 +221,16 @@ class Subscription:
             Subscription.active_infinity_subscriptions -= 1
 
     @strawberry.subscription
+    async def yield_once_and_wait(self, message: str) -> AsyncGenerator[str, None]:
+        Subscription.active_infinity_subscriptions += 1
+
+        try:
+            yield message
+            await asyncio.Event().wait()
+        finally:
+            Subscription.active_infinity_subscriptions -= 1
+
+    @strawberry.subscription
     async def context(self, info: strawberry.Info) -> AsyncGenerator[str, None]:
         yield info.context["custom_value"]
 

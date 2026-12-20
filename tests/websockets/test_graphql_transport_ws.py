@@ -1359,7 +1359,9 @@ async def test_max_subscriptions_per_connection(http_client_class: type[HttpClie
             {
                 "id": "sub1",
                 "type": "subscribe",
-                "payload": {"query": 'subscription { infinity(message: "Hi") }'},
+                "payload": {
+                    "query": 'subscription { yieldOnceAndWait(message: "Hi") }'
+                },
             }
         )
         next_message: NextMessage = await ws.receive_json()
@@ -1370,7 +1372,9 @@ async def test_max_subscriptions_per_connection(http_client_class: type[HttpClie
             {
                 "id": "sub2",
                 "type": "subscribe",
-                "payload": {"query": 'subscription { infinity(message: "Hi") }'},
+                "payload": {
+                    "query": 'subscription { yieldOnceAndWait(message: "Hi") }'
+                },
             }
         )
         next_message = await ws.receive_json()
@@ -1382,7 +1386,9 @@ async def test_max_subscriptions_per_connection(http_client_class: type[HttpClie
             {
                 "id": "sub3",
                 "type": "subscribe",
-                "payload": {"query": 'subscription { infinity(message: "Hi") }'},
+                "payload": {
+                    "query": 'subscription { yieldOnceAndWait(message: "Hi") }'
+                },
             }
         )
         error_message: ErrorMessage = await ws.receive_json()
@@ -1397,7 +1403,9 @@ async def test_max_subscriptions_per_connection(http_client_class: type[HttpClie
             {
                 "id": "sub4",
                 "type": "subscribe",
-                "payload": {"query": 'subscription { infinity(message: "Hi") }'},
+                "payload": {
+                    "query": 'subscription { yieldOnceAndWait(message: "Hi") }'
+                },
             }
         )
         next_message = await ws.receive_json()
@@ -1428,7 +1436,9 @@ async def test_max_subscriptions_per_connection_disabled(
                 {
                     "id": f"sub{i}",
                     "type": "subscribe",
-                    "payload": {"query": 'subscription { infinity(message: "Hi") }'},
+                    "payload": {
+                        "query": 'subscription { yieldOnceAndWait(message: "Hi") }'
+                    },
                 }
             )
             next_message: NextMessage = await ws.receive_json()
@@ -1569,12 +1579,13 @@ async def test_shutdown_with_multiple_in_flight_operations(
                         "id": f"sub{i}",
                         "type": "subscribe",
                         "payload": {
-                            "query": 'subscription { infinity(message: "Hi") }'
+                            "query": 'subscription { yieldOnceAndWait(message: "Hi") }'
                         },
                     }
                 )
                 next_message: NextMessage = await ws.receive_json()
                 assert next_message["type"] == "next"
+                assert next_message["id"] == f"sub{i}"
 
             assert handler is not None
             assert len(handler.operations) == 3
