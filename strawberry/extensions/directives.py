@@ -3,7 +3,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Any
 from weakref import WeakKeyDictionary
 
-from graphql import get_argument_values
+from graphql import DirectiveNode, GraphQLResolveInfo, get_argument_values
 
 from strawberry.extensions import SchemaExtension
 from strawberry.types.arguments import convert_arguments
@@ -14,8 +14,6 @@ from strawberry.utils.await_maybe import await_maybe
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-    from graphql import DirectiveNode, GraphQLResolveInfo
-
     from strawberry.directive import StrawberryDirective, StrawberryDirectiveResolver
     from strawberry.schema.schema import Schema
     from strawberry.types.base import StrawberryType
@@ -24,6 +22,22 @@ if TYPE_CHECKING:
 
 
 SPECIFIED_DIRECTIVES = {"include", "skip"}
+
+
+def _get_field_directives(info: GraphQLResolveInfo) -> list[DirectiveNode]:
+    """Return the custom directives on every field node of the resolved field.
+
+    A field can be selected more than once under the same response key, for
+    example directly and through a fragment. graphql-core merges those
+    selections and lists all of their field nodes in ``info.field_nodes``, so
+    the directives of each of them apply to the field.
+    """
+    return [
+        directive
+        for node in info.field_nodes
+        for directive in node.directives or ()
+        if directive.name.value not in SPECIFIED_DIRECTIVES
+    ]
 
 
 class DirectivesExtension(SchemaExtension):
@@ -37,11 +51,7 @@ class DirectivesExtension(SchemaExtension):
     ) -> AwaitableOrValue[Any]:
         value = await await_maybe(_next(root, info, *args, **kwargs))
 
-        nodes = list(info.field_nodes)
-
-        for directive in nodes[0].directives or ():
-            if directive.name.value in SPECIFIED_DIRECTIVES:
-                continue
+        for directive in _get_field_directives(info):
             strawberry_directive, arguments = process_directive(directive, value, info)
             value = await await_maybe(strawberry_directive.resolver(**arguments))
 
@@ -59,11 +69,7 @@ class DirectivesExtensionSync(SchemaExtension):
     ) -> AwaitableOrValue[Any]:
         value = _next(root, info, *args, **kwargs)
 
-        nodes = list(info.field_nodes)
-
-        for directive in nodes[0].directives or ():
-            if directive.name.value in SPECIFIED_DIRECTIVES:
-                continue
+        for directive in _get_field_directives(info):
             strawberry_directive, arguments = process_directive(directive, value, info)
             value = strawberry_directive.resolver(**arguments)
 
