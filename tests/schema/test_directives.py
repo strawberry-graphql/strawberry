@@ -916,6 +916,7 @@ async def test_directives_on_merged_fields(query: str, expected: str, is_async: 
     assert result.data is not None
     assert list(result.data.values()) == [expected]
 
+
 @pytest.mark.asyncio
 async def test_stream_directive_with_custom_directives():
     @strawberry.directive(locations=[DirectiveLocation.FIELD])
