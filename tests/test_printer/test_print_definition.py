@@ -1,7 +1,11 @@
 from typing import Annotated, Generic, TypeVar
 
+import pytest
+
 import strawberry
+from strawberry.annotation import StrawberryAnnotation
 from strawberry.schema_directive import Location
+from strawberry.types.union import StrawberryUnion
 
 T = TypeVar("T")
 
@@ -106,6 +110,63 @@ def test_hidden_union_resolved_from_annotated_is_not_printed():
     assert schema._schema.get_type("SupportUnion") is not None
     assert "union SupportUnion" not in schema.as_str()
     assert "type Support" not in schema.as_str()
+
+
+@pytest.mark.parametrize("hidden_first", [True, False])
+def test_union_print_definition_does_not_depend_on_registration_order(
+    hidden_first: bool,
+) -> None:
+    @strawberry.type
+    class A:
+        a: str
+
+    @strawberry.type
+    class B:
+        b: str
+
+    @strawberry.type(print_definition=False)
+    class SupportInferred:
+        # Inferred union named "AB" with the default print_definition=True.
+        value: A | B
+
+    @strawberry.type(print_definition=False)
+    class SupportHidden:
+        value: Annotated[A | B, strawberry.union("AB", print_definition=False)]
+
+    support_types = (
+        [SupportHidden, SupportInferred]
+        if hidden_first
+        else [SupportInferred, SupportHidden]
+    )
+
+    schema = strawberry.Schema(query=make_query(), types=support_types)
+
+    assert schema._schema.get_type("AB") is not None
+    assert "union AB" not in schema.as_str()
+
+
+def test_union_copy_with_keeps_specialized_generic_member() -> None:
+    @strawberry.type
+    class Page(Generic[T]):
+        items: list[T]
+
+    @strawberry.type
+    class Other:
+        x: str
+
+    union = StrawberryUnion(
+        name="PageOrOther",
+        type_annotations=(StrawberryAnnotation(Page[T]), StrawberryAnnotation(Other)),
+    )
+
+    copied = union.copy_with({"T": int})
+
+    specialized = copied.types[0]
+    definition = specialized.__strawberry_definition__  # type: ignore[attr-defined]
+    assert definition.is_graphql_generic is False
+    assert definition.concrete_of is not None
+    assert definition.concrete_of.origin is Page
+    assert copied.types[1] is Other
 
 
 def test_hidden_generic_specialization_is_not_printed():

@@ -1489,6 +1489,17 @@ class GraphQLCoreConverter:
             } != {type_.name for type_ in graphql_types}:
                 raise DuplicatedTypeName(None, None, union_name)
 
+            # Two accepted forms (e.g. an inferred union and an explicitly
+            # named one) can resolve to the same GraphQL union while carrying
+            # different `print_definition` values. Reconcile them instead of
+            # letting registration order decide: hidden wins here, and the
+            # printer still prints the union when a visible type reaches it.
+            cached_definition = self.type_map[union_name].definition
+            if isinstance(cached_definition, StrawberryUnion):
+                cached_definition.print_definition = (
+                    cached_definition.print_definition and union.print_definition
+                )
+
             return graphql_union
 
         graphql_union = GraphQLUnionType(

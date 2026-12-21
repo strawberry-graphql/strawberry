@@ -139,17 +139,15 @@ class StrawberryUnion(StrawberryType):
         new_types = []
 
         for type_ in self.types:
-            new_type: StrawberryType | type
+            new_type: StrawberryType | type = type_
 
             if has_object_definition(type_):
                 type_definition = type_.__strawberry_definition__
 
                 if type_definition.is_graphql_generic:
                     new_type = type_definition.copy_with(type_var_map)
-            if isinstance(type_, StrawberryType) and type_.is_graphql_generic:
+            elif isinstance(type_, StrawberryType) and type_.is_graphql_generic:
                 new_type = type_.copy_with(type_var_map)
-            else:
-                new_type = type_
 
             new_types.append(new_type)
 
