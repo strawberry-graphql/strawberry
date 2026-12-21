@@ -138,6 +138,13 @@ class BaseGraphQLTransportWSHandler(Generic[Context, RootValue]):
         self.task_logger.exception("Exception in worker task", exc_info=error)  # noqa: LOG004
 
     async def handle_message(self, message: Message) -> None:
+        # A client can send any JSON value: a list, a string or an object
+        # with wrongly typed fields. The protocol closes on invalid
+        # messages (4400) instead of crashing the handler with a TypeError.
+        if not isinstance(message, dict) or not isinstance(message.get("type"), str):
+            await self.handle_invalid_message("Failed to parse message")
+            return
+
         try:
             if message["type"] == "connection_init":
                 await self.handle_connection_init(message)
@@ -215,8 +222,18 @@ class BaseGraphQLTransportWSHandler(Generic[Context, RootValue]):
             await self.websocket.close(code=4401, reason="Unauthorized")
             return
 
-        if message["id"] in self.operations:
-            reason = f"Subscriber for {message['id']} already exists"
+        operation_id = message.get("id")
+        payload = message.get("payload")
+        if (
+            not isinstance(operation_id, str)
+            or not isinstance(payload, dict)
+            or not isinstance(payload.get("query"), str)
+        ):
+            await self.handle_invalid_message("Failed to parse message")
+            return
+
+        if operation_id in self.operations:
+            reason = f"Subscriber for {operation_id} already exists"
             await self.websocket.close(code=4409, reason=reason)
             return
 
@@ -229,7 +246,7 @@ class BaseGraphQLTransportWSHandler(Generic[Context, RootValue]):
             error = GraphQLError("Subscription limit reached")
             await self.send_message(
                 {
-                    "id": message["id"],
+                    "id": operation_id,
                     "type": "error",
                     "payload": [error.formatted],
                 }
@@ -238,15 +255,15 @@ class BaseGraphQLTransportWSHandler(Generic[Context, RootValue]):
 
         operation = Operation(
             self,
-            message["id"],
-            message["payload"]["query"],
-            message["payload"].get("variables"),
-            message["payload"].get("operationName"),
+            operation_id,
+            payload["query"],
+            payload.get("variables"),
+            payload.get("operationName"),
         )
 
         operation.task = asyncio.create_task(self.run_operation(operation))
         operation.task.add_done_callback(self._task_done)
-        self.operations[message["id"]] = operation
+        self.operations[operation_id] = operation
 
     async def run_operation(self, operation: Operation[Context, RootValue]) -> None:
         """The operation task's top level method. Cleans-up and de-registers the operation once it is done."""
@@ -333,7 +350,12 @@ class BaseGraphQLTransportWSHandler(Generic[Context, RootValue]):
         del self.operations[id]
 
     async def handle_complete(self, message: CompleteMessage) -> None:
-        await self.cleanup_operation(operation_id=message["id"])
+        operation_id = message.get("id")
+        if not isinstance(operation_id, str):
+            await self.handle_invalid_message("Failed to parse message")
+            return
+
+        await self.cleanup_operation(operation_id=operation_id)
 
     async def handle_invalid_message(self, error_message: str) -> None:
         await self.websocket.close(code=4400, reason=error_message)
