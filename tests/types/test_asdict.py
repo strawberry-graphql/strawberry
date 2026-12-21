@@ -355,6 +355,7 @@ def test_optional_list():
     assert asdict(Input()) == {"items": None}
     assert asdict(Input(items=["a", "b"])) == {"items": ["a", "b"]}
 
+
 def test_upload_and_non_deepcopyable_file_fields():
     @strawberry.input
     class UploadInput:
