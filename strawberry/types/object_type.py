@@ -732,9 +732,11 @@ def _asdict_inner(obj: Any) -> Any:
     if isinstance(obj, tuple) and hasattr(obj, "_fields"):
         return builtins.type(obj)(*(_asdict_inner(v) for v in obj))
     if isinstance(obj, (list, tuple)):
-        return builtins.type(obj)(_asdict_inner(v) for v in obj if v is not UNSET)
+        items = [_asdict_inner(v) for v in obj]
+        return builtins.type(obj)(v for v in items if v is not UNSET)
     if isinstance(obj, dict):
-        return {k: _asdict_inner(v) for k, v in obj.items() if v is not UNSET}
+        converted = {k: _asdict_inner(v) for k, v in obj.items()}
+        return {k: v for k, v in converted.items() if v is not UNSET}
 
     return obj
 
@@ -769,6 +771,10 @@ def asdict(obj: Any) -> dict[str, object]:
     # {"name": "Lorem", "age": 25}
     ```
     """
+    while isinstance(obj, Some):
+        obj = obj.value
+    if not dataclasses.is_dataclass(obj) or isinstance(obj, builtins.type):
+        raise TypeError("asdict() should be called on dataclass instances")
     return cast("dict[str, object]", _asdict_inner(obj))
 
 

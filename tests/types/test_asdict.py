@@ -3,6 +3,7 @@ import tempfile
 from enum import Enum
 from typing import cast
 
+import pytest
 import strawberry
 from strawberry import UNSET, Maybe, Some, asdict
 from strawberry.file_uploads import Upload
@@ -380,3 +381,24 @@ def test_upload_and_non_deepcopyable_file_fields():
         nested_files = result["nested_files"]
         assert isinstance(nested_files, list)
         assert nested_files[0] is upload
+
+
+def test_some_unset_filtered_in_containers():
+    @strawberry.input
+    class ContainerInput:
+        items: list[object]
+        mapping: dict[str, object]
+
+    inp = ContainerInput(
+        items=[Some(UNSET), "keep"],
+        mapping={"drop": Some(UNSET), "keep": 1},
+    )
+
+    assert asdict(inp) == {"items": ["keep"], "mapping": {"keep": 1}}
+
+
+def test_asdict_rejects_non_dataclass_root():
+    with pytest.raises(TypeError, match="dataclass instances"):
+        asdict(42)
+    with pytest.raises(TypeError, match="dataclass instances"):
+        asdict(None)
