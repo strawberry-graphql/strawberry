@@ -553,7 +553,7 @@ class GraphQLCoreConverter:
         args: dict[str, GraphQLArgument] = {}
         for field in strawberry_directive.fields:
             default = field.default
-            if default == dataclasses.MISSING:
+            if default is dataclasses.MISSING:
                 default = UNSET
 
             # Attached schema directives are now converted during schema

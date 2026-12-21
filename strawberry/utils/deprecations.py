@@ -28,7 +28,7 @@ class DeprecatedDescriptor:
         self.attr_name = attr_name
 
     def warn(self) -> None:
-        warnings.warn(self.msg, stacklevel=2)
+        warnings.warn(self.msg, DeprecationWarning, stacklevel=3)
 
     def __get__(self, obj: object | None, type: type | None = None) -> Any:
         self.warn()

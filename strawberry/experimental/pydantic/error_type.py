@@ -87,6 +87,7 @@ def error_type(
                 warnings.warn(
                     "Using all_fields overrides any explicitly defined fields "
                     "in the model, using both is likely a bug",
+                    UserWarning,
                     stacklevel=2,
                 )
             fields_set = set(model_fields.keys())

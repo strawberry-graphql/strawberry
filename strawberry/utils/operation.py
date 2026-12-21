@@ -4,10 +4,10 @@ from typing import TYPE_CHECKING
 
 from graphql.language import OperationDefinitionNode
 
-from strawberry.types.graphql import OperationType
-
 if TYPE_CHECKING:
     from graphql.language import DocumentNode
+
+    from strawberry.types.graphql import OperationType
 
 
 def get_first_operation(
@@ -23,6 +23,8 @@ def get_first_operation(
 def get_operation_type(
     graphql_document: DocumentNode, operation_name: str | None = None
 ) -> OperationType:
+    from strawberry.types.graphql import OperationType
+
     definition: OperationDefinitionNode | None = None
 
     if operation_name is not None:
