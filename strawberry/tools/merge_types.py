@@ -1,12 +1,20 @@
 import warnings
 from collections import Counter
+from collections.abc import Sequence
 from itertools import chain
 
 import strawberry
 from strawberry.types.base import has_object_definition
 
 
-def merge_types(name: str, types: tuple[type, ...]) -> type:
+def merge_types(
+    name: str,
+    types: tuple[type, ...],
+    *,
+    description: str | None = None,
+    directives: Sequence[object] | None = (),
+    extend: bool = False,
+) -> type:
     """Merge multiple Strawberry types into one.
 
     For example, given two queries `A` and `B`, one can merge them into a
@@ -18,6 +26,11 @@ def merge_types(name: str, types: tuple[type, ...]) -> type:
 
         class SuperQuery(B, A):
             ...
+
+    Only the fields are inherited from the merged types. Their description,
+    directives and extend flag are dropped, as they would also be when
+    subclassing. Pass `description`, `directives` or `extend` to set them on
+    the merged type explicitly.
     """
     if not types:
         raise ValueError("Can't merge types if none are supplied")
@@ -32,7 +45,12 @@ def merge_types(name: str, types: tuple[type, ...]) -> type:
             "{} has overridden fields: {}".format(name, ", ".join(dupes)), stacklevel=2
         )
 
-    return strawberry.type(type(name, types, {}))
+    return strawberry.type(
+        type(name, types, {}),
+        description=description,
+        directives=directives,
+        extend=extend,
+    )
 
 
 __all__ = ["merge_types"]
