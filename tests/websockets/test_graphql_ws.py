@@ -78,6 +78,40 @@ async def test_simple_subscription(ws: WebSocketClient):
 
 
 @pytest.mark.parametrize(
+    "message",
+    [
+        [],
+        {},
+        {"type": ["start"]},
+        {"type": "start", "id": "1"},
+        {"type": "start", "id": ["1"], "payload": {"query": "{ hello }"}},
+        {"type": "start", "id": "1", "payload": "{ hello }"},
+        {"type": "stop"},
+        {"type": "stop", "id": ["1"]},
+    ],
+)
+async def test_malformed_messages_are_ignored(ws: WebSocketClient, message):
+    await ws.send_text(json.dumps(message))
+
+    # the handler survived: a valid operation still works
+    await ws.send_legacy_message(
+        {
+            "type": "start",
+            "id": "demo",
+            "payload": {"query": 'subscription { echo(message: "Hi") }'},
+        }
+    )
+
+    data_message: DataMessage = await ws.receive_json()
+    assert data_message["type"] == "data"
+    assert data_message["payload"]["data"] == {"echo": "Hi"}
+
+    await ws.send_legacy_message({"type": "stop", "id": "demo"})
+    complete_message: CompleteMessage = await ws.receive_json()
+    assert complete_message["type"] == "complete"
+
+
+@pytest.mark.parametrize(
     ("extra_payload", "expected_message"),
     [
         ({}, "Hi1"),
