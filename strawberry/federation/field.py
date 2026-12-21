@@ -23,6 +23,7 @@ if TYPE_CHECKING:
         _RESOLVER_TYPE,
         _RESOLVER_TYPE_ASYNC,
         _RESOLVER_TYPE_SYNC,
+        UnresolvedField,
     )
 
 T = TypeVar("T")
@@ -87,7 +88,7 @@ def field(
     extensions: list[FieldExtension] | None = None,
     graphql_type: Any | None = None,
     **federation_kwargs: Unpack[FederationFieldParams],
-) -> Any: ...
+) -> UnresolvedField: ...
 
 
 def field(

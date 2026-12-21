@@ -545,6 +545,18 @@ def get_annotated_field(
     return (Annotated[(type_, *metadata)] if metadata else type_), fields[0]
 
 
+if TYPE_CHECKING:
+
+    class UnresolvedField(Any):
+        """A field created without a resolver.
+
+        It can be assigned to any annotation, as in `name: str = field()`, and calling
+        it as a decorator returns the field.
+        """
+
+        def __call__(self, resolver: _RESOLVER_TYPE[Any]) -> StrawberryField: ...
+
+
 # NOTE: we are separating the sync and async resolvers because using both
 # in the same function will cause mypy to raise an error. Not sure if it is a bug
 
@@ -602,7 +614,7 @@ def field(
     directives: Sequence[object] | None = (),
     extensions: list[FieldExtension] | None = None,
     graphql_type: Any | None = None,
-) -> Any: ...
+) -> UnresolvedField: ...
 
 
 @overload
