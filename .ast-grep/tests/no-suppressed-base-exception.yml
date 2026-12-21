@@ -1,0 +1,66 @@
+id: no-suppressed-base-exception
+valid:
+  - |
+    with suppress(Exception, asyncio.CancelledError):
+        await task
+  - |
+    try:
+        f()
+    except BaseException:
+        g()
+        raise
+  - |
+    try:
+        f()
+    except ValueError:
+        pass
+  - |
+    try:
+        f()
+    except BaseException:
+        try:
+            g()
+        finally:
+            raise
+invalid:
+  - |
+    with suppress(BaseException):
+        await task
+  - |
+    with contextlib.suppress(ValueError, BaseException):
+        await task
+  - |
+    try:
+        f()
+    except BaseException:
+        pass
+  - |
+    try:
+        f()
+    except (ValueError, BaseException) as e:
+        pass
+  - |
+    try:
+        f()
+    except:
+        pass
+  - |
+    try:
+        f()
+    except BaseException:
+        def g():
+            raise
+  - |
+    try:
+        f()
+    except (
+        ValueError,
+        BaseException,
+    ):
+        pass
+  - |
+    try:
+        f()
+    except BaseException as exc:
+        if isinstance(exc, KeyboardInterrupt):
+            raise
