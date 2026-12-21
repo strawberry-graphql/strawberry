@@ -580,8 +580,8 @@ class MyGraphQLHTTPConsumer(GraphQLHTTPConsumer):
 
 - `schema`: mandatory, the schema created by `strawberry.Schema`.
 - `debug`: optional, defaults to `False`, whether to enable debug mode.
-- `keep_alive`: optional, defaults to `False`, whether to enable keep alive mode
-  for websockets.
+- `keep_alive`: optional, defaults to `False`, whether to send keep alive
+  messages on WebSocket connections using the legacy `graphql-ws` protocol.
 - `keep_alive_interval`: optional, defaults to `1`, the interval in seconds for
   keep alive messages.
 - `subscription_protocols`: optional, defaults to

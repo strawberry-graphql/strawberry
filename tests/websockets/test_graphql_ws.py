@@ -417,6 +417,22 @@ async def test_context_can_be_modified_from_within_on_ws_connect(
     assert ws_raw.closed
 
 
+@pytest.mark.aiohttp
+def test_keep_alive_is_disabled_by_default_in_aiohttp() -> None:
+    pytest.importorskip("aiohttp")
+    from strawberry.aiohttp.views import GraphQLView
+
+    assert GraphQLView(schema=schema).keep_alive is False
+
+
+@pytest.mark.quart
+def test_keep_alive_is_disabled_by_default_in_quart() -> None:
+    pytest.importorskip("quart")
+    from strawberry.quart.views import GraphQLView
+
+    assert GraphQLView(schema=schema).keep_alive is False
+
+
 async def test_sends_keep_alive(http_client_class: type[HttpClient]):
     http_client = http_client_class(schema, keep_alive=True, keep_alive_interval=0.1)
 
