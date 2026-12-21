@@ -1,6 +1,27 @@
 CHANGELOG
 =========
 
+0.348.0 - 2026-12-21
+--------------------
+
+This release adds `description`, `directives` and `extend` parameters to
+`merge_types`, so the metadata of a merged type can be set explicitly:
+
+```python
+Query = merge_types(
+    "Query",
+    (ProductQueries, AccountQueries),
+    description="Product queries",
+    directives=[CacheControl(max_age=60)],
+)
+```
+
+The metadata of the merged types is still dropped by default, as before.
+
+This release was contributed by [@saurabhbhoir456](https://github.com/saurabhbhoir456) in [#4898](https://github.com/strawberry-graphql/strawberry/pull/4898)
+
+Additional contributors: [@pre-commit-ci[bot]](https://github.com/pre-commit-ci[bot])
+
 0.347.3 - 2026-12-20
 --------------------
 
