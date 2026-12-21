@@ -675,3 +675,26 @@ def test_reports_unresolved_directive_argument_types():
         ),
     ):
         strawberry.Schema(query=Query)
+
+
+def test_keeps_directive_default_that_compares_equal_to_everything():
+    class EqualToEverything(str):
+        __slots__ = ()
+        __hash__ = str.__hash__
+
+        def __eq__(self, other: object) -> bool:
+            return True
+
+    @strawberry.schema_directive(locations=[Location.OBJECT])
+    class Tag:
+        name: str = strawberry.directive_field(
+            name="name", default=EqualToEverything("internal")
+        )
+
+    @strawberry.type(directives=[Tag()])
+    class Query:
+        name: str
+
+    schema = strawberry.Schema(query=Query)
+
+    assert 'directive @tag(name: String! = "internal") on OBJECT' in schema.as_str()

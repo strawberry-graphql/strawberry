@@ -110,3 +110,54 @@ async def test_connection_cancellation_during_operation_cleanup(stop_first: bool
     finally:
         connection.cancel()
         await asyncio.wait({connection}, timeout=1)
+
+
+async def test_connection_cancellation_while_the_keep_alive_stops():
+    started = asyncio.Event()
+    keep_alive_stopping = asyncio.Event()
+    stopped = False
+
+    @strawberry.type
+    class Subscription:
+        @strawberry.subscription
+        async def value(self) -> AsyncGenerator[str, None]:
+            nonlocal stopped
+
+            started.set()
+            try:
+                await asyncio.Event().wait()
+            finally:
+                stopped = True
+            yield "value"
+
+    async def iter_json(**kwargs: object) -> AsyncGenerator[object, None]:
+        yield {"type": "connection_init"}
+        query = "subscription { value }"
+        yield {"type": "start", "id": "a", "payload": {"query": query}}
+        await started.wait()
+
+    async def send_json(message: dict[str, object]) -> None:
+        if message["type"] == "ka":
+            try:
+                await asyncio.Event().wait()
+            finally:
+                keep_alive_stopping.set()
+                await asyncio.Event().wait()
+
+    websocket = AsyncMock()
+    websocket.iter_json = iter_json
+    websocket.send_json = send_json
+    handler = make_handler(
+        websocket, strawberry.Schema(query=Query, subscription=Subscription)
+    )
+    handler.keep_alive = True
+    handler.keep_alive_interval = 10
+
+    connection = asyncio.create_task(handler.handle())
+    async with asyncio.timeout(5):
+        await keep_alive_stopping.wait()
+        connection.cancel()
+        await asyncio.wait({connection})
+
+    assert connection.cancelled()
+    assert stopped

@@ -372,6 +372,7 @@ class StrawberryAnnotation:
                     "Duplicate union definition detected. "
                     "Only the first definition will be considered"
                 ),
+                UserWarning,
                 stacklevel=2,
             )
 
