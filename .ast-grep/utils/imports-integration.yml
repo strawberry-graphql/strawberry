@@ -1,0 +1,12 @@
+id: imports-integration
+language: python
+rule:
+  any:
+    - kind: import_from_statement
+      has: {field: module_name, regex: '^strawberry\.(aiohttp|asgi|chalice|channels|django|fastapi|flask|litestar|quart|sanic)(\.|$)'}
+    - kind: import_from_statement
+      all:
+        - has: {field: module_name, regex: '^strawberry$'}
+        - has: {field: name, regex: '^(aiohttp|asgi|chalice|channels|django|fastapi|flask|litestar|quart|sanic)(\s|$)'}
+    - kind: import_statement
+      has: {field: name, regex: '^strawberry\.(aiohttp|asgi|chalice|channels|django|fastapi|flask|litestar|quart|sanic)(\.|\s|$)'}

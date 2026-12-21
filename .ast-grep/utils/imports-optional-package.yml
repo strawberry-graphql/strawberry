@@ -1,0 +1,8 @@
+id: imports-optional-package
+language: python
+rule:
+  any:
+    - kind: import_from_statement
+      has: {field: module_name, regex: '^(aiohttp|asgiref|chalice|channels|ddtrace|django|fastapi|flask|google|libcst|litestar|opentelemetry|pydantic|pygments|pyinstrument|quart|rich|sanic|starlette|typer|uvicorn|websockets)(\.|$)'}
+    - kind: import_statement
+      has: {field: name, regex: '^(aiohttp|asgiref|chalice|channels|ddtrace|django|fastapi|flask|google|libcst|litestar|opentelemetry|pydantic|pygments|pyinstrument|quart|rich|sanic|starlette|typer|uvicorn|websockets)(\.|\s|$)'}

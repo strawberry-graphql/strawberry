@@ -1,0 +1,19 @@
+id: types-do-not-import-higher-layers
+language: python
+severity: error
+message: types and annotation must not import higher layers when they load
+note: See .claude/rules/architecture.md
+files:
+  - "strawberry/types/**/*.py"
+  - "strawberry/annotation.py"
+rule:
+  any:
+    - kind: import_from_statement
+      has: {field: module_name, regex: '^strawberry\.(schema|http|extensions|relay|federation|pydantic)(\.|$)'}
+    - kind: import_from_statement
+      all:
+        - has: {field: module_name, regex: '^strawberry$'}
+        - has: {field: name, regex: '^(schema|http|extensions|relay|federation|pydantic)(\s|$)'}
+    - kind: import_statement
+      has: {field: name, regex: '^strawberry\.(schema|http|extensions|relay|federation|pydantic)(\.|\s|$)'}
+  matches: runs-at-import-time

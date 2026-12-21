@@ -1,0 +1,21 @@
+id: exceptions-do-not-import-higher-layers
+valid:
+  - |
+    from strawberry.utils.str_converters import to_kebab_case
+  - |
+    import strawberry
+  - |
+    if TYPE_CHECKING:
+        from strawberry.schema import Schema
+  - |
+    def f():
+        from strawberry.schema import Schema
+  - |
+    from strawberry import utils
+invalid:
+  - |
+    from strawberry.types.base import get_object_definition
+  - |
+    from strawberry.dataloader import DataLoader
+  - |
+    from strawberry import schema

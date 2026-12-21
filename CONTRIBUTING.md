@@ -125,8 +125,9 @@ $ uv run mypy
 
 Some tests are known to be inconsistent. (The fix is in progress.) These tests are marked with the `pytest.mark.flaky` marker.
 
-Strawberry uses the [black](https://github.com/ambv/black) coding style and you
-must ensure that your code follows it. If not, the CI will fail and your Pull Request will not be merged.
+Strawberry uses [ruff](https://docs.astral.sh/ruff/) for linting and formatting, and
+[ast-grep](https://ast-grep.github.io/) for the architecture rules in `.ast-grep/rules/`.
+If your code doesn't follow them, the CI will fail and your Pull Request will not be merged.
 
 To make sure that you don't accidentally commit code that does not follow the
 coding style, you can install a pre-commit hook that will check that everything
@@ -145,6 +146,7 @@ present, your code will not be merged.
   code.
 - If your changes warrant a documentation change, the pull request must also
   update the documentation.
+- Check the rules for the area you are changing. `AGENTS.md` lists them.
 
 ##### AI-assisted contributions
 
@@ -167,8 +169,10 @@ Repeated low-effort or automated submissions may be treated as spam.
 
 ##### RELEASE.md files
 
-When you submit a PR, make sure to include a RELEASE.md file. We use that to
-automatically do releases here on GitHub and, most importantly, to PyPI.
+When your PR changes the `strawberry` package or the dependencies users install,
+include a RELEASE.md file. We use that to automatically do releases here on GitHub
+and, most importantly, to PyPI. Leave it out when the PR only touches tests, docs,
+CI or development dependencies.
 
 As soon as your PR is merged, a release will be made.
 
@@ -185,9 +189,8 @@ Strawberry now preserves explicit `None` values in printed nested input
 defaults, including fields set with `strawberry.Some(None)`.
 ```
 
-Release type can be one of patch, minor or major. We use
-[semver](https://semver.org/), so make sure to pick the appropriate type. If in
-doubt feel free to ask.
+Use `patch` for bug fixes and `minor` for features and changes in behavior. Strawberry
+is pre-1.0, so breaking changes are `minor` too. If in doubt feel free to ask.
 
 Release notes should start with `This release adds ...` or
 `This release fixes ...` and should explain the user-visible behavior first.

@@ -1,0 +1,11 @@
+id: runs-at-import-time
+language: python
+rule:
+  not:
+    any:
+      - inside: {kind: function_definition, stopBy: end}
+      - inside:
+          kind: if_statement
+          stopBy: end
+          field: consequence
+          has: {field: condition, regex: '^(typing\.)?TYPE_CHECKING$'}

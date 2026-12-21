@@ -25,7 +25,7 @@ class Query:
 schema = strawberry.Schema(
     Query,
     extensions=[
-        ExtensionName(),
+        ExtensionName,
     ],
 )
 ```
@@ -47,12 +47,12 @@ Description of the argument.
 
 ```python
 import strawberry
-from strawberry.extensions import ValidationCache
+from strawberry.extensions import ExtensionName
 
 schema = strawberry.Schema(
     Query,
     extensions=[
-        ExtensionName(an_argument="something"),
+        lambda: ExtensionName(an_argument="something"),
     ],
 )
 ```

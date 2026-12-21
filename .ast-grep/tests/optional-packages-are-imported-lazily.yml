@@ -1,0 +1,24 @@
+id: optional-packages-are-imported-lazily
+valid:
+  - |
+    import graphql
+  - |
+    if TYPE_CHECKING:
+        from rich.console import Console
+  - |
+    def f():
+        import pydantic
+invalid:
+  - |
+    import rich
+  - |
+    import pydantic as pd
+  - |
+    from libcst import CSTNode
+  - |
+    try:
+        import pydantic
+    except ImportError:
+        pass
+  - |
+    import websockets

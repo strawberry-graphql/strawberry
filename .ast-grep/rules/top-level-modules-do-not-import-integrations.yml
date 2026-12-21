@@ -1,0 +1,16 @@
+id: top-level-modules-do-not-import-integrations
+language: python
+severity: error
+message: Core must not import a web framework integration
+note: See .claude/rules/architecture.md
+files:
+  - "strawberry/*.py"
+ignores:
+  - "strawberry/*/**"
+rule:
+  kind: import_from_statement
+  any:
+    - has: {field: module_name, regex: '^\.(aiohttp|asgi|chalice|channels|django|fastapi|flask|litestar|quart|sanic)(\.|$)'}
+    - all:
+        - has: {field: module_name, regex: '^\.$'}
+        - has: {field: name, regex: '^(aiohttp|asgi|chalice|channels|django|fastapi|flask|litestar|quart|sanic)(\s|$)'}

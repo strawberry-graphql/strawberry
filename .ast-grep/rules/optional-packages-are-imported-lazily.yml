@@ -1,0 +1,33 @@
+id: optional-packages-are-imported-lazily
+language: python
+severity: error
+message: Core must import optional packages inside the function that needs them
+note: See .claude/rules/architecture.md
+files:
+  - "strawberry/**/*.py"
+ignores:
+  - "strawberry/aiohttp/**"
+  - "strawberry/asgi/**"
+  - "strawberry/chalice/**"
+  - "strawberry/channels/**"
+  - "strawberry/django/**"
+  - "strawberry/fastapi/**"
+  - "strawberry/flask/**"
+  - "strawberry/litestar/**"
+  - "strawberry/quart/**"
+  - "strawberry/sanic/**"
+  - "strawberry/cli/**"
+  - "strawberry/codegen/**"
+  - "strawberry/codemods/**"
+  - "strawberry/experimental/**"
+  - "strawberry/ext/**"
+  - "strawberry/pydantic/**"
+  - "strawberry/schema_codegen/**"
+  - "strawberry/exceptions/syntax.py"
+  - "strawberry/extensions/pyinstrument.py"
+  - "strawberry/extensions/tracing/datadog.py"
+  - "strawberry/extensions/tracing/opentelemetry.py"
+rule:
+  all:
+    - matches: imports-optional-package
+    - matches: runs-at-import-time

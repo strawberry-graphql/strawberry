@@ -1,0 +1,21 @@
+id: core-does-not-import-integrations
+language: python
+severity: error
+message: Core must not import a web framework integration
+note: See .claude/rules/architecture.md
+files:
+  - "strawberry/**/*.py"
+ignores:
+  - "strawberry/aiohttp/**"
+  - "strawberry/asgi/**"
+  - "strawberry/chalice/**"
+  - "strawberry/channels/**"
+  - "strawberry/django/**"
+  - "strawberry/fastapi/**"
+  - "strawberry/flask/**"
+  - "strawberry/litestar/**"
+  - "strawberry/quart/**"
+  - "strawberry/sanic/**"
+  - "strawberry/cli/**"
+rule:
+  matches: imports-integration
