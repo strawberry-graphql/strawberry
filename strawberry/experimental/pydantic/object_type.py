@@ -205,7 +205,13 @@ def type(
             include_computed=include_computed,
         )
 
-        extra_strawberry_fields = _get_fields(wrapped, {}, is_input=is_input)
+        # a private field with a string annotation isn't recognized by
+        # `_get_fields`, which keeps it as a field until the schema is built
+        extra_strawberry_fields = [
+            field
+            for field in _get_fields(wrapped, {}, is_input=is_input)
+            if field.name not in private_field_names
+        ]
         extra_fields = cast("list[dataclasses.Field]", extra_strawberry_fields)
 
         extra_fields_dict = {field.name: field for field in extra_strawberry_fields}

@@ -161,6 +161,35 @@ def test_all_fields_excludes_private_fields_of_a_strawberry_parent():
     assert "passwordHash" not in str(schema)
 
 
+def test_all_fields_excludes_string_annotated_private_fields():
+    # as written with `from __future__ import annotations`
+    @strawberry.interface
+    class Account:
+        id: int
+        password_hash: "strawberry.Private[str]"
+
+    @strawberry.experimental.pydantic.type(model=UserModel, all_fields=True)
+    class User(Account):
+        pass
+
+    @strawberry.experimental.pydantic.type(model=AdminModel, all_fields=True)
+    class Admin:
+        password_hash: "strawberry.Private[str]"
+
+    @strawberry.type
+    class Query:
+        @strawberry.field
+        def user(self) -> User:
+            return User(id=1, name="ada", password_hash="secret")
+
+        admin: Admin
+
+    schema = strawberry.Schema(query=Query)
+
+    assert "passwordHash" not in str(schema)
+    assert schema.execute_sync("{ user { name } }").data == {"user": {"name": "ada"}}
+
+
 def test_all_fields_excludes_private_fields_of_a_pydantic_input_parent():
     class ProfileModel(BaseModel):
         name: str

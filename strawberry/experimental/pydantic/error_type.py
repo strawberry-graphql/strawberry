@@ -106,8 +106,15 @@ def error_type(
         ]
 
         wrapped: type[WithStrawberryObjectDefinition] = _wrap_dataclass(cls)
-        extra_fields = cast("list[dataclasses.Field]", _get_fields(wrapped, {}))
         private_fields = get_private_fields(wrapped)
+        private_field_names = {field.name for field in private_fields}
+        # a private field with a string annotation isn't recognized by
+        # `_get_fields`, which keeps it as a field until the schema is built
+        extra_fields = [
+            cast("dataclasses.Field", field)
+            for field in _get_fields(wrapped, {})
+            if field.name not in private_field_names
+        ]
 
         all_model_fields.extend(
             (
