@@ -104,9 +104,9 @@ dev = [
   "types-pyyaml>=6.0.12.20240917,<7.0.0.0",
   "mypy>=1.15.0,<3.0.0",
   "pyright~=1.1.408",
-  "codeflash>=0.19.1; python_version < '3.15'",
   "pre-commit",
   "protobuf (>=7.34.1,<8.0.0)",
+  "urllib3>=2.0,<3.0",
 ]
 integrations = [
   "aiohttp>=3.7.4.post0,<4.0.0",
@@ -397,14 +397,6 @@ convention = "google"
 
 [tool.inline-snapshot]
 format-command = ["ruff", "format"]
-
-[tool.codeflash]
-# All paths are relative to this pyproject.toml's directory.
-module-root = "strawberry"
-tests-root = "tests"
-test-framework = "pytest"
-ignore-paths = []
-formatter-cmds = ["ruff check --exit-zero --fix $file", "ruff format $file"]
 
 [build-system]
 requires = ["uv_build>=0.11,<0.12"]

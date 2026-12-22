@@ -11,11 +11,10 @@ Install the locked environment, then run the correctness checks without timing:
 
 ```sh
 uv sync --locked
-uv run pytest tests/benchmarks tests/test_benchmark_contracts.py -p no:codeflash-benchmark
+uv run pytest tests/benchmarks tests/test_benchmark_contracts.py
 ```
 
-`pytest-codspeed` owns the benchmark fixture. Disable the Codeflash benchmark
-plugin explicitly so that plugin discovery cannot silently select another fixture.
+`pytest-codspeed` provides the benchmark fixture.
 Without `--codspeed`, each callback executes once and its assertions still run.
 
 For native elapsed-time measurements, run serially on an otherwise idle machine:
@@ -23,7 +22,7 @@ For native elapsed-time measurements, run serially on an otherwise idle machine:
 ```sh
 uv run python -m tests.benchmarks.metadata benchmark-artifacts/environment.json --instrument walltime
 uv run pytest tests/benchmarks --codspeed --codspeed-mode walltime \
-  -p no:codeflash-benchmark -m 'not benchmark_stress' \
+  -m 'not benchmark_stress' \
   --codspeed-warmup-time 0.1 --codspeed-max-time 1 --codspeed-max-rounds 30 \
   --junitxml=benchmark-artifacts/results.xml -o junit_family=legacy
 ```

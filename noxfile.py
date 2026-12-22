@@ -17,6 +17,7 @@ COMMON_PYTEST_OPTIONS = [
     "--ignore=tests/cli",
     "--ignore=tests/benchmarks",
     "--ignore=tests/experimental/pydantic",
+    "--ignore=tests/pydantic",
 ]
 
 INTEGRATIONS = [
@@ -156,6 +157,13 @@ def test_pydantic_v2(session: nox.Session) -> None:
         "pydantic",
         "--ignore=tests/cli",
         "--ignore=tests/benchmarks",
+    )
+    # Not marked as pydantic, so that the Tests session runs it without pydantic too
+    session.run(
+        "pytest",
+        "--cov=.",
+        "--cov-append",
+        "tests/test_optional_pydantic_dependency.py",
     )
 
 
