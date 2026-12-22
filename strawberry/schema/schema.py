@@ -709,12 +709,10 @@ class Schema(BaseSchema):
                     )
 
         except GraphQLError as error:
+            # Only parse errors are turned into a result here: any other
+            # exception raised by a hook is a bug in the extension and keeps
+            # propagating, so its message is not exposed to the client.
             return self._parsing_error_result(context, error)
-
-        except Exception as error:  # noqa: BLE001
-            return self._parsing_error_result(
-                context, GraphQLError(str(error), original_error=error)
-            )
 
         try:
             operation_type = context.operation_type
