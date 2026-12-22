@@ -15,12 +15,7 @@ WORKDIR /src
 
 # The virtual environment lives outside the checkout and is put on PATH, so python and pytest work in every shell
 # without going through `uv run` (which would try to resolve and sync again, and the scan has no network).
-# codeflash is a performance tool that is not needed here, and its z3-solver dependency has no wheel on every platform.
-RUN uv sync --frozen \
-      --no-install-package codeflash \
-      --no-install-package crosshair-tool \
-      --no-install-package codeflash-benchmark \
-      --no-install-package z3-solver
+RUN uv sync --frozen
 ENV PATH=/opt/venv/bin:$PATH \
     UV_OFFLINE=1 \
     UV_FROZEN=1

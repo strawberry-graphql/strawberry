@@ -194,7 +194,6 @@ jobs:
           mode: simulation
           run: >-
             uv run pytest tests/benchmarks --codspeed
-            -p no:codeflash-benchmark
             -m "not benchmark_stress and not benchmark_native"
             --junitxml=benchmark-artifacts/results.xml
             --test-group=${{ matrix.shard }}
@@ -239,7 +238,7 @@ jobs:
         with:
           mode: memory
           run: >-
-            uv run pytest tests/benchmarks --codspeed -p no:codeflash-benchmark
+            uv run pytest tests/benchmarks --codspeed
             -m benchmark_memory --junitxml=benchmark-artifacts/results.xml
 
       - name: Upload benchmark diagnostics
