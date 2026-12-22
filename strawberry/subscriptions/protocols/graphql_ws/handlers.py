@@ -223,7 +223,13 @@ class BaseGraphQLWSHandler(Generic[Context, RootValue]):
 
         query = payload["query"]
         operation_name = payload.get("operationName")
+        if operation_name is not None and not isinstance(operation_name, str):
+            return
         variables = payload.get("variables")
+        if variables is None:
+            variables = {}
+        elif not isinstance(variables, dict):
+            return
 
         result_handler = self.handle_async_results(
             operation_id, query, operation_name, variables

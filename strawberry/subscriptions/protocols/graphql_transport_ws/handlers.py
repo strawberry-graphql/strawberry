@@ -232,6 +232,18 @@ class BaseGraphQLTransportWSHandler(Generic[Context, RootValue]):
             await self.handle_invalid_message("Failed to parse message")
             return
 
+        variables = payload.get("variables")
+        if variables is None:
+            variables = {}
+        elif not isinstance(variables, dict):
+            await self.handle_invalid_message("Failed to parse message")
+            return
+
+        operation_name = payload.get("operationName")
+        if operation_name is not None and not isinstance(operation_name, str):
+            await self.handle_invalid_message("Failed to parse message")
+            return
+
         if operation_id in self.operations:
             reason = f"Subscriber for {operation_id} already exists"
             await self.websocket.close(code=4409, reason=reason)
@@ -257,8 +269,8 @@ class BaseGraphQLTransportWSHandler(Generic[Context, RootValue]):
             self,
             operation_id,
             payload["query"],
-            payload.get("variables"),
-            payload.get("operationName"),
+            variables,
+            operation_name,
         )
 
         operation.task = asyncio.create_task(self.run_operation(operation))

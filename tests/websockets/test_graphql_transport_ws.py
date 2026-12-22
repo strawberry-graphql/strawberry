@@ -136,6 +136,10 @@ async def test_malformed_messages_close_the_socket(ws_raw: WebSocketClient, mess
         ["{ hello }"],
         {},
         {"query": ["{ hello }"]},
+        {"query": "{ hello }", "variables": ["nope"]},
+        {"query": "{ hello }", "variables": "nope"},
+        {"query": "{ hello }", "variables": 1},
+        {"query": "{ hello }", "operationName": ["nope"]},
     ],
 )
 async def test_subscribe_with_a_malformed_payload_closes_the_socket(
@@ -160,6 +164,28 @@ async def test_subscribe_with_a_non_string_id_closes_the_socket(
     assert ws.closed
     assert ws.close_code == 4400
     assert ws.close_reason == "Failed to parse message"
+
+
+@pytest.mark.parametrize("payload", [{}, {"variables": None}])
+async def test_subscribe_without_variables_for_a_declared_variable_errors(
+    ws: WebSocketClient, payload
+):
+    await ws.send_json(
+        {
+            "type": "subscribe",
+            "id": "1",
+            "payload": {
+                "query": "subscription ($message: String!) { echo(message: $message) }",
+                **payload,
+            },
+        }
+    )
+
+    # Absent/null variables are normalised to {} before execution, so a
+    # missing required variable is a GraphQL error, not a closed socket.
+    message = await ws.receive_json()
+    assert message["type"] == "error"
+    assert not ws.closed
 
 
 async def test_non_text_ws_messages_result_in_socket_closure(ws_raw: WebSocketClient):
