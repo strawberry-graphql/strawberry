@@ -296,13 +296,11 @@ class BaseGraphQLWSHandler(Generic[Context, RootValue]):
             for operation_id in list(self.tasks.keys()):
                 await self.cleanup_operation(operation_id)
         finally:
-            # Tasks are only left here when an operation raised while it was being
-            # cancelled. Cancelling them all upfront instead would cancel them
-            # twice, interrupting their own cleanup.
-            tasks = list(self.tasks.values())
-            for task in tasks:
-                task.cancel()
-            await asyncio.gather(*tasks, return_exceptions=True)
+            # Tasks are only left here when cleaning up an operation raised. Clean up
+            # one at a time: cancelling this while in an ``asyncio.gather`` would
+            # interrupt the cleanup of all of them.
+            if self.tasks:
+                await self.cleanup()
 
     async def send_data_message(
         self, execution_result: ExecutionResult, operation_id: str

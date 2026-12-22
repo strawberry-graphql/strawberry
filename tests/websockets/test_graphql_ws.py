@@ -1411,3 +1411,51 @@ async def test_shutdown_lets_every_operation_finish_its_cleanup():
     await _create_handler(Subscription, running).handle()
 
     assert cleaned_up == ["first", "second"]
+
+
+async def test_cancelling_the_connection_keeps_the_cleanup_of_other_operations():
+    running = {name: asyncio.Event() for name in ("failing", "first", "second")}
+    first_is_cleaning_up = asyncio.Event()
+    second_cleaned_up = False
+
+    @strawberry.type
+    class Subscription:
+        @strawberry.subscription
+        async def failing(self) -> AsyncGenerator[int, None]:
+            running["failing"].set()
+            try:
+                await asyncio.Event().wait()
+            except asyncio.CancelledError:
+                raise FatalError from None
+            yield 1
+
+        @strawberry.subscription
+        async def first(self) -> AsyncGenerator[int, None]:
+            running["first"].set()
+            try:
+                await asyncio.Event().wait()
+            finally:
+                first_is_cleaning_up.set()
+                await asyncio.Event().wait()
+            yield 1
+
+        @strawberry.subscription
+        async def second(self) -> AsyncGenerator[int, None]:
+            nonlocal second_cleaned_up
+
+            running["second"].set()
+            try:
+                await asyncio.Event().wait()
+            finally:
+                await asyncio.sleep(0.01)
+                second_cleaned_up = True
+            yield 1
+
+    connection = asyncio.create_task(_create_handler(Subscription, running).handle())
+    await asyncio.wait_for(first_is_cleaning_up.wait(), timeout=5)
+    connection.cancel()
+
+    with pytest.raises(FatalError):
+        await connection
+
+    assert second_cleaned_up
