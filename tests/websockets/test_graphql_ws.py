@@ -86,6 +86,21 @@ async def test_simple_subscription(ws: WebSocketClient):
         {"type": "start", "id": "1"},
         {"type": "start", "id": ["1"], "payload": {"query": "{ hello }"}},
         {"type": "start", "id": "1", "payload": "{ hello }"},
+        {
+            "type": "start",
+            "id": "1",
+            "payload": {"query": "{ hello }", "variables": ["nope"]},
+        },
+        {
+            "type": "start",
+            "id": "1",
+            "payload": {"query": "{ hello }", "variables": "nope"},
+        },
+        {
+            "type": "start",
+            "id": "1",
+            "payload": {"query": "{ hello }", "operationName": ["nope"]},
+        },
         {"type": "stop"},
         {"type": "stop", "id": ["1"]},
     ],
