@@ -1,0 +1,49 @@
+---
+release type: minor
+---
+
+This release fixes several cases where a field was served without the permission
+classes it was declared with, or a field hidden with `strawberry.Private` was
+still published. Some schemas that built before now fail to build, see the
+[breaking changes](https://strawberry.rocks/docs/breaking-changes/0.349.0).
+
+When a union or interface field returns an instance of a generic type, every
+generic field is now compared with the type arguments of each specialization,
+and the closest match wins whatever the order of the types: an exact type
+argument over a subclass of it. Before, one matching field was enough, so a
+`Change(author=user, target=memo)` returned for
+`Change[User, Article] | Change[User, Memo]` was served as `UserArticleChange`,
+without the permission classes of `Memo`'s fields. An object whose values match
+none of the specializations now raises `AmbiguousSpecializationError` when more
+than one is possible, instead of being served as the first one, and an object
+cast to an interface with `strawberry.cast` is no longer accepted by every type
+implementing it.
+
+A generic type using another generic type with its own type parameters, like
+`attachments: list[Edge[U]]` in `Thread(Generic[T, U])`, now gives the inner
+type the arguments written in the alias. `Thread[Article, Memo]` publishes
+`node: Memo!` where it used to publish `node: Article!`, and the inner type is
+named after its own arguments: `IntEdge` instead of `IntStrEdge`.
+
+A `strawberry.field()` in an annotation where it configures no field, like the
+return annotation of a resolver, now raises `IgnoredStrawberryFieldError`
+instead of silently dropping its options.
+
+Re-declaring an inherited field as `strawberry.Private` now removes it from the
+schema, on object and input types. With
+`strawberry.experimental.pydantic.type(..., all_fields=True)`, fields a parent
+type hides with `strawberry.Private` stay hidden, including private annotations
+written as strings or under `from __future__ import annotations`.
+
+A `PermissionExtension(fail_silently=True)` shared by several fields now returns
+`[]` or `None` based on the field being resolved, so a denied nullable object
+field no longer resolves to `[]` and runs the resolvers beneath it. The private
+`_on_unauthorized` method now receives the resolve info.
+
+In the experimental pydantic integration, an instance of a model extending
+another model now resolves to the type defined for its own model in unions and
+interfaces, instead of the type of the parent model.
+
+Same-named types from one module, like the inputs `InputMutationExtension`
+generates for two mutations with the same name, are only merged when their
+fields are the same, and raise `DuplicatedTypeName` otherwise.
