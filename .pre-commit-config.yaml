@@ -41,3 +41,20 @@ repos:
     rev: v0.9.3
     hooks:
       - id: taplo-format
+
+  - repo: local
+    hooks:
+      - id: ast-grep
+        name: ast-grep
+        language: python
+        additional_dependencies: &ast-grep ["ast-grep-cli==0.51.4"]
+        entry: ast-grep scan
+        pass_filenames: false
+        files: ^(strawberry/.*\.py|sgconfig\.yml|\.ast-grep/.*)$
+      - id: ast-grep-test
+        name: ast-grep rule tests
+        language: python
+        additional_dependencies: *ast-grep
+        entry: ast-grep test --skip-snapshot-tests
+        pass_filenames: false
+        files: ^(sgconfig\.yml|\.ast-grep/)

@@ -1,0 +1,70 @@
+{
+  "files": [
+    {
+      "path": "AGENTS.md"
+    },
+    {
+      "path": ".claude/rules/architecture.md",
+      "scope": [
+        "strawberry/**"
+      ]
+    },
+    {
+      "path": ".claude/rules/public-api.md",
+      "scope": [
+        "strawberry/**"
+      ]
+    },
+    {
+      "path": ".claude/rules/http.md",
+      "scope": [
+        "strawberry/http/**",
+        "strawberry/subscriptions/**",
+        "strawberry/aiohttp/**",
+        "strawberry/asgi/**",
+        "strawberry/chalice/**",
+        "strawberry/channels/**",
+        "strawberry/django/**",
+        "strawberry/fastapi/**",
+        "strawberry/flask/**",
+        "strawberry/litestar/**",
+        "strawberry/quart/**",
+        "strawberry/sanic/**",
+        "tests/http/**",
+        "tests/websockets/**"
+      ]
+    },
+    {
+      "path": ".claude/rules/features.md",
+      "scope": [
+        "strawberry/extensions/**",
+        "strawberry/field_extensions/**",
+        "strawberry/permission.py",
+        "strawberry/relay/**",
+        "strawberry/federation/**",
+        "strawberry/pydantic/**",
+        "strawberry/experimental/**",
+        "strawberry/directive.py",
+        "strawberry/schema_directive.py",
+        "strawberry/schema_directives.py",
+        "strawberry/schema/schema.py",
+        "strawberry/types/field.py",
+        "strawberry/types/type_resolver.py"
+      ]
+    },
+    {
+      "path": ".claude/rules/tests.md",
+      "scope": [
+        "tests/**"
+      ]
+    },
+    {
+      "path": ".claude/rules/docs-and-releases.md",
+      "scope": [
+        "docs/**",
+        "RELEASE.md",
+        "CONTRIBUTING.md"
+      ]
+    }
+  ]
+}

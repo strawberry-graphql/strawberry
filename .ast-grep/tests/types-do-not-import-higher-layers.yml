@@ -1,0 +1,32 @@
+id: types-do-not-import-higher-layers
+valid:
+  - |
+    from strawberry.schema_directive import Location
+  - |
+    if TYPE_CHECKING:
+        from strawberry.schema import Schema
+  - |
+    def f():
+        from strawberry.schema import Schema
+  - |
+    from .schema import Schema
+invalid:
+  - |
+    from strawberry.schema import Schema
+  - |
+    from strawberry import relay
+  - |
+    import strawberry.relay
+  - |
+    try:
+        from strawberry.schema import Schema
+    except ImportError:
+        pass
+  - |
+    if TYPE_CHECKING:
+        pass
+    else:
+        from strawberry.schema import Schema
+  - |
+    if not TYPE_CHECKING:
+        from strawberry.schema import Schema

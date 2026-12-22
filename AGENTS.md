@@ -23,11 +23,30 @@ plain `uv sync` installs everything needed for local development.
 - **Lint:** `uv run ruff check .`
 - **Format:** `uv run ruff format .`
 - **Check formatting:** `uv run ruff format --check .`
+- **Architecture rules:** `uv run pre-commit run ast-grep --all-files`
 - **Run all pre-commit hooks:** `uv run pre-commit run --all-files`
 
 Run focused tests while iterating, then run the relevant broader test suite.
 The CI test matrix is defined in `noxfile.py`; list its sessions with
 `uv run nox -t tests -l`.
+
+## Rules
+
+Read the matching file before changing or reviewing code in its area. The
+`paths` at the top of each file list what it covers.
+
+| File | Covers |
+| --- | --- |
+| `.claude/rules/architecture.md` | Layers, optional packages, error handling and execution paths |
+| `.claude/rules/public-api.md` | Signatures, naming, typing, deprecations and breaking changes |
+| `.claude/rules/http.md` | HTTP views, WebSocket protocols and framework integrations |
+| `.claude/rules/features.md` | Decisions about extensions, permissions, relay, federation and pydantic |
+| `.claude/rules/tests.md` | How tests are written and where they go |
+| `.claude/rules/docs-and-releases.md` | Documentation pages, release notes and release types |
+
+The rules that can be checked automatically live in `.ast-grep/rules/`, each with
+a test in `.ast-grep/tests/`, and run in pre-commit. Fix the code when one fails.
+Change `ignores` in a rule only when a maintainer agreed to the exception.
 
 ## Engineering Principles
 
@@ -53,8 +72,6 @@ The CI test matrix is defined in `noxfile.py`; list its sessions with
   untyped definitions.
 - Decorator-based schema: `@strawberry.type`, `@strawberry.field`,
   `@strawberry.mutation`
-- Preserve both synchronous and asynchronous execution paths unless a feature is
-  explicitly async-only.
 
 ## Structure
 
@@ -62,32 +79,41 @@ The CI test matrix is defined in `noxfile.py`; list its sessions with
   - `schema/` - Schema definition/execution
   - `types/` - GraphQL type definitions
   - `extensions/` - Built-in extensions
-  - `django/`, `fastapi/`, `flask/`, etc. - Framework integrations
+  - `django/`, `fastapi/`, `flask/`, etc. - Framework integrations. Support for
+    Django models lives in the separate `strawberry-django` repository
 - `tests/` - pytest suite with integration markers (`django`, `fastapi`,
   `pydantic`, etc.)
 
 ## PR Requirements
 
-- Include `RELEASE.md` file describing changes
-- Release types: patch/minor/major
+- Keep one concern per PR
+- Include a `RELEASE.md` file when the PR changes `strawberry/**` or the
+  dependencies users install, as described in `.claude/rules/docs-and-releases.md`
 - Add tests for behavior changes and keep affected code covered
 - Update documentation when user-facing behavior changes
 
-## Release file (RELEASE.md)
+## Code Review Rules
 
-Release type is one of: `patch`, `minor`, or `major` (semver). Release notes
-should start with `This release adds ...` or `This release fixes ...` and lead
-with the user-visible behavior.
+Report a problem only when the PR introduces it or makes it worse, and say which
+input or state triggers it.
 
-Example:
+Look for:
 
-```markdown
----
-release type: patch
----
+- State shared between requests, connections or schemas
+- Permissions or field options lost through inheritance, overrides or generics
+- Options or invalid input ignored silently instead of raising
+- A fix applied to only one of the sync and async paths, WebSocket protocols or
+  integrations
+- Tests that still pass when the change is reverted
+- Documentation examples that don't run, and release notes that claim more than
+  the change does
 
-This release fixes schema printing for nullable input defaults.
+Don't report:
 
-Strawberry now preserves explicit `None` values in printed nested input
-defaults.
-```
+- Behavior that existed before the PR
+- Intentional behavior that was already documented, or is decided in
+  `.claude/rules/`
+- Extra logging, monitoring or defensive code without a case that needs it
+- Compatibility with Python versions below the `requires-python` floor
+- Style that ruff already checks
+- A missing test before searching for an existing one

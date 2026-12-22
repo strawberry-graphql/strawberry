@@ -1,0 +1,14 @@
+id: sentinels-are-compared-by-identity
+language: python
+severity: error
+message: Compare UNSET and MISSING with `is`
+note: See .claude/rules/architecture.md
+files:
+  - "strawberry/**/*.py"
+rule:
+  kind: comparison_operator
+  has:
+    regex: '^\(?(\w+\.)*(UNSET|MISSING)\)?$'
+    any:
+      - follows: {regex: '^(==|!=)$'}
+      - precedes: {regex: '^(==|!=)$'}

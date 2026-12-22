@@ -1,0 +1,19 @@
+id: sentinels-are-compared-by-identity
+valid:
+  - |
+    value is UNSET
+  - |
+    value == UNSETTLED
+  - |
+    (x is UNSET) == (y is UNSET)
+  - |
+    first == second is not UNSET
+invalid:
+  - |
+    value == UNSET
+  - |
+    default != dataclasses.MISSING
+  - |
+    UNSET == value
+  - |
+    value == strawberry.types.unset.UNSET

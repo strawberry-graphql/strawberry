@@ -1,0 +1,12 @@
+id: utils-do-not-import-higher-layers
+language: python
+severity: error
+message: utils must not import other strawberry packages when they load
+note: See .claude/rules/architecture.md
+files:
+  - "strawberry/utils/**/*.py"
+rule:
+  all:
+    - matches: imports-strawberry-package
+    - matches: runs-at-import-time
+    - not: {regex: '^from\s+strawberry\.(utils)\b|^(from\s+strawberry\s+)?import\s+(strawberry\.)?(utils)\b[^,]*$'}

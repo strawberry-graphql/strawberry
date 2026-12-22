@@ -1,0 +1,18 @@
+id: core-does-not-import-integrations
+valid:
+  - |
+    from strawberry.http import GraphQLHTTPResponse
+  - |
+    from strawberry import relay
+invalid:
+  - |
+    from strawberry.django.views import GraphQLView
+  - |
+    from strawberry import django
+  - |
+    from strawberry import relay, flask as f
+  - |
+    import strawberry.asgi
+  - |
+    def f():
+        from strawberry.flask import views

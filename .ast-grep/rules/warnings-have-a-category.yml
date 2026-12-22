@@ -1,0 +1,16 @@
+id: warnings-have-a-category
+language: python
+severity: error
+message: Pass a category to warnings.warn
+note: See .claude/rules/public-api.md
+files:
+  - "strawberry/**/*.py"
+rule:
+  any:
+    - pattern: warnings.warn($MESSAGE)
+    - pattern: warnings.warn($MESSAGE, stacklevel=$LEVEL)
+    - pattern: warn($MESSAGE)
+    - pattern: warn($MESSAGE, stacklevel=$LEVEL)
+constraints:
+  MESSAGE:
+    not: {kind: call, has: {field: function, regex: 'Warning$'}}

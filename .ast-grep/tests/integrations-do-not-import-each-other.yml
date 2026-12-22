@@ -1,0 +1,137 @@
+id: aiohttp-does-not-import-other-integrations
+valid:
+  - |
+    from strawberry.aiohttp.views import GraphQLView
+  - |
+    from strawberry.http.base import BaseView
+invalid:
+  - |
+    from strawberry.flask.views import GraphQLView
+  - |
+    from strawberry import flask
+  - |
+    from strawberry.asgi import GraphQL
+---
+id: asgi-does-not-import-other-integrations
+valid:
+  - |
+    from strawberry.asgi.views import GraphQLView
+  - |
+    from strawberry.http.base import BaseView
+invalid:
+  - |
+    from strawberry.flask.views import GraphQLView
+  - |
+    from strawberry import flask
+---
+id: chalice-does-not-import-other-integrations
+valid:
+  - |
+    from strawberry.chalice.views import GraphQLView
+  - |
+    from strawberry.http.base import BaseView
+invalid:
+  - |
+    from strawberry.flask.views import GraphQLView
+  - |
+    from strawberry import flask
+  - |
+    from strawberry.asgi import GraphQL
+---
+id: channels-does-not-import-other-integrations
+valid:
+  - |
+    from strawberry.channels.views import GraphQLView
+  - |
+    from strawberry.http.base import BaseView
+invalid:
+  - |
+    from strawberry.flask.views import GraphQLView
+  - |
+    from strawberry import flask
+  - |
+    from strawberry.asgi import GraphQL
+---
+id: django-does-not-import-other-integrations
+valid:
+  - |
+    from strawberry.django.views import GraphQLView
+  - |
+    from strawberry.http.base import BaseView
+invalid:
+  - |
+    from strawberry.flask.views import GraphQLView
+  - |
+    from strawberry import flask
+  - |
+    from strawberry.asgi import GraphQL
+---
+id: fastapi-does-not-import-other-integrations
+valid:
+  - |
+    from strawberry.fastapi.views import GraphQLView
+  - |
+    from strawberry.http.base import BaseView
+  - |
+    from strawberry.asgi import ASGIWebSocketAdapter
+invalid:
+  - |
+    from strawberry.flask.views import GraphQLView
+  - |
+    from strawberry import flask
+---
+id: flask-does-not-import-other-integrations
+valid:
+  - |
+    from strawberry.flask.views import GraphQLView
+  - |
+    from strawberry.http.base import BaseView
+invalid:
+  - |
+    from strawberry.django.views import GraphQLView
+  - |
+    from strawberry import django
+  - |
+    from strawberry.asgi import GraphQL
+---
+id: litestar-does-not-import-other-integrations
+valid:
+  - |
+    from strawberry.litestar.views import GraphQLView
+  - |
+    from strawberry.http.base import BaseView
+invalid:
+  - |
+    from strawberry.flask.views import GraphQLView
+  - |
+    from strawberry import flask
+  - |
+    from strawberry.asgi import GraphQL
+---
+id: quart-does-not-import-other-integrations
+valid:
+  - |
+    from strawberry.quart.views import GraphQLView
+  - |
+    from strawberry.http.base import BaseView
+invalid:
+  - |
+    from strawberry.flask.views import GraphQLView
+  - |
+    from strawberry import flask
+  - |
+    from strawberry.asgi import GraphQL
+---
+id: sanic-does-not-import-other-integrations
+valid:
+  - |
+    from strawberry.sanic.views import GraphQLView
+  - |
+    from strawberry.http.base import BaseView
+invalid:
+  - |
+    from strawberry.flask.views import GraphQLView
+  - |
+    from strawberry import flask
+  - |
+    from strawberry.asgi import GraphQL

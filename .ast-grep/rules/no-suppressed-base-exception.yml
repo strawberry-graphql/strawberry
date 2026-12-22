@@ -1,0 +1,23 @@
+id: no-suppressed-base-exception
+language: python
+severity: error
+message: Suppress Exception and asyncio.CancelledError instead of BaseException or a bare except
+note: See .claude/rules/architecture.md
+files:
+  - "strawberry/**/*.py"
+rule:
+  any:
+    - kind: call
+      all:
+        - has: {field: function, regex: '^(contextlib\.)?suppress$'}
+        - has: {field: arguments, has: {regex: '^(builtins\.)?BaseException$'}}
+    - kind: except_clause
+      regex: '^except\*?(\s*:|[^:]*\bBaseException\b)'
+      not:
+        has:
+          kind: block
+          any:
+            - has: {kind: raise_statement}
+            - has:
+                kind: try_statement
+                has: {kind: finally_clause, has: {kind: block, has: {kind: raise_statement}}}

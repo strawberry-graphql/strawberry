@@ -1,0 +1,9 @@
+id: top-level-modules-do-not-import-integrations
+valid:
+  - |
+    from . import relay
+invalid:
+  - |
+    from .django import views
+  - |
+    from . import django

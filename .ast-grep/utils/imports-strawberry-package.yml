@@ -1,0 +1,12 @@
+id: imports-strawberry-package
+language: python
+rule:
+  any:
+    - kind: import_from_statement
+      has: {field: module_name, regex: '^strawberry\.(\w+)(\.|$)'}
+    - kind: import_from_statement
+      all:
+        - has: {field: module_name, regex: '^strawberry$'}
+        - has: {field: name, regex: '^(\w+)(\s|$)'}
+    - kind: import_statement
+      has: {field: name, regex: '^strawberry\.(\w+)(\.|\s|$)'}

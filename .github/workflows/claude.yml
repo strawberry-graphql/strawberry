@@ -76,7 +76,7 @@ jobs:
             that seems appropriate for this PR based on the changed files.
 
             Check the release note against Strawberry's style:
-            - frontmatter uses "release type: patch", "minor", or "major"
+            - frontmatter uses "release type: patch" or "minor", never "major"
             - the body starts with "This release adds ..." or
               "This release fixes ..."
             - it leads with user-visible behavior rather than implementation
