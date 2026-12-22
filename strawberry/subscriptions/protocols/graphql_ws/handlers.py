@@ -201,6 +201,11 @@ class BaseGraphQLWSHandler(Generic[Context, RootValue]):
             not isinstance(operation_id, str)
             or not isinstance(payload, dict)
             or not isinstance(payload.get("query"), str)
+            # Every field is validated before any state changes below: a
+            # malformed start must not cancel an active subscription with the
+            # same id or answer with the subscription limit.
+            or not isinstance(payload.get("operationName"), (str, type(None)))
+            or not isinstance(payload.get("variables"), (dict, type(None)))
         ):
             return
 
@@ -223,13 +228,7 @@ class BaseGraphQLWSHandler(Generic[Context, RootValue]):
 
         query = payload["query"]
         operation_name = payload.get("operationName")
-        if operation_name is not None and not isinstance(operation_name, str):
-            return
-        variables = payload.get("variables")
-        if variables is None:
-            variables = {}
-        elif not isinstance(variables, dict):
-            return
+        variables = payload.get("variables") or {}
 
         result_handler = self.handle_async_results(
             operation_id, query, operation_name, variables
