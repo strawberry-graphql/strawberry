@@ -1,3 +1,4 @@
+import asyncio
 from collections.abc import AsyncGenerator
 from unittest.mock import Mock
 
@@ -5,7 +6,12 @@ import pytest
 from graphql.error import GraphQLError
 
 import strawberry
-from strawberry.extensions import MaskErrors, ParserCache, ValidationCache
+from strawberry.extensions import (
+    MaskErrors,
+    ParserCache,
+    SchemaExtension,
+    ValidationCache,
+)
 
 
 @pytest.mark.parametrize(
@@ -365,3 +371,55 @@ async def test_mask_parser_cache_parse_errors_subscription():
         break
     else:  # pragma: no cover
         pytest.fail("The subscription produced no result")
+
+
+class _RaisingParserCache(ParserCache):
+    """Stands in for a parsing extension whose own hook fails unexpectedly."""
+
+    def on_parse(self) -> None:
+        raise ValueError("super secret parser detail")
+
+
+def _raising_parser_schema() -> strawberry.Schema:
+    return strawberry.Schema(
+        query=ParserCacheQuery, extensions=[MaskErrors, _RaisingParserCache]
+    )
+
+
+def test_mask_a_non_graphql_parser_hook_error_sync():
+    # A bug in a parsing extension is a bug in the extension, not a parse error,
+    # but the client must not be handed its message.
+    result = _raising_parser_schema().execute_sync("{ hello }")
+
+    assert result.data is None
+    assert result.errors is not None
+    assert [error.message for error in result.errors] == ["Unexpected error."]
+
+
+async def test_mask_a_non_graphql_parser_hook_error_async():
+    result = await _raising_parser_schema().execute("{ hello }")
+
+    assert result.data is None
+    assert result.errors is not None
+    assert [error.message for error in result.errors] == ["Unexpected error."]
+
+
+class _ReportsPreExecutionErrors(SchemaExtension):
+    def get_results(self) -> dict[str, bool]:
+        return {"has_errors": bool(self.execution_context.pre_execution_errors)}
+
+
+@pytest.mark.parametrize("execute", ["sync", "async"])
+def test_parser_hook_errors_reach_extension_results(execute):
+    # The parse error is recorded before extension results are collected, on
+    # both paths, so an extension reading it there sees it.
+    schema = strawberry.Schema(
+        query=ParserCacheQuery,
+        extensions=[_ReportsPreExecutionErrors, MaskErrors, ParserCache],
+    )
+    if execute == "sync":
+        result = schema.execute_sync("query { hello ")
+    else:
+        result = asyncio.run(schema.execute("query { hello "))
+
+    assert result.extensions == {"has_errors": True}

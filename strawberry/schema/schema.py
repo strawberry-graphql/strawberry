@@ -708,11 +708,12 @@ class Schema(BaseSchema):
                         context, GraphQLError(str(error), original_error=error)
                     )
 
-        except GraphQLError as error:
-            # Only parse errors are turned into a result here: any other
-            # exception raised by a hook is a bug in the extension and keeps
-            # propagating, so its message is not exposed to the client.
-            return self._parsing_error_result(context, error)
+        except Exception as error:  # noqa: BLE001
+            # A hook that raises anything else is a bug in the extension, but it
+            # is still answered as a pre-execution result, as every other error
+            # here is: the error processors and extensions such as MaskErrors
+            # then see it instead of the raw message reaching the client.
+            return self._parsing_error_result(context, _coerce_error(error))
 
         try:
             operation_type = context.operation_type
@@ -731,6 +732,24 @@ class Schema(BaseSchema):
                 )
 
         return None
+
+    def _sync_parsing_error_result(
+        self,
+        context: ExecutionContext,
+        error: GraphQLError,
+        extensions_runner: SchemaExtensionsRunner,
+    ) -> ExecutionResult:
+        """Build the sync result for a request whose document could not be parsed.
+
+        The errors and the result are set on the context before the extension
+        results are collected, so an extension that reads either of them while
+        its results are gathered sees the parse error, as it does on the async
+        path.
+        """
+        self._process_errors([error], context)
+        result = self._parsing_error_result(context, error)
+        result.extensions = extensions_runner.get_extensions_results_sync()
+        return result
 
     @staticmethod
     def _parsing_error_result(
@@ -765,19 +784,13 @@ class Schema(BaseSchema):
                     _parse_operation_document(context)
 
                 except GraphQLError as error:
-                    self._process_errors([error], context)
-                    return self._parsing_error_result(
-                        context,
-                        error,
-                        extensions=extensions_runner.get_extensions_results_sync(),
+                    return self._sync_parsing_error_result(
+                        context, error, extensions_runner
                     )
 
-        except GraphQLError as error:
-            self._process_errors([error], context)
-            return self._parsing_error_result(
-                context,
-                error,
-                extensions=extensions_runner.get_extensions_results_sync(),
+        except Exception as error:  # noqa: BLE001
+            return self._sync_parsing_error_result(
+                context, _coerce_error(error), extensions_runner
             )
 
         try:
