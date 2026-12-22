@@ -73,13 +73,21 @@ class StrawberryUnion(StrawberryType):
                     self.graphql_name == other.graphql_name
                     and self.type_annotations == other.type_annotations
                     and self.description == other.description
+                    and self.print_definition == other.print_definition
                 )
             return False
 
         return super().__eq__(other)
 
     def __hash__(self) -> int:
-        return hash((self.graphql_name, self.type_annotations, self.description))
+        return hash(
+            (
+                self.graphql_name,
+                self.type_annotations,
+                self.description,
+                self.print_definition,
+            )
+        )
 
     def __or__(self, other: StrawberryType | type) -> StrawberryType:
         # TODO: this will be removed in future versions, you should
@@ -154,6 +162,7 @@ class StrawberryUnion(StrawberryType):
         new_union = StrawberryUnion(
             type_annotations=tuple(map(StrawberryAnnotation, new_types)),
             description=self.description,
+            directives=self.directives,
             print_definition=self.print_definition,
         )
         new_union.concrete_of = self

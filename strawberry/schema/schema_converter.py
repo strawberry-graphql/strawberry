@@ -1494,11 +1494,32 @@ class GraphQLCoreConverter:
             # different `print_definition` values. Reconcile them instead of
             # letting registration order decide: hidden wins here, and the
             # printer still prints the union when a visible type reaches it.
+            # Keep the reconciled value on a converter-local copy: the cached
+            # definition can be the very object an annotation resolved to, so
+            # mutating it would leak this schema's visibility into later
+            # schemas built from the same annotation.
             cached_definition = self.type_map[union_name].definition
             if isinstance(cached_definition, StrawberryUnion):
-                cached_definition.print_definition = (
+                reconciled = (
                     cached_definition.print_definition and union.print_definition
                 )
+                if reconciled != cached_definition.print_definition:
+                    definition = StrawberryUnion(
+                        name=cached_definition.graphql_name,
+                        type_annotations=cached_definition.type_annotations,
+                        description=cached_definition.description,
+                        directives=cached_definition.directives,
+                        print_definition=reconciled,
+                    )
+                    definition.concrete_of = cached_definition.concrete_of
+                    definition._source_file = cached_definition._source_file
+                    definition._source_line = cached_definition._source_line
+                    graphql_union.extensions[
+                        GraphQLCoreConverter.DEFINITION_BACKREF
+                    ] = definition
+                    self.type_map[union_name] = ConcreteType(
+                        definition=definition, implementation=graphql_union
+                    )
 
             return graphql_union
 
