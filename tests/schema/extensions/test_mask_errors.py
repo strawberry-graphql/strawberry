@@ -1,10 +1,11 @@
+from collections.abc import AsyncGenerator
 from unittest.mock import Mock
 
 import pytest
 from graphql.error import GraphQLError
 
 import strawberry
-from strawberry.extensions import MaskErrors, ValidationCache
+from strawberry.extensions import MaskErrors, ParserCache, ValidationCache
 
 
 @pytest.mark.parametrize(
@@ -314,3 +315,53 @@ async def test_mask_errors_selective_async():
             "path": ["visibleError"],
         }
     ]
+
+
+@strawberry.type
+class ParserCacheQuery:
+    hello: str = "world"
+
+
+@strawberry.type
+class ParserCacheSubscription:
+    @strawberry.subscription
+    async def ticks(self) -> AsyncGenerator[int, None]:
+        yield 1
+
+
+def _parser_cache_schema() -> strawberry.Schema:
+    return strawberry.Schema(
+        query=ParserCacheQuery,
+        subscription=ParserCacheSubscription,
+        extensions=[MaskErrors, ParserCache],
+    )
+
+
+def test_mask_parser_cache_parse_errors_sync():
+    # ParserCache parses the document in its own hook, so the syntax error is
+    # raised there rather than by the schema's parse call.
+    result = _parser_cache_schema().execute_sync("query { hello ")
+
+    assert result.data is None
+    assert result.errors is not None
+    assert [error.message for error in result.errors] == ["Unexpected error."]
+
+
+async def test_mask_parser_cache_parse_errors_async():
+    result = await _parser_cache_schema().execute("query { hello ")
+
+    assert result.data is None
+    assert result.errors is not None
+    assert [error.message for error in result.errors] == ["Unexpected error."]
+
+
+async def test_mask_parser_cache_parse_errors_subscription():
+    stream = await _parser_cache_schema().subscribe("subscription { ticks ")
+
+    async for result in stream:
+        assert result.data is None
+        assert result.errors is not None
+        assert [error.message for error in result.errors] == ["Unexpected error."]
+        break
+    else:  # pragma: no cover
+        pytest.fail("The subscription produced no result")
