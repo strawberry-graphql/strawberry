@@ -3,6 +3,7 @@ from __future__ import annotations
 import functools
 import importlib
 import inspect
+import json
 from pathlib import Path  # noqa: TC003
 from typing import cast
 
@@ -77,13 +78,106 @@ def _load_plugin(
     return plugin
 
 
+def _load_scalar_map(
+    config_path: Path | None,
+    scalar_args: list[str] | None,
+) -> dict[str, str]:
+    scalar_map: dict[str, str] = {}
+
+    if config_path is not None:
+        suffix = config_path.suffix.lower()
+        try:
+            raw_text = config_path.read_text(encoding="utf-8")
+        except OSError as exc:
+            rich.print(f"[red]Error reading config file {config_path}: {exc}")
+            raise typer.Exit(1) from exc
+
+        data: object
+        if suffix == ".json":
+            try:
+                data = json.loads(raw_text)
+            except json.JSONDecodeError as exc:
+                rich.print(f"[red]Error parsing JSON config {config_path}: {exc}")
+                raise typer.Exit(1) from exc
+        elif suffix == ".toml":
+            import tomllib
+
+            try:
+                data = tomllib.loads(raw_text)
+            except tomllib.TOMLDecodeError as exc:
+                rich.print(f"[red]Error parsing TOML config {config_path}: {exc}")
+                raise typer.Exit(1) from exc
+        elif suffix in {".yaml", ".yml"}:
+            try:
+                import yaml  # type: ignore[import-untyped]
+            except ImportError as exc:
+                rich.print("[red]Error: PyYAML is required to read YAML config files")
+                raise typer.Exit(1) from exc
+            try:
+                data = yaml.safe_load(raw_text)
+            except yaml.YAMLError as exc:
+                rich.print(f"[red]Error parsing YAML config {config_path}: {exc}")
+                raise typer.Exit(1) from exc
+            if data is None:
+                data = {}
+        else:
+            rich.print(
+                f"[red]Error: Unsupported config format {config_path.suffix!r} "
+                "(expected .json, .toml, .yaml, or .yml)"
+            )
+            raise typer.Exit(1)
+
+        if not isinstance(data, dict):
+            rich.print(f"[red]Error: Config root in {config_path} must be a mapping")
+            raise typer.Exit(1)
+
+        scalars = data.get("scalars", {})
+        if not isinstance(scalars, dict):
+            rich.print(
+                f"[red]Error: Config 'scalars' in {config_path} must be a mapping"
+            )
+            raise typer.Exit(1)
+        for k, v in scalars.items():
+            key = str(k).strip()
+            val = str(v).strip()
+            if not key or not val:
+                rich.print(
+                    f"[red]Error: Empty scalar name or annotation in {config_path}"
+                )
+                raise typer.Exit(1)
+            scalar_map[key] = val
+
+    for entry in scalar_args or ():
+        if "=" not in entry:
+            rich.print(
+                f"[red]Error: Invalid --scalar value {entry!r}; expected NAME=TYPE"
+            )
+            raise typer.Exit(1)
+        name, annotation = entry.split("=", 1)
+        name = name.strip()
+        annotation = annotation.strip()
+        if not name or not annotation:
+            rich.print(
+                f"[red]Error: Invalid --scalar value {entry!r}; expected non-empty NAME=TYPE"
+            )
+            raise typer.Exit(1)
+        scalar_map[name] = annotation
+
+    return scalar_map
+
+
 def _load_plugins(
-    plugin_ids: list[str], query: Path
+    plugin_ids: list[str],
+    query: Path,
+    scalar_map: dict[str, str] | None = None,
 ) -> list[QueryCodegenPlugin | ConsolePlugin]:
     plugins = []
     for ptype_id in plugin_ids:
         ptype = _load_plugin(ptype_id)
-        plugin = ptype(query)
+        if scalar_map and "scalar_map" in inspect.signature(ptype.__init__).parameters:
+            plugin = ptype(query, scalar_map=scalar_map)  # type: ignore[call-arg]
+        else:
+            plugin = ptype(query)
         plugins.append(plugin)
 
     return plugins
@@ -121,10 +215,26 @@ def codegen(  # noqa: PLR0917
         "--plugins",
     ),
     cli_plugin: str | None = None,
+    config: Path | None = typer.Option(
+        None,
+        "-c",
+        "--config",
+        exists=True,
+        file_okay=True,
+        dir_okay=False,
+        help="Path to a JSON, TOML, or YAML (requires PyYAML) config file with a `scalars` mapping.",
+    ),
+    scalar: list[str] | None = typer.Option(
+        None,
+        "-s",
+        "--scalar",
+        help="Map a custom scalar to a Python type annotation (e.g. JSONObject=dict[str,typing.Any]).",
+    ),
 ) -> None:
     if not query:
         return
 
+    scalar_map = _load_scalar_map(config, scalar)
     schema_symbol = load_schema(schema, app_dir)
 
     console_plugin_type = _load_plugin(cli_plugin) if cli_plugin else ConsolePlugin
@@ -133,7 +243,10 @@ def codegen(  # noqa: PLR0917
     console_plugin.before_any_start()
 
     for q in query:
-        plugins = cast("list[QueryCodegenPlugin]", _load_plugins(selected_plugins, q))
+        plugins = cast(
+            "list[QueryCodegenPlugin]",
+            _load_plugins(selected_plugins, q, scalar_map=scalar_map),
+        )
 
         code_generator = QueryCodegen(
             schema_symbol, plugins=plugins, console_plugin=console_plugin
