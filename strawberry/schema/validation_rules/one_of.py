@@ -1,12 +1,16 @@
+from collections import defaultdict
 from typing import Any
 
 from graphql import (
+    DocumentNode,
     ExecutableDefinitionNode,
+    FragmentDefinitionNode,
     GraphQLNamedType,
     ObjectValueNode,
+    OperationDefinitionNode,
     ValidationContext,
     ValidationRule,
-    VariableDefinitionNode,
+    VariableNode,
     get_named_type,
 )
 
@@ -16,16 +20,32 @@ from strawberry.exceptions import StrawberryInputCoercionError
 class OneOfInputValidationRule(ValidationRule):
     def __init__(self, validation_context: ValidationContext) -> None:
         super().__init__(validation_context)
+        self._operations: list[OperationDefinitionNode] = []
+        self._current_definition: ExecutableDefinitionNode | None = None
+        self._variable_usages: dict[
+            int, list[tuple[ObjectValueNode, GraphQLNamedType, str]]
+        ] = defaultdict(list)
 
     def enter_operation_definition(
-        self, node: ExecutableDefinitionNode, *_args: Any
+        self, node: OperationDefinitionNode, *_args: Any
     ) -> None:
-        self.variable_definitions: dict[str, VariableDefinitionNode] = {}
+        self._operations.append(node)
+        self._current_definition = node
 
-    def enter_variable_definition(
-        self, node: VariableDefinitionNode, *_args: Any
+    def leave_operation_definition(
+        self, node: OperationDefinitionNode, *_args: Any
     ) -> None:
-        self.variable_definitions[node.variable.name.value] = node
+        self._current_definition = None
+
+    def enter_fragment_definition(
+        self, node: FragmentDefinitionNode, *_args: Any
+    ) -> None:
+        self._current_definition = node
+
+    def leave_fragment_definition(
+        self, node: FragmentDefinitionNode, *_args: Any
+    ) -> None:
+        self._current_definition = None
 
     def enter_object_value(self, node: ObjectValueNode, *_args: Any) -> None:
         type_ = get_named_type(self.context.get_input_type())
@@ -55,7 +75,6 @@ class OneOfInputValidationRule(ValidationRule):
 
         value = field_node_map[keys[0]].value
         is_null_literal = not value or value.kind == "null_value"
-        is_variable = value.kind == "variable"
 
         if is_null_literal:
             self.report_error(
@@ -67,18 +86,37 @@ class OneOfInputValidationRule(ValidationRule):
 
             return
 
-        if is_variable:
-            variable_name = value.name.value  # type: ignore
-            definition = self.variable_definitions[variable_name]
-            is_nullable_variable = definition.type.kind != "non_null_type"
+        if isinstance(value, VariableNode) and self._current_definition is not None:
+            self._variable_usages[id(self._current_definition)].append(
+                (node, type, value.name.value)
+            )
 
-            if is_nullable_variable:
-                self.report_error(
-                    StrawberryInputCoercionError(
-                        f"Variable '{variable_name}' must be non-nullable to be used for OneOf Input Object '{type.name}'.",
-                        nodes=[node],
-                    )
-                )
+    def leave_document(self, _node: DocumentNode, *_args: Any) -> None:
+        for operation in self._operations:
+            variable_definitions = {
+                var_def.variable.name.value: var_def
+                for var_def in operation.variable_definitions or ()
+            }
+            definitions: list[ExecutableDefinitionNode] = [
+                operation,
+                *self.context.get_recursively_referenced_fragments(operation),
+            ]
+
+            for definition in definitions:
+                for object_node, input_type, variable_name in self._variable_usages.get(
+                    id(definition), ()
+                ):
+                    variable_definition = variable_definitions.get(variable_name)
+                    if variable_definition is None:
+                        continue
+
+                    if variable_definition.type.kind != "non_null_type":
+                        self.report_error(
+                            StrawberryInputCoercionError(
+                                f"Variable '{variable_name}' must be non-nullable to be used for OneOf Input Object '{input_type.name}'.",
+                                nodes=[object_node],
+                            )
+                        )
 
 
 __all__ = ["OneOfInputValidationRule"]

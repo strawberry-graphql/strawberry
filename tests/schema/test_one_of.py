@@ -504,3 +504,180 @@ def test_one_of_field_with_an_unresolvable_type_raises_unresolved_error():
 
     with pytest.raises(UnresolvedFieldTypeError):
         _schema_with(SearchBy)
+
+
+def test_fragment_defined_before_operation_with_non_null_variable():
+    query = """
+        fragment MaybeFields on Query {
+          maybeTest(input: { b: $b }) {
+            b
+          }
+        }
+
+        query Find($b: Int!) {
+          ...MaybeFields
+        }
+    """
+
+    result = schema.execute_sync(query, variable_values={"b": 123})
+
+    assert not result.errors
+    assert result.data == {"maybeTest": {"b": 123}}
+
+
+def test_fragment_defined_before_operation_with_nullable_variable():
+    query = """
+        fragment MaybeFields on Query {
+          maybeTest(input: { b: $b }) {
+            b
+          }
+        }
+
+        query Find($b: Int) {
+          ...MaybeFields
+        }
+    """
+
+    result = schema.execute_sync(query, variable_values={"b": 123})
+
+    assert result.errors
+    assert len(result.errors) == 1
+    assert isinstance(result.errors[0], StrawberryInputCoercionError)
+    assert (
+        result.errors[0].message
+        == "Variable 'b' must be non-nullable to be used for OneOf Input Object 'MaybeOneOfInput'."
+    )
+
+
+def test_nested_fragments_defined_before_operation():
+    query = """
+        fragment InnerFields on Query {
+          maybeTest(input: { b: $b }) {
+            b
+          }
+        }
+
+        fragment OuterFields on Query {
+          ...InnerFields
+        }
+
+        query Find($b: Int!) {
+          ...OuterFields
+        }
+    """
+
+    result = schema.execute_sync(query, variable_values={"b": 42})
+
+    assert not result.errors
+    assert result.data == {"maybeTest": {"b": 42}}
+
+
+def test_undefined_variable_in_one_of_input():
+    query = """
+        query Find {
+          maybeTest(input: { b: $missingVar }) {
+            b
+          }
+        }
+    """
+
+    result = schema.execute_sync(query)
+
+    assert result.errors
+    assert len(result.errors) == 1
+    assert (
+        result.errors[0].message
+        == "Variable '$missingVar' is not defined by operation 'Find'."
+    )
+
+
+def test_multi_operation_document_with_intervening_fragment():
+    @strawberry.type
+    class MultiOpQuery:
+        @strawberry.field
+        def maybe_test(self, input: MaybeOneOfInput) -> ExampleResult:
+            return ExampleResult(
+                a=input.a.value if input.a else None,
+                b=input.b.value if input.b else None,
+            )
+
+        @strawberry.field
+        def ping(self, b: int | None = None) -> str:
+            return "pong"
+
+    multi_schema = strawberry.Schema(query=MultiOpQuery)
+
+    query = """
+        query OpA($b: Int) {
+          ping(b: $b)
+        }
+
+        fragment MaybeFields on MultiOpQuery {
+          maybeTest(input: { b: $b }) {
+            b
+          }
+        }
+
+        query OpB($b: Int!) {
+          ...MaybeFields
+        }
+    """
+
+    result = multi_schema.execute_sync(
+        query, operation_name="OpB", variable_values={"b": 7}
+    )
+
+    assert not result.errors
+    assert result.data == {"maybeTest": {"b": 7}}
+
+
+def test_shared_fragment_reports_error_for_nullable_operation():
+    query = """
+        fragment MaybeFields on Query {
+          maybeTest(input: { b: $b }) {
+            b
+          }
+        }
+
+        query OpA($b: Int!) {
+          ...MaybeFields
+        }
+
+        query OpB($b: Int) {
+          ...MaybeFields
+        }
+    """
+
+    result = schema.execute_sync(query, operation_name="OpA", variable_values={"b": 7})
+
+    assert result.errors
+    assert len(result.errors) == 1
+    assert isinstance(result.errors[0], StrawberryInputCoercionError)
+    assert (
+        result.errors[0].message
+        == "Variable 'b' must be non-nullable to be used for OneOf Input Object 'MaybeOneOfInput'."
+    )
+
+
+def test_unused_fragment_with_one_of_variable_does_not_crash():
+    query = """
+        fragment UnusedFields on Query {
+          maybeTest(input: { b: $b }) {
+            b
+          }
+        }
+
+        query Find {
+          maybeTest(input: { a: "abc" }) {
+            a
+          }
+        }
+    """
+
+    result = schema.execute_sync(query)
+
+    assert result.errors
+    assert all("variable_definitions" not in err.message for err in result.errors)
+    assert any(
+        "Fragment 'UnusedFields' is never used." in err.message for err in result.errors
+    )
