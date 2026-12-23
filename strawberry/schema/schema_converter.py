@@ -680,6 +680,9 @@ class GraphQLCoreConverter:
         graphql_arguments = {}
         for argument in field.arguments:
             argument_name = self.config.name_converter.from_argument(argument)
+            # arguments are inputs too, so they get the same error as the fields
+            # of input types when they use a model without a definition
+            self._validate_pydantic_field(field, argument.type, is_input=True)
             graphql_arguments[argument_name] = self.from_argument(argument)
 
         return GraphQLField(
