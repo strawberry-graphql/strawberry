@@ -813,6 +813,7 @@ class Schema(BaseSchema):
     ) -> ResultType:
         assert execution_context.graphql_document is not None
 
+        existing_tasks = asyncio.all_tasks()
         async with extensions_runner.executing():
             if not execution_context.result:
                 result = await await_maybe(
@@ -832,6 +833,15 @@ class Schema(BaseSchema):
                 execution_context.result = result
             else:
                 result = execution_context.result
+            pending_tasks = [
+                t
+                for t in asyncio.all_tasks() - existing_tasks
+                if not t.done() and t is not asyncio.current_task()
+            ]
+            if pending_tasks:
+                for task in pending_tasks:
+                    task.cancel()
+                await asyncio.gather(*pending_tasks, return_exceptions=True)
 
             # Also set errors on the execution_context so that it's easier
             # to access in extensions.

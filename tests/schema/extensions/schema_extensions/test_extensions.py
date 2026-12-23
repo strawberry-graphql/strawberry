@@ -1,3 +1,4 @@
+import asyncio
 import contextlib
 import json
 from typing import Any
@@ -1007,3 +1008,42 @@ def test_raise_if_hook_is_not_callable(default_query_types_and_query: SchemaHelp
     assert isinstance(result.errors[0].original_error, ValueError)
     assert result.errors[0].message.startswith("Hook on_operation on <")
     assert result.errors[0].message.endswith("> must be callable, received 'ABC'")
+
+
+@pytest.mark.asyncio
+async def test_extension_exit_waits_for_sibling_tasks():
+    log = []
+    started = asyncio.Event()
+
+    class Ext(SchemaExtension):
+        async def on_operation(self):
+            log.append("enter")
+            yield
+            log.append("exit")
+
+    @strawberry.type
+    class Query:
+        @strawberry.field
+        async def boom(self) -> str:
+            await started.wait()
+            log.append("boom")
+            raise ValueError("boom")
+
+        @strawberry.field
+        async def slow(self) -> str:
+            started.set()
+            try:
+                await asyncio.shield(asyncio.sleep(0.2))
+            except asyncio.CancelledError:
+                await asyncio.sleep(0.05)
+                log.append("slow cleanup")
+                raise
+            log.append("slow done")
+            return "slow"
+
+    schema = strawberry.Schema(query=Query, extensions=[Ext])
+    result = await schema.execute("{ slow boom }")
+    assert result.errors
+    assert log == ["enter", "boom", "slow cleanup", "exit"]
+    await asyncio.sleep(0.3)
+    assert log == ["enter", "boom", "slow cleanup", "exit"]
