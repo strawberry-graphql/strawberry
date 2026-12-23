@@ -60,6 +60,7 @@ from strawberry.schema.exception_handlers import (
     get_error_type,
     get_exception_types,
 )
+from strawberry.schema.operation_tasks import track_current_task
 from strawberry.schema.types.scalar import (
     DEFAULT_SCALAR_REGISTRY,
     _make_scalar_type,
@@ -1308,6 +1309,7 @@ class GraphQLCoreConverter:
             _source: Any, info: GraphQLResolveInfo, **kwargs: Any
         ) -> Any:
             strawberry_info = _strawberry_info_from_graphql(info)
+            track_current_task()
 
             if not field_exception_handlers:
                 return await await_maybe(
