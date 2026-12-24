@@ -666,3 +666,61 @@ def test_codegen_shared_fragments_reverse_module_name_collision(
     assert result.exit_code != 0
     assert "collides with the shared fragments module" in str(result.exception)
     assert list(out.iterdir()) == []
+
+
+@pytest.mark.parametrize("fragment_first", [True, False])
+def test_codegen_shared_fragments_fragment_named_like_helper_import(
+    cli_app: Typer, cli_runner: CliRunner, tmp_path: Path, fragment_first: bool
+):
+    named_like_helper = tmp_path / "a.graphql"
+    named_like_helper.write_text(
+        "fragment NewType on User { name } query A { user { ...NewType } }"
+    )
+    uses_scalar = tmp_path / "b.graphql"
+    uses_scalar.write_text(
+        "fragment F on User { exampleScalar } query B { user { ...F } }"
+    )
+    queries = [named_like_helper, uses_scalar]
+    out = tmp_path / "out"
+
+    result = _run_shared_fragments(
+        cli_app, cli_runner, queries if fragment_first else queries[::-1], out
+    )
+
+    assert result.exit_code != 0
+    assert "NewType would be bound twice in fragments.py" in str(result.exception)
+    assert list(out.iterdir()) == []
+
+
+def test_codegen_shared_fragments_operation_scalar_named_like_fragment(
+    cli_app: Typer, cli_runner: CliRunner, tmp_path: Path
+):
+    query = tmp_path / "viewer.graphql"
+    query.write_text(
+        "fragment ExampleScalar on User { name } "
+        "query Viewer { user { ...ExampleScalar } other: user { exampleScalar } }"
+    )
+    out = tmp_path / "out"
+
+    result = _run_shared_fragments(cli_app, cli_runner, [query], out)
+
+    assert result.exit_code != 0
+    assert "ExampleScalar would be bound twice in viewer.py" in str(result.exception)
+    assert list(out.iterdir()) == []
+
+
+def test_codegen_shared_fragments_fragment_named_like_result_class(
+    cli_app: Typer, cli_runner: CliRunner, tmp_path: Path
+):
+    query = tmp_path / "viewer.graphql"
+    query.write_text(
+        "fragment ViewerResult on User { name } "
+        "query Viewer { user { ...ViewerResult } }"
+    )
+    out = tmp_path / "out"
+
+    result = _run_shared_fragments(cli_app, cli_runner, [query], out)
+
+    assert result.exit_code != 0
+    assert "ViewerResult would be bound twice in viewer.py" in str(result.exception)
+    assert list(out.iterdir()) == []

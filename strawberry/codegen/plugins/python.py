@@ -20,6 +20,7 @@ from strawberry.codegen.types import (
 )
 
 if TYPE_CHECKING:
+    from collections.abc import Iterable
     from pathlib import Path
 
     from strawberry.codegen.types import (
@@ -62,8 +63,21 @@ class SharedFragments:
             self.imports[module] |= names
 
     def render(self) -> str:
+        _ensure_distinct_names(self.classes, self.imports, f"{self.module}.py")
         imports = _format_imports(self.imports)
         return (imports + "\n\n" + "\n\n".join(self.classes.values())).strip()
+
+
+def _ensure_distinct_names(
+    defined: Iterable[str], imports: dict[str, set[str]], filename: str
+) -> None:
+    names = [*set(defined), *(n for module in imports.values() for n in module)]
+    if clashes := sorted({n for n in names if names.count(n) > 1}):
+        raise ValueError(
+            f"{', '.join(clashes)} would be bound twice in {filename}: a generated "
+            "class has the same name as another class or an imported helper. "
+            "Rename the fragment or operation."
+        )
 
 
 def _format_imports(imports: dict[str, set[str]]) -> str:
@@ -127,9 +141,11 @@ class PythonPlugin(QueryCodegenPlugin):
                 for root in (*types, operation.type)
                 for dep in _get_deps(root)
                 if not isinstance(dep, (GraphQLOptional, GraphQLList))
-            } - local_names
+                and dep not in types
+            }
             if imported := set(self.shared_fragments.classes) & used:
                 self.imports[self.shared_fragments.module] |= imported
+            _ensure_distinct_names(local_names, self.imports, self.outfile_name)
             files = [shared_file] if self.shared_fragments.classes else []
 
         imports = self._print_imports()
