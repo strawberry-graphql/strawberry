@@ -8,6 +8,7 @@ from graphql import GraphQLError
 
 import strawberry
 from strawberry.exceptions import StrawberryInputCoercionError
+from strawberry.file_uploads import Upload
 from strawberry.relay import GlobalID, GlobalIDValueError
 
 
@@ -36,6 +37,10 @@ class Query:
     @strawberry.field
     def node_type(self, id: GlobalID) -> str:
         return id.type_name
+
+    @strawberry.field
+    def upload_file(self, file: Upload) -> str:
+        return "uploaded"
 
 
 schema = strawberry.Schema(query=Query)
@@ -90,3 +95,18 @@ def test_valid_global_id_is_converted():
 
     assert not result.errors
     assert result.data == {"nodeType": "Fruit"}
+
+
+def test_invalid_upload_literal_and_variable_are_input_errors():
+    literal_result = schema.execute_sync("{ uploadFile(file: 1) }")
+    assert literal_result.errors
+    (literal_error,) = literal_result.errors
+    assert is_strawberry_input_error(literal_error)
+
+    variable_result = schema.execute_sync(
+        "query ($file: Upload!) { uploadFile(file: $file) }",
+        variable_values={"file": 1},
+    )
+    assert variable_result.errors
+    (variable_error,) = variable_result.errors
+    assert is_strawberry_input_error(variable_error)
