@@ -1498,3 +1498,67 @@ def test_generic_bases_with_wrapped_arguments():
         "optionalIntBox": {"content": [None, 1]},
         "edgeBox": {"content": [{"node": 1}]},
     }
+
+
+def test_specialized_generic_subclass_nested_generics_and_arguments():
+    T = TypeVar("T")
+    U = TypeVar("U")
+
+    @strawberry.type
+    class Box(Generic[U]):
+        item: U
+
+    @strawberry.type
+    class Holder(Generic[T]):
+        @strawberry.field
+        def plain(self) -> T | None:
+            return None
+
+        @strawberry.field
+        def nested(self) -> Box[T]:
+            raise NotImplementedError
+
+        @strawberry.field
+        def take(self, value: T) -> list[T]:
+            return [value]
+
+    @strawberry.type
+    class IntHolder(Holder[int]):
+        @strawberry.field
+        def nested(self) -> Box[int]:
+            return Box(item=42)
+
+    @strawberry.type
+    class IntHolderInherited(Holder[int]):
+        pass
+
+    @strawberry.type
+    class Query:
+        h: IntHolderInherited
+
+    schema = strawberry.Schema(query=Query)
+
+    expected_schema = """
+    type IntBox {
+      item: Int!
+    }
+
+    type IntHolderInherited {
+      plain: Int
+      nested: IntBox!
+      take(value: Int!): [Int!]!
+    }
+
+    type Query {
+      h: IntHolderInherited!
+    }
+    """
+
+    assert str(schema) == textwrap.dedent(expected_schema).strip()
+
+    result = schema.execute_sync(
+        "{ h { plain take(value: 7) } }",
+        root_value=Query(h=IntHolderInherited()),
+    )
+    assert not result.errors
+    assert result.data == {"h": {"plain": None, "take": [7]}}
