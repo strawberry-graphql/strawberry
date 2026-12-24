@@ -50,6 +50,7 @@ from strawberry.extensions.directives import (
 )
 from strawberry.extensions.runner import SchemaExtensionsRunner
 from strawberry.printer import print_schema
+from strawberry.schema.operation_tasks import OperationTaskScope
 from strawberry.schema.schema_converter import GraphQLCoreConverter
 from strawberry.schema.validation_rules.maybe_null import MaybeNullValidationRule
 from strawberry.schema.validation_rules.one_of import OneOfInputValidationRule
@@ -813,41 +814,46 @@ class Schema(BaseSchema):
     ) -> ResultType:
         assert execution_context.graphql_document is not None
 
-        async with extensions_runner.executing():
-            if not execution_context.result:
-                result = await await_maybe(
-                    execute_function(
-                        self._schema,
-                        execution_context.graphql_document,
-                        root_value=execution_context.root_value,
-                        middleware=middleware_manager,
-                        variable_values=execution_context.variables,
-                        operation_name=execution_context.operation_name,
-                        context_value=execution_context.context,
-                        is_awaitable=optimized_is_awaitable,
-                        **execution_context_class_kwargs(self.execution_context_class),
-                        **custom_context_kwargs,
+        # Exit extensions only after tasks owned by this operation
+        # have finished: a resolver that raised can leave siblings
+        # running, and they must not outlive the extension context.
+        async with OperationTaskScope():
+            async with extensions_runner.executing():
+                if not execution_context.result:
+                    result = await await_maybe(
+                        execute_function(
+                            self._schema,
+                            execution_context.graphql_document,
+                            root_value=execution_context.root_value,
+                            middleware=middleware_manager,
+                            variable_values=execution_context.variables,
+                            operation_name=execution_context.operation_name,
+                            context_value=execution_context.context,
+                            is_awaitable=optimized_is_awaitable,
+                            **execution_context_class_kwargs(
+                                self.execution_context_class
+                            ),
+                            **custom_context_kwargs,
+                        )
                     )
-                )
-                execution_context.result = result
-            else:
-                result = execution_context.result
+                    execution_context.result = result
+                else:
+                    result = execution_context.result
+                    # Also set errors on the execution_context so that it's easier
+                # to access in extensions.
+                #
+                # TODO: maybe here use the first result from incremental execution
+                # if it exists.
+                if isinstance(result, GraphQLExecutionResult) and result.errors:
+                    execution_context.pre_execution_errors = result.errors
 
-            # Also set errors on the execution_context so that it's easier
-            # to access in extensions.
-            #
-            # TODO: maybe here use the first result from incremental execution
-            # if it exists.
-            if isinstance(result, GraphQLExecutionResult) and result.errors:
-                execution_context.pre_execution_errors = result.errors
+                    # Run the `Schema.process_errors` function here before
+                    # extensions have a chance to modify them (see the MaskErrors
+                    # extension). That way we can log the original errors but
+                    # only return a sanitised version to the client.
+                    self._process_errors(result.errors, execution_context)
 
-                # Run the `Schema.process_errors` function here before
-                # extensions have a chance to modify them (see the MaskErrors
-                # extension). That way we can log the original errors but
-                # only return a sanitised version to the client.
-                self._process_errors(result.errors, execution_context)
-
-        return result
+            return result
 
     async def execute(  # noqa: PLR0917
         self,

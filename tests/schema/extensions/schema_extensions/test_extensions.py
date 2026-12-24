@@ -1,3 +1,4 @@
+import asyncio
 import contextlib
 import json
 from typing import Any
@@ -1007,3 +1008,135 @@ def test_raise_if_hook_is_not_callable(default_query_types_and_query: SchemaHelp
     assert isinstance(result.errors[0].original_error, ValueError)
     assert result.errors[0].message.startswith("Hook on_operation on <")
     assert result.errors[0].message.endswith("> must be callable, received 'ABC'")
+
+
+@pytest.mark.asyncio
+async def test_extension_exit_waits_for_sibling_tasks():
+    log = []
+    started = asyncio.Event()
+
+    class Ext(SchemaExtension):
+        async def on_operation(self):
+            log.append("enter")
+            yield
+            log.append("exit")
+
+    @strawberry.type
+    class Query:
+        @strawberry.field
+        async def boom(self) -> str:
+            await started.wait()
+            log.append("boom")
+            raise ValueError("boom")
+
+        @strawberry.field
+        async def slow(self) -> str:
+            started.set()
+            try:
+                await asyncio.shield(asyncio.sleep(0.2))
+            except asyncio.CancelledError:
+                await asyncio.shield(asyncio.sleep(0.05))
+                log.append("slow cleanup")
+                raise
+            log.append("slow done")
+            return "slow"
+
+    schema = strawberry.Schema(query=Query, extensions=[Ext])
+    result = await schema.execute("{ slow boom }")
+    assert result.errors
+    assert log == ["enter", "boom", "slow cleanup", "exit"]
+    await asyncio.sleep(0.6)
+    assert log == ["enter", "boom", "slow cleanup", "exit"]
+
+
+@pytest.mark.asyncio
+async def test_extension_exit_leaves_other_operations_tasks_alone():
+    log: list[str] = []
+
+    class Ext(SchemaExtension):
+        async def on_operation(self):
+            log.append("enter")
+            yield
+            log.append("exit")
+
+    @strawberry.type
+    class Query:
+        @strawberry.field
+        async def boom(self) -> str:
+            raise ValueError("boom")
+
+        @strawberry.field
+        async def slow(self) -> str:
+            try:
+                await asyncio.shield(asyncio.sleep(0.2))
+            except asyncio.CancelledError:
+                await asyncio.shield(asyncio.sleep(0.05))
+                log.append("slow cleanup")
+                raise
+            log.append("slow done")
+            return "slow"
+
+        @strawberry.field
+        async def long(self) -> str:
+            await asyncio.sleep(0.6)
+            log.append("long done")
+            return "long"
+
+    schema = strawberry.Schema(query=Query, extensions=[Ext])
+
+    async def unrelated() -> str:
+        await asyncio.sleep(0.6)
+        log.append("unrelated done")
+        return "unrelated"
+
+    failing = asyncio.create_task(schema.execute("{ slow boom }"))
+    other = asyncio.create_task(schema.execute("{ long }"))
+    background = asyncio.create_task(unrelated())
+    result = await failing
+    assert result.errors
+    assert not other.done()
+    assert not background.done()
+    assert (await other).data == {"long": "long"}
+    assert await background == "unrelated"
+    assert log.index("slow cleanup") < log.index("exit")
+    assert "long done" in log
+    assert "unrelated done" in log
+
+
+@pytest.mark.asyncio
+async def test_extension_exit_after_operation_cancellation():
+    log: list[str] = []
+    worker_started = asyncio.Event()
+
+    class Ext(SchemaExtension):
+        async def on_operation(self):
+            log.append("enter")
+            try:
+                yield
+            finally:
+                log.append("exit")
+
+    @strawberry.type
+    class Query:
+        @strawberry.field
+        async def hang(self) -> str:
+            async def worker() -> None:
+                worker_started.set()
+                try:
+                    await asyncio.sleep(10)
+                except asyncio.CancelledError:
+                    await asyncio.shield(asyncio.sleep(0.05))
+                    log.append("worker cleanup")
+                    raise
+
+            _worker_task = asyncio.create_task(worker())  # noqa: RUF006
+            await asyncio.sleep(10)
+            return "hang"
+
+    schema = strawberry.Schema(query=Query, extensions=[Ext])
+    operation = asyncio.create_task(schema.execute("{ hang }"))
+    await asyncio.wait_for(worker_started.wait(), timeout=5)
+    operation.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await operation
+    assert log == ["enter", "worker cleanup", "exit"]
