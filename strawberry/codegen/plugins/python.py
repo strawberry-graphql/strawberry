@@ -63,6 +63,16 @@ class SharedFragments:
             self.imports[module] |= names
 
     def render(self) -> str:
+        builtins = {
+            p.type
+            for p in PythonPlugin.SCALARS_TO_PYTHON_TYPES.values()
+            if p.module is None
+        }
+        if shadowing := sorted(builtins & self.classes.keys()):
+            raise ValueError(
+                f"{', '.join(shadowing)} would shadow a builtin type in "
+                f"{self.module}.py. Rename the fragment."
+            )
         _ensure_distinct_names(self.classes, self.imports, f"{self.module}.py")
         imports = _format_imports(self.imports)
         return (imports + "\n\n" + "\n\n".join(self.classes.values())).strip()
@@ -125,17 +135,14 @@ class PythonPlugin(QueryCodegenPlugin):
                 )
             types = [t for t in types if t not in shared]
 
-        printed_types = list(filter(None, (self._print_type(type) for type in types)))
+        printed = [(type_, self._print_type(type_)) for type_ in types]
+        printed_types = [code for _, code in printed if code]
 
         if self.shared_fragments is None or not shared:
             files = []
         else:
             shared_file = self._shared_file(shared)
-            local_names = {
-                t.name
-                for t in types
-                if not isinstance(t, (GraphQLOptional, GraphQLList))
-            }
+            local_names = {t.name for t, code in printed if code}
             used = {
                 dep.name
                 for root in (*types, operation.type)

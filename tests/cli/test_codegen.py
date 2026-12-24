@@ -724,3 +724,25 @@ def test_codegen_shared_fragments_fragment_named_like_result_class(
     assert result.exit_code != 0
     assert "ViewerResult would be bound twice in viewer.py" in str(result.exception)
     assert list(out.iterdir()) == []
+
+
+@pytest.mark.parametrize("fragment_first", [True, False])
+def test_codegen_shared_fragments_fragment_named_like_builtin_scalar(
+    cli_app: Typer, cli_runner: CliRunner, tmp_path: Path, fragment_first: bool
+):
+    named_like_builtin = tmp_path / "a.graphql"
+    named_like_builtin.write_text(
+        "fragment str on User { name } query A { user { ...str } }"
+    )
+    uses_builtin = tmp_path / "b.graphql"
+    uses_builtin.write_text("fragment F on User { age name } query B { user { ...F } }")
+    queries = [named_like_builtin, uses_builtin]
+    out = tmp_path / "out"
+
+    result = _run_shared_fragments(
+        cli_app, cli_runner, queries if fragment_first else queries[::-1], out
+    )
+
+    assert result.exit_code != 0
+    assert "str would shadow a builtin type in fragments.py" in str(result.exception)
+    assert list(out.iterdir()) == []
