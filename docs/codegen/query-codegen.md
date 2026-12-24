@@ -103,8 +103,9 @@ Query code generation is usually used to generate types for clients using your
 GraphQL APIs.
 
 Tools like [GraphQL Codegen](https://www.graphql-code-generator.com/) exist in
-order in order in order to create types and code for your clients. Strawberry's codegen feature
-aims to address a similar problem without needing to install a separate tool.
+order in order in order to create types and code for your clients. Strawberry's
+codegen feature aims to address a similar problem without needing to install a
+separate tool.
 
 ## Plugin system
 
