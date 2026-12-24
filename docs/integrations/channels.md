@@ -247,7 +247,7 @@ application = GraphQLProtocolTypeRouter(
 This approach is not very flexible, taking away some useful capabilities of
 Channels. For more complex deployments, i.e you want to integrate several ASGI
 applications on different URLs and protocols, like what is described in the
-[Channels documentation](https://channels.readthedocs.io/en/stable/topics/protocols.html).
+[Channels documentation](https://channels.readthedocs.io/en/stable/topics/routing.html).
 You will probably craft your own
 [`ProtocolTypeRouter`](https://channels.readthedocs.io/en/stable/topics/routing.html#protocoltyperouter).
 
@@ -400,7 +400,7 @@ class Subscription:
 ```
 
 Note the change in return signature for `join_chat_rooms` and the `yield None`
-after entering the `listen_to_channel` context manger.
+after entering the `listen_to_channel` context manager.
 
 ## Testing
 
@@ -497,7 +497,7 @@ can be extended:
 ### Passing connection params
 
 Connection parameters can be passed using the `connection_params` parameter of
-the `GraphQLWebsocketCommunicator` class. This is particularily useful to test
+the `GraphQLWebsocketCommunicator` class. This is particularly useful to test
 websocket authentication.
 
 ```python
@@ -587,6 +587,12 @@ class MyGraphQLHTTPConsumer(GraphQLHTTPConsumer):
 - `subscription_protocols`: optional, defaults to
   `(GRAPHQL_TRANSPORT_WS_PROTOCOL, GRAPHQL_WS_PROTOCOL)`, the allowed WebSocket
   subscription protocols.
+- `connection_init_wait_timeout`: optional, defaults to `timedelta(minutes=1)`,
+  the maximum time to wait for the connection initialization message on a
+  WebSocket connection, for both the `graphql-transport-ws`
+  [protocol](https://github.com/enisdenjo/graphql-ws/blob/master/PROTOCOL.md#connectioninit)
+  and the legacy `graphql-ws` protocol. A connection that does not send it in
+  time is closed with code `4408`.
 - `allowed_origins`: optional, defaults to `()`, the origins of browser pages
   other than your own that may open WebSocket connections, such as
   `["https://app.example.com"]`. Same-origin pages and clients that don't send

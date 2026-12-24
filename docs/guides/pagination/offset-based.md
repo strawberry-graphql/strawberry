@@ -206,10 +206,10 @@ strawberry dev example:schema
 You will get the following message:
 
 ```text
-Running strawberry on http://0.0.0.0:8000/graphql 🍓
+Running strawberry on http://127.0.0.1:8000/graphql 🍓
 ```
 
-Go to [http://0.0.0.0:8000/graphql](http://0.0.0.0:8000/graphql) to open
+Go to [http://127.0.0.1:8000/graphql](http://127.0.0.1:8000/graphql) to open
 **GraphiQL**, and run the following query to get first two users, ordered by
 name:
 

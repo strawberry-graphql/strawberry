@@ -220,9 +220,9 @@ able to find them.
 <Note>
 
 If you don't need any custom logic for your resolve_reference, you can omit it
-and Strawberry will automatically instanciate the type for you. For example, if
+and Strawberry will automatically instantiate the type for you. For example, if
 we had a `Book` type with only an `id` field, Strawberry would be able to
-instanciate it for us based on the data returned by the gateway.
+instantiate it for us based on the data returned by the gateway.
 
 ```python
 @strawberry.federation.type(keys=["id"])

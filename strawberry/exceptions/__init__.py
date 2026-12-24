@@ -2,13 +2,15 @@ from __future__ import annotations
 
 import inspect
 from functools import cached_property
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from graphql import GraphQLError
 
 from .conflicting_arguments import ConflictingArgumentsError
+from .conflicting_inherited_fields import ConflictingInheritedFieldsError
 from .duplicated_type_name import DuplicatedTypeName
 from .exception import StrawberryException, UnableToFindExceptionSource
+from .guarded_field_override import GuardedFieldOverrideError
 from .handler import setup_exception_handler
 from .invalid_argument_type import InvalidArgumentTypeError
 from .invalid_one_of_input_field import InvalidOneOfInputFieldError
@@ -98,6 +100,19 @@ class MissingTypesForGenericError(Exception):
 
     def __init__(self, annotation: StrawberryType | type) -> None:
         message = f'The type "{annotation!r}" is generic, but no type has been passed'
+
+        super().__init__(message)
+
+
+class MissingListItemTypeError(Exception):
+    """Raised when a list annotation does not say what the list contains."""
+
+    def __init__(self, annotation: Any) -> None:
+        name = getattr(annotation, "__name__", annotation)
+        message = (
+            f"The list annotation `{name}` must specify the type of its items, "
+            "for example `list[int]`"
+        )
 
         super().__init__(message)
 
@@ -252,9 +267,11 @@ class PermissionReturnedNonBooleanError(Exception):
 __all__ = [
     "AmbiguousCastError",
     "ConflictingArgumentsError",
+    "ConflictingInheritedFieldsError",
     "DuplicatedTypeName",
     "FieldWithResolverAndDefaultFactoryError",
     "FieldWithResolverAndDefaultValueError",
+    "GuardedFieldOverrideError",
     "InvalidArgumentTypeError",
     "InvalidCustomContext",
     "InvalidDefaultFactoryError",
@@ -266,6 +283,7 @@ __all__ = [
     "MaybeFieldOnOutputTypeError",
     "MissingArgumentsAnnotationsError",
     "MissingFieldAnnotationError",
+    "MissingListItemTypeError",
     "MissingOptionalDependenciesError",
     "MissingQueryError",
     "MissingReturnAnnotationError",

@@ -375,7 +375,9 @@ class DebuggableGraphQLWSHandler(BaseGraphQLWSHandler[dict[str, object], object]
     def context(self):
         self.original_context["ws"] = self.websocket
         self.original_context["get_tasks"] = self.get_tasks
-        self.original_context["connectionInitTimeoutTask"] = None
+        self.original_context["connectionInitTimeoutTask"] = (
+            self.connection_init_timeout_task
+        )
         return self.original_context
 
     @context.setter

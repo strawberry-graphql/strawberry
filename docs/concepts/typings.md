@@ -46,7 +46,7 @@ express the required Strawberry graphQL type annotation.
 
 - Annotate a list of types with `list[Type]`.
 - The annotation `|` is shorthand for `typing.Union[]`, allowing either of
-  `typing.Union[TypeA, TypeB]` or `TypeA | TypeB` interchangably.
+  `typing.Union[TypeA, TypeB]` or `TypeA | TypeB` interchangeably.
 - The annotation `typing.Optional[Type]` is shorthand for
   `typing.Union[None, Type]`, which is itself equivalent to `None | Type`.
 

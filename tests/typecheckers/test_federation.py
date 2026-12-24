@@ -98,7 +98,7 @@ def test_federation_type():
             ),
             Result(
                 type="information",
-                message="Revealed type: `(self: User, *, name: str) -> None`",
+                message="Revealed type: `(self: User, /, *, name: str) -> None`",
                 line=19,
                 column=13,
             ),
@@ -194,7 +194,7 @@ def test_federation_interface():
             ),
             Result(
                 type="information",
-                message="Revealed type: `(self: User, *, name: str, age: int) -> None`",
+                message="Revealed type: `(self: User, /, *, name: str, age: int) -> None`",
                 line=15,
                 column=13,
             ),
@@ -288,7 +288,7 @@ def test_federation_input():
             ),
             Result(
                 type="information",
-                message="Revealed type: `(self: User, *, name: str) -> None`",
+                message="Revealed type: `(self: User, /, *, name: str) -> None`",
                 line=13,
                 column=13,
             ),

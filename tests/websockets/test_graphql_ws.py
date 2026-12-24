@@ -2,7 +2,9 @@ from __future__ import annotations
 
 import asyncio
 import json
+import time
 from collections.abc import AsyncGenerator
+from datetime import timedelta
 from typing import TYPE_CHECKING
 from unittest import mock
 
@@ -255,6 +257,108 @@ async def test_rejecting_connection_with_custom_connection_error_payload(
     assert not ws_raw.close_reason
 
 
+async def test_connection_init_timeout(http_client_class: type[HttpClient]):
+    """Like on graphql-transport-ws, a connection that does not send
+    connection_init in time is closed with 4408."""
+    test_client = http_client_class(
+        schema, connection_init_wait_timeout=timedelta(seconds=0)
+    )
+
+    async with test_client.ws_connect(
+        "/graphql", protocols=[GRAPHQL_WS_PROTOCOL]
+    ) as ws:
+        await ws.receive(timeout=2)
+        assert ws.closed
+        assert ws.close_code == 4408
+        assert ws.close_reason == "Connection initialisation timeout"
+
+
+async def test_connection_init_cancels_the_timeout(ws: WebSocketClient):
+    await ws.send_legacy_message(
+        {
+            "type": "start",
+            "id": "demo",
+            "payload": {
+                "query": "subscription { debug { isConnectionInitTimeoutTaskDone } }"
+            },
+        }
+    )
+
+    data_message: DataMessage = await ws.receive_json()
+    assert data_message["type"] == "data"
+    assert data_message["payload"]["data"] == {
+        "debug": {"isConnectionInitTimeoutTaskDone": True}
+    }
+
+    complete_message: CompleteMessage = await ws.receive_json()
+    assert complete_message["type"] == "complete"
+
+
+async def test_repeated_connection_init_is_ignored(ws_raw: WebSocketClient):
+    """A repeated connection_init must not replace the connection params,
+    call on_ws_connect again or start another keep-alive task."""
+    ws = ws_raw
+
+    await ws.send_legacy_message(
+        {"type": "connection_init", "payload": {"strawberry": "rocks"}}
+    )
+    connection_ack_message: ConnectionAckMessage = await ws.receive_json()
+    assert connection_ack_message == {"type": "connection_ack"}
+
+    # on_ws_connect would reject this payload if it ran again
+    await ws.send_legacy_message(
+        {"type": "connection_init", "payload": {"test-reject": True}}
+    )
+    # and a first connection_init with this payload would close the connection
+    await ws.send_legacy_message({"type": "connection_init", "payload": "rocks"})
+    await ws.send_legacy_message(
+        {
+            "type": "start",
+            "id": "demo",
+            "payload": {"query": "subscription { connectionParams }"},
+        }
+    )
+
+    data_message: DataMessage = await ws.receive_json()
+    assert data_message["type"] == "data"
+    assert data_message["payload"]["data"] == {
+        "connectionParams": {"strawberry": "rocks"}
+    }
+    assert not ws.closed
+
+
+async def test_repeated_connection_init_does_not_add_keep_alives(
+    http_client_class: type[HttpClient],
+):
+    # Each keep-alive task sends one "ka" as it starts, then none for 10 s.
+    http_client = http_client_class(schema, keep_alive=True, keep_alive_interval=10)
+
+    async with http_client.ws_connect(
+        "/graphql", protocols=[GRAPHQL_WS_PROTOCOL]
+    ) as ws:
+        for _ in range(5):
+            await ws.send_legacy_message({"type": "connection_init"})
+        await ws.send_legacy_message(
+            {
+                "type": "start",
+                "id": "demo",
+                "payload": {
+                    "query": 'subscription { echo(message: "Hi", delay: 0.2) }'
+                },
+            }
+        )
+
+        message_types = []
+        while not message_types or message_types[-1] != "complete":
+            message = await ws.receive_json()
+            message_types.append(message["type"])
+
+        assert message_types.count("connection_ack") == 1
+        assert message_types.count("ka") == 1
+
+        await ws.send_legacy_message({"type": "connection_terminate"})
+
+
 async def test_start_without_connection_init_is_rejected(
     ws_raw: WebSocketClient,
 ):
@@ -350,7 +454,13 @@ async def test_sends_keep_alive(http_client_class: type[HttpClient]):
         assert ka_or_data_message["id"] == "demo"
         assert ka_or_data_message["payload"]["data"] == {"echo": "Hi"}
 
+        # Litestar's receive_json blocks the event loop, so asyncio.timeout can't
+        # interrupt it; check a wall-clock deadline between frames instead.
+        deadline = time.monotonic() + 5
         complete_message: CompleteMessage = await ws.receive_json()
+        while complete_message["type"] == "ka":
+            assert time.monotonic() < deadline, "no complete frame within 5s"
+            complete_message = await ws.receive_json()
         assert complete_message["type"] == "complete"
         assert complete_message["id"] == "demo"
 
@@ -908,7 +1018,7 @@ async def test_max_subscriptions_per_connection(http_client_class: type[HttpClie
                 "type": "start",
                 "id": "sub1",
                 "payload": {
-                    "query": 'subscription { infinity(message: "Hi") }',
+                    "query": 'subscription { yieldOnceAndWait(message: "Hi") }',
                 },
             }
         )
@@ -921,7 +1031,7 @@ async def test_max_subscriptions_per_connection(http_client_class: type[HttpClie
                 "type": "start",
                 "id": "sub2",
                 "payload": {
-                    "query": 'subscription { infinity(message: "Hi") }',
+                    "query": 'subscription { yieldOnceAndWait(message: "Hi") }',
                 },
             }
         )
@@ -935,7 +1045,7 @@ async def test_max_subscriptions_per_connection(http_client_class: type[HttpClie
                 "type": "start",
                 "id": "sub3",
                 "payload": {
-                    "query": 'subscription { infinity(message: "Hi") }',
+                    "query": 'subscription { yieldOnceAndWait(message: "Hi") }',
                 },
             }
         )
@@ -952,7 +1062,7 @@ async def test_max_subscriptions_per_connection(http_client_class: type[HttpClie
                 "type": "start",
                 "id": "sub4",
                 "payload": {
-                    "query": 'subscription { infinity(message: "Hi") }',
+                    "query": 'subscription { yieldOnceAndWait(message: "Hi") }',
                 },
             }
         )
@@ -987,7 +1097,7 @@ async def test_reusing_operation_id_does_not_count_against_limit(
                 "type": "start",
                 "id": "sub1",
                 "payload": {
-                    "query": 'subscription { infinity(message: "Hi") }',
+                    "query": 'subscription { yieldOnceAndWait(message: "Hi") }',
                 },
             }
         )
@@ -1000,7 +1110,7 @@ async def test_reusing_operation_id_does_not_count_against_limit(
                 "type": "start",
                 "id": "sub2",
                 "payload": {
-                    "query": 'subscription { infinity(message: "Hi") }',
+                    "query": 'subscription { yieldOnceAndWait(message: "Hi") }',
                 },
             }
         )
@@ -1014,7 +1124,7 @@ async def test_reusing_operation_id_does_not_count_against_limit(
                 "type": "start",
                 "id": "sub1",
                 "payload": {
-                    "query": 'subscription { infinity(message: "Hello") }',
+                    "query": 'subscription { yieldOnceAndWait(message: "Hello") }',
                 },
             }
         )
@@ -1142,7 +1252,7 @@ async def test_max_subscriptions_per_connection_disabled(
                     "type": "start",
                     "id": f"sub{i}",
                     "payload": {
-                        "query": 'subscription { infinity(message: "Hi") }',
+                        "query": 'subscription { yieldOnceAndWait(message: "Hi") }',
                     },
                 }
             )

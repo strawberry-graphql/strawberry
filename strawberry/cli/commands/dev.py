@@ -24,8 +24,16 @@ class LogLevel(StrEnum):
 def dev(
     schema: str,
     host: Annotated[
-        str, typer.Option("-h", "--host", help="Host to bind the server to.")
-    ] = "0.0.0.0",  # noqa: S104
+        str,
+        typer.Option(
+            "-h",
+            "--host",
+            help=(
+                "Host to bind the server to. Defaults to the loopback interface; "
+                "pass 0.0.0.0 to accept connections from other machines."
+            ),
+        ),
+    ] = "127.0.0.1",
     port: Annotated[
         int, typer.Option("-p", "--port", help="Port to bind the server to.")
     ] = 8000,

@@ -236,7 +236,7 @@ for most use cases.
 
 <Note>
 
-`relay.ListConnection` implementes the limit/offset by using slices. That means
+`relay.ListConnection` implements the limit/offset by using slices. That means
 that you can override what the slice does by customizing the `__getitem__`
 method of the object returned by your nodes resolver.
 

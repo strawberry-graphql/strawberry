@@ -50,7 +50,7 @@ strawberry dev app
 ```
 
 Open the dev server by clicking on the following link:
-[http://0.0.0.0:8000/graphql](http://0.0.0.0:8000/graphql)
+[http://127.0.0.1:8000/graphql](http://127.0.0.1:8000/graphql)
 
 This will open GraphiQL where you can test the API.
 

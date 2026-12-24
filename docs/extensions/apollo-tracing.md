@@ -8,7 +8,7 @@ tags: tracing
 
 This extension adds
 [tracing information](https://github.com/apollographql/apollo-tracing) to your
-response for [Apollo Engine](https://www.apollographql.com/platform/).
+response for [Apollo Engine](https://www.apollographql.com/graphos).
 
 ## Usage example:
 

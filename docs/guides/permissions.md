@@ -221,6 +221,48 @@ consider if it is possible to use alternative solutions like the `@skip` or
 without permission. Check the GraphQL documentation for more information on
 [directives](https://graphql.org/learn/queries/#directives).
 
+## Inherited fields
+
+A field inherited from a parent type or interface keeps its permission classes
+and extensions. An override declared with `strawberry.field()`, or with a
+resolver, keeps them too, unless it passes its own:
+
+```python
+import strawberry
+
+
+@strawberry.interface
+class Account:
+    email: str = strawberry.field(permission_classes=[IsAuthenticated])
+
+
+@strawberry.type
+class Company(Account):
+    # still requires IsAuthenticated
+    email: str = strawberry.field(description="Billing email")
+
+
+@strawberry.type
+class Newsletter(Account):
+    # replaces the permission classes, here removing them
+    email: str = strawberry.field(permission_classes=[])
+```
+
+Passing `permission_classes` replaces the inherited permission classes, and
+passing `extensions` replaces the inherited extensions, so `[]` removes them.
+Extensions are only kept when the override doesn't change the resolver of the
+field, as they can depend on it; otherwise Strawberry raises
+[`GuardedFieldOverrideError`](../errors/guarded-field-override.md) until the
+override passes `extensions`. A plain annotation like `email: str` can't
+override a field with permission classes or extensions, and raises the same
+error.
+
+When a type inherits a field from parents that declare it with different
+permission classes or extensions, Strawberry raises
+[`ConflictingInheritedFieldsError`](../errors/conflicting-inherited-fields.md)
+instead of picking one of them, so the type has to declare the field with the
+ones it should have.
+
 ## Customizable Error Handling
 
 To customize the error handling, the `on_unauthorized` method on the

@@ -238,7 +238,7 @@ class ChannelsHttpClient(HttpClient):
             body=body,
             headers=header_tuples,
         )
-        response = await communicator.get_response()
+        response = await communicator.get_response(timeout=10)
 
         return Response(
             status_code=response["status"],

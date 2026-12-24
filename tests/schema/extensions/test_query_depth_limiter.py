@@ -6,9 +6,10 @@ from graphql import (
     specified_rules,
     validate,
 )
+from pytest_mock import MockerFixture
 
 import strawberry
-from strawberry.extensions import QueryDepthLimiter
+from strawberry.extensions import QueryDepthLimiter, query_depth_limiter
 from strawberry.extensions.query_depth_limiter import (
     IgnoreContext,
     ShouldIgnoreType,
@@ -240,6 +241,185 @@ def test_circular_fragments_do_not_recurse_forever():
 
     assert not errors
     assert result == {"Crash": 1}
+
+
+def test_nested_fragment_spreads_are_walked_once_per_depth(mocker: MockerFixture):
+    # every fragment spreads the next one twice, so expanding the spreads
+    # naively would walk the last fragment 2 ** 20 times
+    levels = 20
+    fragments = "\n".join(
+        f"fragment F{i} on Human {{ ...F{i + 1} ...F{i + 1} }}" for i in range(levels)
+    )
+    query = f"""
+    query read {{
+      user {{
+        ...F0
+      }}
+    }}
+    {fragments}
+    fragment F{levels} on Human {{
+      address {{
+        city
+      }}
+    }}
+    """
+    spy = mocker.spy(query_depth_limiter, "determine_depth")
+
+    errors, result = run_query(query, 10)
+
+    assert not errors
+    assert result == {"read": 2}
+    # the operation and its fields, plus two walks per fragment (one per spread
+    # of the previous fragment, both of which share the memoised result)
+    assert spy.call_count <= 4 * (levels + 2)
+
+
+def test_fragment_shared_by_many_operations_is_walked_once(mocker: MockerFixture):
+    operations = "\n".join(
+        f"query read{i} {{ user {{ ...humanInfo }} }}" for i in range(50)
+    )
+    query = f"""
+    fragment humanInfo on Human {{
+      address {{
+        city
+      }}
+    }}
+    {operations}
+    """
+    spy = mocker.spy(query_depth_limiter, "determine_depth")
+
+    errors, result = run_query(query, 10)
+
+    assert not errors
+    assert result == {f"read{i}": 2 for i in range(50)}
+    # the operations and their `user` field, and a single walk of the fragment
+    assert spy.call_count <= 3 * 50 + 4
+
+
+def test_too_deep_fragment_is_reported_once_per_depth():
+    query = """
+    query read {
+      user {
+        ...addressInfo
+        ...addressInfo
+      }
+    }
+    fragment addressInfo on Human {
+      address {
+        city
+      }
+    }
+    """
+
+    errors, _result = run_query(query, 1)
+
+    assert [error.message for error in errors] == [
+        "'read' exceeds maximum operation depth of 1"
+    ]
+
+
+def test_too_deep_fragment_is_reported_for_every_operation_spreading_it():
+    # `second` reaches `addressInfo` through `userInfo`, which `first` already
+    # measured at the same depth
+    query = """
+    query first {
+      user {
+        ...userInfo
+      }
+    }
+    query second {
+      user {
+        ...userInfo
+        ...userInfo
+      }
+    }
+    query shallow {
+      user {
+        name
+      }
+    }
+    fragment userInfo on Human {
+      ...addressInfo
+    }
+    fragment addressInfo on Human {
+      address {
+        city
+      }
+    }
+    """
+
+    errors, _result = run_query(query, 1)
+
+    assert [error.message for error in errors] == [
+        "'first' exceeds maximum operation depth of 1",
+        "'second' exceeds maximum operation depth of 1",
+    ]
+
+
+def test_too_deep_fragment_reached_through_another_fragment_names_the_operation():
+    # `first` measures `addressInfo` directly, then `userInfo`, which only
+    # reuses that result; `second` reuses `userInfo` in turn
+    query = """
+    query first {
+      user {
+        ...addressInfo
+        ...userInfo
+      }
+    }
+    query second {
+      user {
+        ...userInfo
+      }
+    }
+    fragment userInfo on Human {
+      ...addressInfo
+    }
+    fragment addressInfo on Human {
+      address {
+        city
+      }
+    }
+    """
+
+    errors, _result = run_query(query, 1)
+
+    assert [error.message for error in errors] == [
+        "'first' exceeds maximum operation depth of 1",
+        "'second' exceeds maximum operation depth of 1",
+    ]
+
+
+def test_unknown_fragment_spread_is_reported_as_validation_error():
+    query = """
+    query read {
+      user {
+        ...missing
+      }
+    }
+    """
+
+    errors, result = run_query(query, 10)
+
+    assert result == {"read": 1}
+    assert [error.message for error in errors] == ["Unknown fragment 'missing'."]
+
+
+def test_unknown_fragment_spread_as_extension():
+    @strawberry.type
+    class Query:
+        @strawberry.field
+        def user(self) -> Human:
+            return Human(name="matt", email="", address=None, pets=[])  # type: ignore[arg-type]
+
+    schema = strawberry.Schema(
+        Query, extensions=[lambda: QueryDepthLimiter(max_depth=10)]
+    )
+
+    result = schema.execute_sync("{ user { ...missing } }")
+
+    assert result.data is None
+    assert result.errors is not None
+    assert [error.message for error in result.errors] == ["Unknown fragment 'missing'."]
 
 
 def test_should_ignore_the_introspection_query():

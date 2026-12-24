@@ -10,6 +10,7 @@ from inline_snapshot import snapshot
 
 import strawberry
 from strawberry.exceptions import (
+    GuardedFieldOverrideError,
     InvalidStrawberryFieldAnnotationError,
     MultipleStrawberryFieldsError,
     UndecoratedSubclassError,
@@ -731,15 +732,23 @@ def test_fields_declared_on_a_strawberry_interface_keep_their_configuration():
 
 
 def test_redeclared_fields_override_the_strawberry_interface_configuration():
-    # same as @strawberry.type: redeclaring a field replaces the inherited one
+    # same as @strawberry.type: a plain annotation can't drop the permission
+    # classes of the inherited field, `permission_classes=[]` does
     @strawberry.interface
     class Account:
         email: str = strawberry.field(permission_classes=[IsAdmin])
 
+    with pytest.raises(GuardedFieldOverrideError, match="Field `email` on type"):
+
+        @strawberry.pydantic.type
+        class PlainUser(pydantic.BaseModel, Account):
+            name: str
+            email: str
+
     @strawberry.pydantic.type
     class User(pydantic.BaseModel, Account):
         name: str
-        email: str
+        email: Annotated[str, strawberry.field(permission_classes=[])]
 
     result = _query_email(User, User(name="Ada", email="ada@example.com"))
 

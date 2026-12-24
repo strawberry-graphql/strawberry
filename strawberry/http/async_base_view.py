@@ -1,5 +1,6 @@
 import abc
 import asyncio
+import inspect
 import json
 import logging
 from collections.abc import AsyncGenerator, Callable, Collection, Mapping, Sequence
@@ -198,6 +199,10 @@ class AsyncBaseHTTPView(
         Override it for rules a list can't express, such as allowing every
         subdomain. Allowing an origin lets pages on it act with the user's
         cookies, so only allow origins you trust.
+
+        It must be a regular method that returns ``True`` or ``False``. Only
+        ``True`` allows the origin: any other result, including the awaitable
+        an ``async def`` override returns, rejects the connection.
         """
         if "*" in self.allowed_origins:
             return True
@@ -223,16 +228,46 @@ class AsyncBaseHTTPView(
         ):
             return True
 
-        if self.is_websocket_origin_allowed(request, origin):
+        allowed = self.is_websocket_origin_allowed(request, origin)
+
+        if allowed is True:
             return True
 
-        logger.warning(
-            "Rejected WebSocket connection from origin %r to host %r. If pages "
-            "on this origin should be able to connect, add it to "
-            "`allowed_origins`.",
-            origin,
-            host,
-        )
+        if allowed is False:
+            logger.warning(
+                "Rejected WebSocket connection from origin %r to host %r. If "
+                "pages on this origin should be able to connect, add it to "
+                "`allowed_origins`.",
+                origin,
+                host,
+            )
+            return False
+
+        # Only a real boolean decides. Anything else fails closed: an
+        # `async def` override returns a coroutine and one that `yield`s
+        # returns an async generator, both truthy whatever the rule says.
+        if inspect.iscoroutine(allowed):
+            allowed.close()
+
+        if inspect.isawaitable(allowed):
+            logger.error(
+                "`%s.is_websocket_origin_allowed` returned an awaitable (`%s`). "
+                "It must be a regular method, not `async def`. Rejecting the "
+                "WebSocket connection from origin %r.",
+                type(self).__name__,
+                type(allowed).__name__,
+                origin,
+            )
+        else:
+            logger.error(
+                "`%s.is_websocket_origin_allowed` returned a `%s`. It must "
+                "return True or False. Rejecting the WebSocket connection from "
+                "origin %r.",
+                type(self).__name__,
+                type(allowed).__name__,
+                origin,
+            )
+
         return False
 
     @property

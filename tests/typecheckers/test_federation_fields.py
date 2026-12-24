@@ -160,7 +160,7 @@ def test():
             ),
             Result(
                 type="information",
-                message="Revealed type: `(self: User, *, age: int, name: str) -> None`",
+                message="Revealed type: `(self: User, /, *, age: int, name: str) -> None`",
                 line=30,
                 column=13,
             ),
@@ -172,7 +172,7 @@ def test():
             ),
             Result(
                 type="information",
-                message="Revealed type: `(self: UserInput, *, age: int, name: str) -> None`",
+                message="Revealed type: `(self: UserInput, /, *, age: int, name: str) -> None`",
                 line=33,
                 column=13,
             ),

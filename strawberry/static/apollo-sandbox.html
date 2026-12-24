@@ -28,7 +28,15 @@
   <body>
     <div id="embedded-sandbox"></div>
 
-    <script src="https://embeddable-sandbox.cdn.apollographql.com/_latest/embeddable-sandbox.umd.production.min.js"></script>
+    <!--
+      Apollo Sandbox is loaded from Apollo's CDN at the "v2" path, which is
+      pinned to the current major version but updated by Apollo. The script
+      is therefore not checked with a subresource integrity hash. Use GraphiQL
+      instead if you need SRI, and only serve this page during development.
+    -->
+    <script
+      src="https://embeddable-sandbox.cdn.apollographql.com/v2/embeddable-sandbox.umd.production.min.js"
+    ></script>
     <script>
       new window.EmbeddedSandbox({
         target: "#embedded-sandbox",

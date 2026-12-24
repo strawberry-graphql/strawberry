@@ -3,8 +3,10 @@ import json
 from typing import Annotated, Optional
 
 import pytest
+from pytest_mock import MockerFixture
 
 import strawberry
+from strawberry.types import nodes
 from strawberry.types.base import StrawberryOptional
 from strawberry.types.nodes import FragmentSpread, InlineFragment, SelectedField
 from strawberry.types.unset import UNSET
@@ -171,6 +173,55 @@ def test_info_field_fragments():
             ],
         )
     ]
+
+
+def test_info_selected_fields_converts_each_fragment_once(mocker: MockerFixture):
+    selected_fields = None
+
+    @strawberry.type
+    class Result:
+        ok: bool
+
+    @strawberry.type
+    class Query:
+        @strawberry.field
+        def hello(self, info: strawberry.Info[str, str]) -> Result:
+            nonlocal selected_fields
+            selected_fields = info.selected_fields
+            return Result(ok=True)
+
+    schema = strawberry.Schema(query=Query)
+    spy = mocker.spy(nodes, "convert_selections")
+
+    # every fragment spreads the next one twice: converting a fragment again
+    # for every spread would build 2 ** 20 selections
+    levels = 20
+    fragments = "\n".join(
+        f"fragment F{i} on Result {{ ...F{i + 1} ...F{i + 1} }}" for i in range(levels)
+    )
+    query = f"""
+    {{ hello {{ ...F0 }} }}
+    {fragments}
+    fragment F{levels} on Result {{ ok }}
+    """
+    result = schema.execute_sync(query)
+
+    assert not result.errors
+    assert result.data == {"hello": {"ok": True}}
+    # the top-level selection, the field's own selection set and one
+    # conversion per fragment definition (F0 to F20)
+    assert spy.call_count == levels + 3
+
+    assert selected_fields is not None
+    (hello,) = selected_fields
+    (f0,) = hello.selections
+    assert isinstance(f0, FragmentSpread)
+    first, second = f0.selections
+    assert isinstance(first, FragmentSpread)
+    assert isinstance(second, FragmentSpread)
+    # both spreads share the converted fragment
+    assert first.selections is second.selections
+    assert first == second
 
 
 def test_info_arguments():

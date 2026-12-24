@@ -10,7 +10,9 @@ from typer.testing import CliRunner
 
 # UTF-8 chars are not supported by default console on Windows
 BOOT_MSG_END = " 🍓\n" if sys.platform != "win32" else "\n"
-BOOT_MSG = f"Running strawberry on http://0.0.0.0:8000/graphql{BOOT_MSG_END}"
+BOOT_MSG = re.escape(
+    f"Running strawberry on http://127.0.0.1:8000/graphql{BOOT_MSG_END}"
+)
 
 cli_runner = CliRunner()
 
@@ -30,7 +32,21 @@ def test_without_options(cli_app: Typer, uvicorn_run_mock: MagicMock):
 
     assert result.exit_code == 0, result.stdout
     assert uvicorn_run_mock.call_count == 1
+    assert uvicorn_run_mock.call_args.kwargs["host"] == "127.0.0.1"
+    assert uvicorn_run_mock.call_args.kwargs["port"] == 8000
     assert re.match(BOOT_MSG, result.stdout)
+
+
+def test_host_option(cli_app: Typer, uvicorn_run_mock: MagicMock):
+    schema = "tests.fixtures.sample_package.sample_module"
+    all_interfaces = "0.0.0.0"  # noqa: S104
+    result = cli_runner.invoke(cli_app, ["dev", "--host", all_interfaces, schema])
+
+    assert result.exit_code == 0, result.stdout
+    assert uvicorn_run_mock.call_args.kwargs["host"] == all_interfaces
+    assert f"Running strawberry on http://{all_interfaces}:8000/graphql" in (
+        result.stdout
+    )
 
 
 def test_app_dir_option(cli_app: Typer, uvicorn_run_mock: MagicMock):
@@ -115,3 +131,48 @@ def test_missing_dev_server_dependencies(
 def test_dev_server_routes(dev_server_client: TestClient, path: str):
     response = dev_server_client.get(path)
     assert response.status_code == 200
+
+
+@pytest.mark.parametrize(
+    "origin",
+    [
+        "http://localhost:5173",
+        "http://127.0.0.1:3000",
+        "http://[::1]:8080",
+        "https://localhost",
+    ],
+)
+def test_dev_server_allows_local_origins(dev_server_client: TestClient, origin: str):
+    response = dev_server_client.post(
+        "/graphql", json={"query": "{ __typename }"}, headers={"Origin": origin}
+    )
+
+    assert response.status_code == 200
+    assert response.headers["access-control-allow-origin"] == origin
+
+
+@pytest.mark.parametrize(
+    "origin",
+    [
+        "https://example.com",
+        "http://localhost.example.com",
+        "http://127.0.0.1.example.com",
+        "http://192.168.1.10:3000",
+    ],
+)
+def test_dev_server_rejects_other_origins(dev_server_client: TestClient, origin: str):
+    response = dev_server_client.post(
+        "/graphql", json={"query": "{ __typename }"}, headers={"Origin": origin}
+    )
+    assert "access-control-allow-origin" not in response.headers
+
+    preflight = dev_server_client.options(
+        "/graphql",
+        headers={
+            "Origin": origin,
+            "Access-Control-Request-Method": "POST",
+            "Access-Control-Request-Headers": "content-type",
+        },
+    )
+    assert preflight.status_code == 400
+    assert "access-control-allow-origin" not in preflight.headers

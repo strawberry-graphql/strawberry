@@ -376,12 +376,25 @@ if TYPE_CHECKING:
     node = field
 else:
 
-    def node(*args: Any, default: Any = UNSET, **kwargs: Any) -> StrawberryField:
-        kwargs["extensions"] = [*kwargs.get("extensions", []), NodeExtension()]
+    def node(
+        *args: Any,
+        default: Any = UNSET,
+        extensions: list[FieldExtension] | None = None,
+        **kwargs: Any,
+    ) -> StrawberryField:
         # The default value is a stub for dataclasses so you can instantiate
         # types with relay.node() fields without explicit initialization.
         # The actual value is resolved by the NodeExtension resolver.
-        return field(*args, default=default, **kwargs)
+        f = field(
+            *args,
+            default=default,
+            extensions=[*(extensions or ()), NodeExtension()],
+            **kwargs,
+        )
+        # the node extension isn't one of the extensions the field declares,
+        # which an override inherits
+        f._set_own_extensions(extensions)
+        return f
 
 
 # we used to have `Type[Connection[NodeType]]` here, but that when we added
@@ -493,21 +506,23 @@ def connection(
         https://relay.dev/graphql/connections.htm
 
     """
-    extensions = extensions or []
     f = StrawberryField(
         python_name=None,
         graphql_name=name,
         description=description,
         type_annotation=StrawberryAnnotation.from_annotation(graphql_type),
         is_subscription=is_subscription,
-        permission_classes=permission_classes or [],
+        permission_classes=permission_classes,
         deprecation_reason=deprecation_reason,
         default=default,
         default_factory=default_factory,
         metadata=metadata,
         directives=directives or (),
-        extensions=[*extensions, ConnectionExtension(max_results=max_results)],
+        extensions=[*(extensions or ()), ConnectionExtension(max_results=max_results)],
     )
+    # the connection extension isn't one of the extensions the field declares,
+    # which an override inherits
+    f._set_own_extensions(extensions)
     if resolver is not None:
         f = f(resolver)
     return f

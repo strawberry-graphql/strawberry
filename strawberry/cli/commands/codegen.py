@@ -4,15 +4,20 @@ import functools
 import importlib
 import inspect
 from pathlib import Path  # noqa: TC003
-from typing import cast
+from typing import TYPE_CHECKING, cast
 
 import rich
 import typer
+from rich.markup import escape
 
 from strawberry.cli.app import app
 from strawberry.cli.utils import load_schema
 from strawberry.codegen import ConsolePlugin, QueryCodegen, QueryCodegenPlugin
+from strawberry.codegen.exceptions import InvalidOperationError
 from strawberry.codegen.plugins.python import SharedFragments
+
+if TYPE_CHECKING:
+    from strawberry.codegen.query_codegen import CodegenResult
 
 
 def _is_codegen_plugin(obj: object) -> bool:
@@ -99,6 +104,23 @@ def _load_plugins(
     return plugins
 
 
+def _printable(text: str) -> str:
+    """Escape control characters, so a file name can't send escape sequences to the terminal."""
+    return "".join(
+        char if char.isprintable() else char.encode("unicode_escape").decode()
+        for char in text
+    )
+
+
+def _run(code_generator: QueryCodegen, query: Path) -> CodegenResult:
+    try:
+        return code_generator.run(query.read_text())
+    except InvalidOperationError as error:
+        for message in error.messages:
+            rich.print(f"[red]Error: {escape(_printable(f'{query}:{message}'))}")
+        raise typer.Exit(1) from error
+
+
 @app.command(help="Generate code from a query")
 def codegen(  # noqa: PLR0917
     query: list[Path] | None = typer.Argument(
@@ -162,7 +184,7 @@ def codegen(  # noqa: PLR0917
             code_generator = QueryCodegen(
                 schema_symbol, plugins=plugins, console_plugin=console_plugin
             )
-            code_generator.run(q.read_text())
+            _run(code_generator, q)
     else:
         pending_results = []
         for q in query:
@@ -171,7 +193,7 @@ def codegen(  # noqa: PLR0917
             )
             console_plugin.on_start(plugins, q)
             code_generator = QueryCodegen(schema_symbol, plugins=plugins)
-            pending_results.append(code_generator.run(q.read_text()))
+            pending_results.append(_run(code_generator, q))
 
         shared_filename = f"{registry.module}.py"
         if registry.classes and any(

@@ -33,12 +33,22 @@
   <body>
     <div id="pathfinder"></div>
 
+    <!--
+      Pathfinder is loaded as ES modules from esm.sh, which builds packages
+      on demand and resolves their dependencies at request time. Every
+      package below is pinned to an exact version, and `deps` pins the
+      versions that esm.sh uses for the dependencies of each package, so the
+      page and Pathfinder share one copy of React and React DOM. Subresource
+      integrity hashes cannot be attached, because esm.sh may rebuild a
+      module and the dependency graph is fetched by the browser from esm.sh
+      rather than from this page. Only serve this page during development.
+    -->
     <script type="importmap">
       {
         "imports": {
           "react": "https://esm.sh/react@18.2.0",
-          "react-dom": "https://esm.sh/react-dom@18.2.0",
-          "@pathfinder-ide/react": "https://esm.sh/@pathfinder-ide/react@0.2.6"
+          "react-dom": "https://esm.sh/react-dom@18.2.0?deps=react@18.2.0,scheduler@0.23.0",
+          "@pathfinder-ide/react": "https://esm.sh/@pathfinder-ide/react@0.2.6?deps=react@18.2.0,react-dom@18.2.0,scheduler@0.23.0"
         }
       }
     </script>

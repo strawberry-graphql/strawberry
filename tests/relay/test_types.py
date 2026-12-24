@@ -9,6 +9,7 @@ import strawberry
 from strawberry import relay
 from strawberry.relay.utils import to_base64
 from strawberry.types.info import Info
+from strawberry.types.nodes import SelectedField
 
 from .schema import Fruit, FruitAsync, fruits_resolver, schema
 
@@ -334,3 +335,195 @@ def test_list_connection_with_nested_fragments():
             ]
         }
     }
+
+
+async def test_list_connection_does_not_convert_the_nested_selection(
+    mocker: MagicMock,
+):
+    @strawberry.type
+    class Basket:
+        @relay.connection(relay.ListConnection[Fruit])
+        def fruits(self) -> list[Fruit]:
+            return []
+
+    @strawberry.type
+    class Query:
+        @strawberry.field
+        def baskets(self) -> list[Basket]:
+            return [Basket(), Basket()]
+
+    # `info.selected_fields` converts everything below the connection and
+    # would do so again for every basket
+    spy = mocker.spy(SelectedField, "from_node")
+    schema = strawberry.Schema(query=Query)
+    query = """
+    query {
+      baskets {
+        fruits {
+          edges {
+            node {
+              id
+              name
+              color
+            }
+          }
+        }
+      }
+    }
+    """
+    expected = {"baskets": [{"fruits": {"edges": []}}] * 2}
+
+    ret = schema.execute_sync(query)
+    assert ret.errors is None
+    assert ret.data == expected
+
+    ret = await schema.execute(query)
+    assert ret.errors is None
+    assert ret.data == expected
+
+    spy.assert_not_called()
+
+
+def test_list_connection_inspects_each_fragment_once(mocker: MagicMock):
+    spy = mocker.spy(SelectedField, "from_node")
+
+    # every fragment spreads the next one twice
+    levels = 20
+    fragments = "\n".join(
+        f"fragment F{i} on FruitConnection {{ ...F{i + 1} ...F{i + 1} }}"
+        for i in range(levels)
+    )
+    ret = schema.execute_sync(
+        f"""
+        query {{ fruits {{ ...F0 }} }}
+        {fragments}
+        fragment F{levels} on FruitConnection {{ edges {{ node {{ name }} }} }}
+        """
+    )
+
+    assert ret.errors is None
+    assert ret.data == {
+        "fruits": {
+            "edges": [
+                {"node": {"name": "Banana"}},
+                {"node": {"name": "Apple"}},
+                {"node": {"name": "Pineapple"}},
+                {"node": {"name": "Grape"}},
+                {"node": {"name": "Orange"}},
+            ]
+        }
+    }
+    spy.assert_not_called()
+
+
+def test_list_connection_built_inside_a_wrapper_type_resolves_edges():
+    @strawberry.type
+    class FruitsWrapper:
+        fruits: relay.ListConnection[Fruit]
+
+    @strawberry.type
+    class Query:
+        @strawberry.field
+        def wrapper(self, info: Info) -> FruitsWrapper:
+            # the connection is resolved with the wrapper field's info, so the
+            # `edges` selection sits one level below it
+            connection = relay.ListConnection[Fruit].resolve_connection(
+                list(fruits_resolver()), info=info, first=2
+            )
+            assert isinstance(connection, relay.ListConnection)
+            return FruitsWrapper(fruits=connection)
+
+    schema = strawberry.Schema(query=Query)
+    ret = schema.execute_sync(
+        """
+        query {
+          wrapper {
+            fruits {
+              edges { node { name } }
+            }
+          }
+        }
+        """
+    )
+
+    assert ret.errors is None
+    assert ret.data == {
+        "wrapper": {
+            "fruits": {
+                "edges": [{"node": {"name": "Banana"}}, {"node": {"name": "Apple"}}]
+            }
+        }
+    }
+
+
+def test_list_connection_built_two_levels_below_the_resolver_resolves_edges():
+    @strawberry.type
+    class Inner:
+        fruits: relay.ListConnection[Fruit]
+
+    @strawberry.type
+    class Outer:
+        inner: Inner
+
+    @strawberry.type
+    class Query:
+        @strawberry.field
+        def outer(self, info: Info) -> Outer:
+            # the connection is resolved with the outer field's info, so the
+            # `edges` selection sits two levels below it, under fields that
+            # are not connections
+            connection = relay.ListConnection[Fruit].resolve_connection(
+                list(fruits_resolver()), info=info, first=2
+            )
+            assert isinstance(connection, relay.ListConnection)
+            return Outer(inner=Inner(fruits=connection))
+
+    schema = strawberry.Schema(query=Query)
+    expected = {
+        "outer": {
+            "inner": {
+                "fruits": {
+                    "edges": [
+                        {"node": {"name": "Banana"}},
+                        {"node": {"name": "Apple"}},
+                    ]
+                }
+            }
+        }
+    }
+
+    ret = schema.execute_sync(
+        """
+        query {
+          outer {
+            inner {
+              fruits {
+                edges { node { name } }
+              }
+            }
+          }
+        }
+        """
+    )
+    assert ret.errors is None
+    assert ret.data == expected
+
+    ret = schema.execute_sync(
+        """
+        query {
+          outer { ...OuterFields }
+        }
+
+        fragment OuterFields on Outer {
+          inner {
+            ... on Inner { fruits { ...Edges } }
+          }
+        }
+
+        fragment Edges on FruitConnection {
+          edges { node { name } }
+        }
+        """
+    )
+    assert ret.errors is None
+    assert ret.data == expected

@@ -156,6 +156,33 @@ def test_to_base64_with_invalid_type(value: Any):
             SliceMetadata(start=16, end=sys.maxsize, expected=None),
             sys.maxsize,
         ),
+        (
+            200,
+            None,
+            None,
+            None,
+            100,
+            SliceMetadata(start=0, end=100, expected=100),
+            101,
+        ),
+        (
+            500,
+            10,
+            None,
+            None,
+            100,
+            SliceMetadata(start=11, end=111, expected=100),
+            112,
+        ),
+        (
+            200,
+            None,
+            None,
+            10,
+            100,
+            SliceMetadata(start=190, end=200, expected=10),
+            201,
+        ),
     ],
 )
 def test_get_slice_metadata(  # noqa: PLR0917
@@ -222,3 +249,88 @@ def test_get_slice_metadata_first_with_before(
         last=None,
     )
     assert slice_metadata == expected
+
+
+@pytest.mark.parametrize("argument", ["before", "after"])
+@pytest.mark.parametrize(
+    "cursor",
+    [
+        to_base64(PREFIX, -1),
+        to_base64(PREFIX, "abc"),
+        to_base64(PREFIX, " 1"),
+        to_base64(PREFIX, "+1"),
+        to_base64(PREFIX, "1_000"),
+        to_base64(PREFIX, ""),
+        to_base64(PREFIX, "1" * 5000),
+        to_base64(PREFIX, sys.maxsize // 2 + 1),
+        to_base64(PREFIX, sys.maxsize),
+        to_base64("Fake", 1),
+        "not a cursor",
+    ],
+)
+def test_get_slice_metadata_with_invalid_cursor(argument: str, cursor: str):
+    info = mock.Mock()
+    info.schema.config = StrawberryConfig(relay_max_results=100)
+
+    with pytest.raises(
+        TypeError, match=f"Argument '{argument}' contains a non-existing value."
+    ):
+        SliceMetadata.from_arguments(info, **{argument: cursor})
+
+
+@pytest.mark.parametrize(
+    ("after", "before", "first", "last"),
+    [
+        (0, 0, None, None),
+        (2, 2, None, None),
+        (2, 2, 5, None),
+        (2, 2, None, 5),
+        (2, 2, 0, 0),
+        (5, 2, None, None),
+        (5, 2, 10, None),
+        (5, 2, None, 10),
+    ],
+)
+def test_get_slice_metadata_after_at_or_past_before(
+    after: int,
+    before: int,
+    first: int | None,
+    last: int | None,
+):
+    info = mock.Mock()
+    info.schema.config = StrawberryConfig(relay_max_results=100)
+    slice_metadata = SliceMetadata.from_arguments(
+        info,
+        after=to_base64(PREFIX, after),
+        before=to_base64(PREFIX, before),
+        first=first,
+        last=last,
+    )
+    assert slice_metadata.start == 0
+    assert slice_metadata.end == 0
+    assert slice_metadata.expected == 0
+    assert slice_metadata.overfetch == 0
+
+
+@pytest.mark.parametrize(
+    ("kwargs", "message"),
+    [
+        ({"first": -1}, "Argument 'first' must be a non-negative integer."),
+        ({"first": 101}, "Argument 'first' cannot be higher than 100."),
+        ({"last": -1}, "Argument 'last' must be a non-negative integer."),
+        ({"last": 101}, "Argument 'last' cannot be higher than 100."),
+    ],
+)
+def test_get_slice_metadata_validates_limits_when_cursors_cross(
+    kwargs: dict[str, int], message: str
+):
+    info = mock.Mock()
+    info.schema.config = StrawberryConfig(relay_max_results=100)
+
+    with pytest.raises(ValueError, match=message):
+        SliceMetadata.from_arguments(
+            info,
+            after=to_base64(PREFIX, 5),
+            before=to_base64(PREFIX, 2),
+            **kwargs,
+        )

@@ -29,7 +29,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import (
     TYPE_CHECKING,
     TypeAlias,
@@ -82,6 +82,17 @@ class IgnoreContext:
 
 
 ShouldIgnoreType = Callable[[IgnoreContext], bool]
+
+
+@dataclass
+class _FragmentDepths:
+    """The fragments measured so far in a document, by (name, depth spread at)."""
+
+    depths: dict[tuple[str, int], int] = field(default_factory=dict)
+    # the operation that was being measured when a fragment was found too deep
+    too_deep_in: dict[tuple[str, int], str] = field(default_factory=dict)
+    # how many times the limit was found exceeded so far
+    violations: int = 0
 
 
 class QueryDepthLimiter(AddValidationRules):
@@ -137,6 +148,10 @@ def create_validator(
             fragments = get_fragments(definitions)
             queries = get_queries_and_mutations(definitions)
             query_depths = {}
+            # A fragment spread at a given depth always measures the same, so
+            # its depth is computed once per document and reused by every
+            # spread (and every operation) that reaches it at that depth
+            fragment_depths = _FragmentDepths()
 
             for query in queries:
                 query_depths[query] = determine_depth(
@@ -147,6 +162,7 @@ def create_validator(
                     context=validation_context,
                     operation_name=query,
                     should_ignore=should_ignore,
+                    fragment_depths=fragment_depths,
                 )
 
             if callable(callback):
@@ -224,11 +240,30 @@ def determine_depth(  # noqa: PLR0917
     operation_name: str,
     should_ignore: ShouldIgnoreType | None,
     visited_fragments: frozenset[str] | None = None,
+    fragment_depths: _FragmentDepths | None = None,
 ) -> int:
+    """Measure the depth of ``node`` and report it when it exceeds ``max_depth``.
+
+    ``visited_fragments`` holds the fragments on the current path and stops
+    cyclic documents from recursing forever; ``fragment_depths`` memoises the
+    depth of every (fragment, depth) pair walked so far, so a fragment that is
+    spread many times at the same depth is walked once. A fragment that is too
+    deep is reported once for every operation that spreads it at that depth.
+
+    Fragments that spread each other in a cycle are measured up to the point
+    where the cycle closes, so the depth memoised for them depends on where
+    the walk entered the cycle. Such documents are invalid and are rejected by
+    graphql-core's ``NoFragmentCyclesRule``; the depths passed to the callback
+    for them are a lower bound.
+    """
     if visited_fragments is None:
         visited_fragments = frozenset()
 
+    if fragment_depths is None:
+        fragment_depths = _FragmentDepths()
+
     if depth_so_far > max_depth:
+        fragment_depths.violations += 1
         context.report_error(
             GraphQLError(
                 f"'{operation_name}' exceeds maximum operation depth of {max_depth}",
@@ -266,6 +301,7 @@ def determine_depth(  # noqa: PLR0917
                 operation_name=operation_name,
                 should_ignore=should_ignore,
                 visited_fragments=visited_fragments,
+                fragment_depths=fragment_depths,
             )
             for selection in node.selection_set.selections
         )
@@ -274,16 +310,45 @@ def determine_depth(  # noqa: PLR0917
         if fragment_name in visited_fragments:
             return 0
 
-        return determine_depth(
-            node=fragments[fragment_name],
-            fragments=fragments,
-            depth_so_far=depth_so_far,
-            max_depth=max_depth,
-            context=context,
-            operation_name=operation_name,
-            should_ignore=should_ignore,
-            visited_fragments=visited_fragments | {fragment_name},
-        )
+        fragment = fragments.get(fragment_name)
+        if fragment is None:
+            # Spreading an unknown fragment selects nothing; the
+            # KnownFragmentNamesRule reports it as a validation error
+            return 0
+
+        key = (fragment_name, depth_so_far)
+        if key not in fragment_depths.depths:
+            violations = fragment_depths.violations
+            fragment_depths.depths[key] = determine_depth(
+                node=fragment,
+                fragments=fragments,
+                depth_so_far=depth_so_far,
+                max_depth=max_depth,
+                context=context,
+                operation_name=operation_name,
+                should_ignore=should_ignore,
+                visited_fragments=visited_fragments | {fragment_name},
+                fragment_depths=fragment_depths,
+            )
+            if fragment_depths.violations > violations:
+                fragment_depths.too_deep_in[key] = operation_name
+        elif key in fragment_depths.too_deep_in:
+            # Counted again so that a fragment spreading this one is marked as
+            # too deep as well, wherever it is first walked from
+            fragment_depths.violations += 1
+            if fragment_depths.too_deep_in[key] != operation_name:
+                # The fragment was reported while measuring another operation:
+                # this one exceeds the limit through it just the same
+                fragment_depths.too_deep_in[key] = operation_name
+                context.report_error(
+                    GraphQLError(
+                        f"'{operation_name}' exceeds maximum operation depth "
+                        f"of {max_depth}",
+                        [node],
+                    )
+                )
+
+        return fragment_depths.depths[key]
     if isinstance(
         node, (InlineFragmentNode, FragmentDefinitionNode, OperationDefinitionNode)
     ):
@@ -297,6 +362,7 @@ def determine_depth(  # noqa: PLR0917
                 operation_name=operation_name,
                 should_ignore=should_ignore,
                 visited_fragments=visited_fragments,
+                fragment_depths=fragment_depths,
             )
             for selection in node.selection_set.selections
         )

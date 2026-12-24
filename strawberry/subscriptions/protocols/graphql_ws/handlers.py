@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 from collections.abc import AsyncGenerator
 from contextlib import suppress
 from typing import (
@@ -28,9 +29,12 @@ from strawberry.types.unset import UnsetType
 
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator
+    from datetime import timedelta
 
     from strawberry.http.async_base_view import AsyncBaseHTTPView, AsyncWebSocketAdapter
     from strawberry.schema import BaseSchema
+
+logger = logging.getLogger("strawberry.ws")
 
 
 class BaseGraphQLWSHandler(Generic[Context, RootValue]):
@@ -53,12 +57,23 @@ class BaseGraphQLWSHandler(Generic[Context, RootValue]):
         self.keep_alive = keep_alive
         self.keep_alive_interval = keep_alive_interval
         self.max_subscriptions_per_connection = max_subscriptions_per_connection
+        self.connection_init_wait_timeout: timedelta | None = (
+            view.connection_init_wait_timeout
+        )
+        self.connection_init_timeout_task: asyncio.Task | None = None
         self.keep_alive_task: asyncio.Task | None = None
         self.subscriptions: dict[str, AsyncGenerator] = {}
         self.tasks: dict[str, asyncio.Task] = {}
+        self.connection_init_received: bool = False
+        self.connection_timed_out: bool = False
         self.connection_acknowledged: bool = False
 
     async def handle(self) -> None:
+        if self.connection_init_wait_timeout is not None:
+            self.connection_init_timeout_task = asyncio.create_task(
+                self.handle_connection_init_timeout()
+            )
+
         try:
             try:
                 async for message in self.websocket.iter_json(
@@ -72,6 +87,11 @@ class BaseGraphQLWSHandler(Generic[Context, RootValue]):
         except WebSocketDisconnected:
             pass
         finally:
+            if self.connection_init_timeout_task:
+                self.connection_init_timeout_task.cancel()
+                with suppress(asyncio.CancelledError):
+                    await self.connection_init_timeout_task
+
             if self.keep_alive_task:
                 self.keep_alive_task.cancel()
                 with suppress(BaseException):
@@ -92,12 +112,44 @@ class BaseGraphQLWSHandler(Generic[Context, RootValue]):
         elif message["type"] == "stop":
             await self.handle_stop(message)
 
+    async def handle_connection_init_timeout(self) -> None:
+        assert self.connection_init_wait_timeout is not None
+        try:
+            await asyncio.sleep(self.connection_init_wait_timeout.total_seconds())
+
+            if self.connection_init_received:
+                return  # pragma: no cover
+
+            self.connection_timed_out = True
+            await self.websocket.close(
+                code=4408, reason="Connection initialisation timeout"
+            )
+        except Exception:  # pragma: no cover
+            logger.exception("Failed to close a connection that was not initialised")
+
     async def handle_connection_init(self, message: ConnectionInitMessage) -> None:
+        if self.connection_timed_out:
+            # The connection is being closed for not initialising in time.
+            return  # pragma: no cover
+
+        if self.connection_init_timeout_task:
+            self.connection_init_timeout_task.cancel()
+
+        if self.connection_init_received:
+            # A connection is initialised once. A repeated init is ignored, like
+            # other unexpected messages on this protocol: handling it would
+            # replace ``connection_params`` underneath running operations
+            # before ``on_ws_connect`` has checked them, and start another
+            # keep-alive task.
+            return
+
         payload = message.get("payload")
         if payload is not None and not isinstance(payload, dict):
             await self.send_message({"type": "connection_error"})
             await self.websocket.close(code=1000, reason="")
             return
+
+        self.connection_init_received = True
 
         if isinstance(self.context, dict):
             self.context["connection_params"] = payload
