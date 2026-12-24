@@ -364,6 +364,10 @@ class StrawberryObjectDefinition(StrawberryType):
     When it's not set, all the fields of the instance are used.
     """
 
+    print_definition: bool = True
+    """Whether the type is printed in the SDL. It stays part of the schema,
+    available to introspection and execution, when it is False."""
+
     def __post_init__(self) -> None:
         # resolve `Self` annotation with the origin type
         for index, field in enumerate(self.fields):
@@ -409,6 +413,7 @@ class StrawberryObjectDefinition(StrawberryType):
             type_var_map=type_var_map,
             from_input=self.from_input,
             to_input=self.to_input,
+            print_definition=self.print_definition,
         )
 
         new_type = type(

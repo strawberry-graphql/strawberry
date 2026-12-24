@@ -11,6 +11,7 @@ def union(
     directives: Iterable[object] = (),
     inaccessible: bool = False,
     tags: Iterable[str] | None = (),
+    print_definition: bool = True,
 ) -> StrawberryUnion:
     """Creates a new named Union type.
 
@@ -20,6 +21,7 @@ def union(
         directives: The directives to attach to the Union type.
         inaccessible: Whether the Union type is inaccessible.
         tags: The federation tags to attach to the Union type.
+        print_definition: Whether the type is printed in the SDL. It stays part of the schema, available to introspection and execution, when it is False.
 
     Example usages:
 
@@ -51,6 +53,7 @@ def union(
         name,
         description=description,
         directives=directives,
+        print_definition=print_definition,
     )
 
 

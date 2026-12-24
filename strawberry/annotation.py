@@ -380,6 +380,7 @@ class StrawberryAnnotation:
             union.graphql_name = arg.graphql_name
             union.description = arg.description
             union.directives = arg.directives
+            union.print_definition = arg.print_definition
 
             union._source_file = arg._source_file
             union._source_line = arg._source_line
