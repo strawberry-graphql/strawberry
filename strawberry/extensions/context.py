@@ -3,7 +3,6 @@ from __future__ import annotations
 import contextlib
 import inspect
 import types
-from asyncio import iscoroutinefunction
 from typing import (
     TYPE_CHECKING,
     Any,
@@ -85,7 +84,7 @@ class ExtensionContextManagerBase:
         extension: SchemaExtension,
         func: Callable[[SchemaExtension], AwaitableOrValue[Any]],
     ) -> WrappedHook:
-        if iscoroutinefunction(func):
+        if inspect.iscoroutinefunction(func):
 
             @contextlib.asynccontextmanager
             async def iterator() -> AsyncIterator[None]:
@@ -172,7 +171,7 @@ class StreamResultContextManager(ExtensionContextManagerBase):
         extension: SchemaExtension,
         func: Callable[..., AwaitableOrValue[Any]],
     ) -> WrappedHook:
-        if iscoroutinefunction(func):
+        if inspect.iscoroutinefunction(func):
 
             @contextlib.asynccontextmanager
             async def async_iterator(
