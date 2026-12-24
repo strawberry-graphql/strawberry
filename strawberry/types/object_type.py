@@ -215,6 +215,23 @@ def _get_interfaces(cls: builtins.type[Any]) -> list[StrawberryObjectDefinition]
     return interfaces
 
 
+def _get_annotations(cls: builtins.type[Any]) -> dict[str, Any]:
+    """Returns the annotations of `cls`, evaluated where they can be.
+
+    On Python 3.14 annotations are evaluated lazily, so they may name a type
+    defined later in the module. Those are read as forward references and
+    resolved when the schema is built.
+    """
+    try:
+        return get_annotations(cls)
+    except NameError:
+        annotations = get_annotations(cls, format=Format.FORWARDREF)
+        # Kept on the class, so later reads (ours and dataclasses') take these
+        # instead of evaluating the annotations again.
+        cls.__annotations__ = annotations
+        return annotations
+
+
 def _check_field_annotations(cls: builtins.type[Any]) -> set[str]:
     """Are any of the dataclass Fields missing type annotations?
 
@@ -227,7 +244,7 @@ def _check_field_annotations(cls: builtins.type[Any]) -> set[str]:
 
     https://github.com/python/cpython/blob/6fed3c85402c5ca704eb3f3189ca3f5c67a08d19/Lib/dataclasses.py#L881-L884
     """
-    cls_annotations = get_annotations(cls)
+    cls_annotations = _get_annotations(cls)
     # TODO: do we need this?
     cls.__annotations__ = cls_annotations
     added: set[str] = set()
@@ -528,7 +545,7 @@ def type(
         # so we need to extract the information before running `_wrap_dataclass`
         original_type_annotations: dict[str, Any] = {}
 
-        annotations = getattr(cls, "__annotations__", {})
+        annotations = _get_annotations(cls)
 
         for field_name in annotations:
             field = getattr(cls, field_name, None)
