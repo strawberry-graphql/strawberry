@@ -4,7 +4,7 @@ import pytest
 from graphql.error import GraphQLError
 
 import strawberry
-from strawberry.extensions import MaskErrors, ValidationCache
+from strawberry.extensions import MaskErrors, ParserCache, ValidationCache
 
 
 @pytest.mark.parametrize(
@@ -314,3 +314,58 @@ async def test_mask_errors_selective_async():
             "path": ["visibleError"],
         }
     ]
+
+
+def _parser_cache_schema() -> strawberry.Schema:
+    from collections.abc import AsyncGenerator
+
+    @strawberry.type
+    class Query:
+        hello: str = "world"
+
+    @strawberry.type
+    class Subscription:
+        @strawberry.subscription
+        async def ticks(self) -> AsyncGenerator[int, None]:
+            yield 1
+
+    return strawberry.Schema(
+        query=Query,
+        subscription=Subscription,
+        extensions=[MaskErrors, ParserCache],
+    )
+
+
+def test_mask_parse_errors_with_parser_cache_sync():
+    # ParserCache parses inside its on_parse hook, so the syntax error is raised
+    # while the parsing context manager is entered rather than by the parse step
+    # itself. It still has to reach MaskErrors.
+    schema = _parser_cache_schema()
+
+    result = schema.execute_sync("{ hello ")
+
+    assert result.data is None
+    assert result.errors is not None
+    assert [error.message for error in result.errors] == ["Unexpected error."]
+
+
+@pytest.mark.asyncio
+async def test_mask_parse_errors_with_parser_cache_async():
+    schema = _parser_cache_schema()
+
+    result = await schema.execute("{ hello ")
+
+    assert result.data is None
+    assert result.errors is not None
+    assert [error.message for error in result.errors] == ["Unexpected error."]
+
+
+@pytest.mark.asyncio
+async def test_mask_parse_errors_with_parser_cache_subscribe():
+    schema = _parser_cache_schema()
+
+    stream = await schema.subscribe("subscription { ticks ")
+
+    messages = [[error.message for error in result.errors] async for result in stream]
+
+    assert messages == [["Unexpected error."]]

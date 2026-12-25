@@ -691,18 +691,22 @@ class Schema(BaseSchema):
         if not context.query and context.graphql_document is None:
             raise MissingQueryError
 
-        async with extensions_runner.parsing():
-            try:
-                _parse_operation_document(context)
+        try:
+            async with extensions_runner.parsing():
+                try:
+                    _parse_operation_document(context)
 
-            except GraphQLError as error:
-                context.pre_execution_errors = [error]
-                return PreExecutionError(data=None, errors=[error])
+                except Exception as error:  # noqa: BLE001
+                    context.pre_execution_errors = [_coerce_error(error)]
 
-            except Exception as error:  # noqa: BLE001
-                error = GraphQLError(str(error), original_error=error)
-                context.pre_execution_errors = [error]
-                return PreExecutionError(data=None, errors=[error])
+        except Exception as error:  # noqa: BLE001
+            # An extension's on_parse hook can raise while the context manager is
+            # being entered, before the hook reaches its own yield (ParserCache
+            # parses there). Those errors are parse errors too.
+            context.pre_execution_errors = [_coerce_error(error)]
+
+        if context.pre_execution_errors:
+            return PreExecutionError(data=None, errors=context.pre_execution_errors)
 
         try:
             operation_type = context.operation_type
@@ -729,18 +733,27 @@ class Schema(BaseSchema):
         if not context.query and context.graphql_document is None:
             raise MissingQueryError
 
-        with extensions_runner.parsing():
-            try:
-                _parse_operation_document(context)
+        try:
+            with extensions_runner.parsing():
+                try:
+                    _parse_operation_document(context)
 
-            except GraphQLError as error:
-                context.pre_execution_errors = [error]
-                self._process_errors([error], context)
-                return ExecutionResult(
-                    data=None,
-                    errors=[error],
-                    extensions=extensions_runner.get_extensions_results_sync(),
-                )
+                except Exception as error:  # noqa: BLE001
+                    context.pre_execution_errors = [_coerce_error(error)]
+
+        except Exception as error:  # noqa: BLE001
+            # An extension's on_parse hook can raise while the context manager is
+            # being entered, before the hook reaches its own yield (ParserCache
+            # parses there). Those errors are parse errors too.
+            context.pre_execution_errors = [_coerce_error(error)]
+
+        if context.pre_execution_errors:
+            self._process_errors(context.pre_execution_errors, context)
+            return ExecutionResult(
+                data=None,
+                errors=context.pre_execution_errors,
+                extensions=extensions_runner.get_extensions_results_sync(),
+            )
 
         try:
             operation_type = context.operation_type
