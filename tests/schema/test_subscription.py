@@ -94,6 +94,16 @@ async def test_subscription_with_arguments():
     assert result.data["example"] == "Hi Nina"
 
 
+def test_subscription_result_alias():
+    from collections.abc import AsyncGenerator
+    from typing import get_args, get_origin
+
+    alias = strawberry.SubscriptionResult[str]
+
+    assert get_origin(alias) is AsyncGenerator
+    assert get_args(alias) == (str, None)
+
+
 @pytest.mark.parametrize(
     "return_annotation",
     [
@@ -103,6 +113,7 @@ async def test_subscription_with_arguments():
         "abc.AsyncIterator[str]",
         "abc.AsyncGenerator[str, None]",
         "abc.AsyncIterable[str]",
+        "strawberry.SubscriptionResult[str]",
     ],
 )
 @pytest.mark.asyncio
