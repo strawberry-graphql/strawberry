@@ -95,7 +95,7 @@ class GraphQLView(
         schema: BaseSchema,
         graphql_ide: GraphQL_IDE | None = "graphiql",
         allow_queries_via_get: bool = True,
-        keep_alive: bool = True,
+        keep_alive: bool = False,
         keep_alive_interval: float = 1,
         subscription_protocols: Sequence[str] = (
             GRAPHQL_TRANSPORT_WS_PROTOCOL,
