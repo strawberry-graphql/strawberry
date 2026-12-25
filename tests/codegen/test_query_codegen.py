@@ -17,7 +17,7 @@ from strawberry.codegen.exceptions import (
     NoOperationNameProvidedError,
     NoOperationProvidedError,
 )
-from strawberry.codegen.plugins.python import PythonPlugin
+from strawberry.codegen.plugins.python import PythonPlugin, SharedFragments
 from strawberry.codegen.plugins.typescript import TypeScriptPlugin
 
 HERE = Path(__file__).parent
@@ -143,3 +143,17 @@ def test_invalid_operation_error_without_location():
 
     assert error.messages == ["Something is wrong."]
     assert str(error) == "Something is wrong."
+
+
+def test_codegen_shared_fragments_mapped_scalar_is_not_a_local_binding(
+    schema, tmp_path
+):
+    query = tmp_path / "viewer.graphql"
+    query.write_text(
+        "fragment P on Person { name } query Viewer { uuid person { ...P } }"
+    )
+    plugin = PythonPlugin(query, shared_fragments=SharedFragments())
+
+    result = QueryCodegen(schema, plugins=[plugin]).run(query.read_text())
+
+    assert "from uuid import UUID" in result.to_string()

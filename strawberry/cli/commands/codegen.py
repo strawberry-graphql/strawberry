@@ -4,7 +4,7 @@ import functools
 import importlib
 import inspect
 from pathlib import Path  # noqa: TC003
-from typing import cast
+from typing import TYPE_CHECKING, cast
 
 import rich
 import typer
@@ -14,6 +14,10 @@ from strawberry.cli.app import app
 from strawberry.cli.utils import load_schema
 from strawberry.codegen import ConsolePlugin, QueryCodegen, QueryCodegenPlugin
 from strawberry.codegen.exceptions import InvalidOperationError
+from strawberry.codegen.plugins.python import SharedFragments
+
+if TYPE_CHECKING:
+    from strawberry.codegen.query_codegen import CodegenResult
 
 
 def _is_codegen_plugin(obj: object) -> bool:
@@ -79,13 +83,22 @@ def _load_plugin(
     return plugin
 
 
+def _supports_shared_fragments(plugin: type) -> bool:
+    return "shared_fragments" in inspect.signature(plugin).parameters
+
+
 def _load_plugins(
-    plugin_ids: list[str], query: Path
+    plugin_ids: list[str],
+    query: Path,
+    shared_fragments: SharedFragments | None = None,
 ) -> list[QueryCodegenPlugin | ConsolePlugin]:
     plugins = []
     for ptype_id in plugin_ids:
         ptype = _load_plugin(ptype_id)
-        plugin = ptype(query)
+        if shared_fragments is not None and _supports_shared_fragments(ptype):
+            plugin = ptype(query, shared_fragments=shared_fragments)  # type: ignore[call-arg]
+        else:
+            plugin = ptype(query)
         plugins.append(plugin)
 
     return plugins
@@ -97,6 +110,15 @@ def _printable(text: str) -> str:
         char if char.isprintable() else char.encode("unicode_escape").decode()
         for char in text
     )
+
+
+def _run(code_generator: QueryCodegen, query: Path) -> CodegenResult:
+    try:
+        return code_generator.run(query.read_text())
+    except InvalidOperationError as error:
+        for message in error.messages:
+            rich.print(f"[red]Error: {escape(_printable(f'{query}:{message}'))}")
+        raise typer.Exit(1) from error
 
 
 @app.command(help="Generate code from a query")
@@ -131,6 +153,15 @@ def codegen(  # noqa: PLR0917
         "--plugins",
     ),
     cli_plugin: str | None = None,
+    shared_fragments: bool = typer.Option(
+        False,
+        "--shared-fragments",
+        help=(
+            "Write fragment classes once to `fragments.py` and import them from "
+            "each operation module, instead of repeating them in every module. "
+            "Only supported by the python plugin."
+        ),
+    ),
 ) -> None:
     if not query:
         return
@@ -142,17 +173,38 @@ def codegen(  # noqa: PLR0917
     assert isinstance(console_plugin, ConsolePlugin)
     console_plugin.before_any_start()
 
-    for q in query:
-        plugins = cast("list[QueryCodegenPlugin]", _load_plugins(selected_plugins, q))
+    registry = SharedFragments() if shared_fragments else None
 
-        code_generator = QueryCodegen(
-            schema_symbol, plugins=plugins, console_plugin=console_plugin
-        )
-        try:
-            code_generator.run(q.read_text())
-        except InvalidOperationError as error:
-            for message in error.messages:
-                rich.print(f"[red]Error: {escape(_printable(f'{q}:{message}'))}")
-            raise typer.Exit(1) from error
+    if registry is None:
+        for q in query:
+            plugins = cast(
+                "list[QueryCodegenPlugin]", _load_plugins(selected_plugins, q)
+            )
+
+            code_generator = QueryCodegen(
+                schema_symbol, plugins=plugins, console_plugin=console_plugin
+            )
+            _run(code_generator, q)
+    else:
+        pending_results = []
+        for q in query:
+            plugins = cast(
+                "list[QueryCodegenPlugin]", _load_plugins(selected_plugins, q, registry)
+            )
+            console_plugin.on_start(plugins, q)
+            code_generator = QueryCodegen(schema_symbol, plugins=plugins)
+            pending_results.append(_run(code_generator, q))
+
+        shared_filename = f"{registry.module}.py"
+        if registry.classes and any(
+            q.with_suffix(".py").name == shared_filename for q in query
+        ):
+            raise ValueError(
+                f"Operation output file {shared_filename!r} collides with "
+                "the shared fragments module"
+            )
+
+        for result in pending_results:
+            console_plugin.on_end(result)
 
     console_plugin.after_all_finished()

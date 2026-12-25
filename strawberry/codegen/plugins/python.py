@@ -1,14 +1,17 @@
 from __future__ import annotations
 
+import builtins
 import textwrap
 from collections import defaultdict
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, ClassVar
 
 from strawberry.codegen import CodegenFile, QueryCodegenPlugin
+from strawberry.codegen.query_codegen import _get_deps
 from strawberry.codegen.types import (
     GraphQLEnum,
     GraphQLEnumValue,
+    GraphQLFragmentType,
     GraphQLList,
     GraphQLNullValue,
     GraphQLObjectType,
@@ -18,6 +21,7 @@ from strawberry.codegen.types import (
 )
 
 if TYPE_CHECKING:
+    from collections.abc import Iterable
     from pathlib import Path
 
     from strawberry.codegen.types import (
@@ -34,6 +38,68 @@ class PythonType:
     module: str | None = None
 
 
+@dataclass
+class SharedFragments:
+    """Fragment classes collected across operations, written to `fragments.py`."""
+
+    module: str = "fragments"
+    classes: dict[str, str] = field(default_factory=dict)
+    definitions: dict[str, str | None] = field(default_factory=dict)
+    imports: dict[str, set[str]] = field(default_factory=lambda: defaultdict(set))
+
+    def add(
+        self,
+        name: str,
+        code: str,
+        imports: dict[str, set[str]],
+        definition: str | None = None,
+    ) -> None:
+        if (
+            self.classes.setdefault(name, code) != code
+            or self.definitions.setdefault(name, definition) != definition
+        ):
+            raise ValueError(f"{name} is defined differently in different operations")
+
+        for module, names in imports.items():
+            self.imports[module] |= names
+
+    def render(self) -> str:
+        # fields, lists and the bases of custom scalars refer to these by bare name
+        shadowing = sorted(
+            name
+            for name in self.classes
+            if isinstance(getattr(builtins, name, None), type)
+        )
+        if shadowing:
+            raise ValueError(
+                f"{', '.join(shadowing)} would shadow a builtin type in "
+                f"{self.module}.py. Rename the fragment."
+            )
+        _ensure_distinct_names(self.classes, self.imports, f"{self.module}.py")
+        imports = _format_imports(self.imports)
+        return (imports + "\n\n" + "\n\n".join(self.classes.values())).strip()
+
+
+def _ensure_distinct_names(
+    defined: Iterable[str], imports: dict[str, set[str]], filename: str
+) -> None:
+    names = [*set(defined), *(n for module in imports.values() for n in module)]
+    if clashes := sorted({n for n in names if names.count(n) > 1}):
+        raise ValueError(
+            f"{', '.join(clashes)} would be bound twice in {filename}: a generated "
+            "class has the same name as another class or an imported helper. "
+            "Rename the fragment or operation."
+        )
+
+
+def _format_imports(imports: dict[str, set[str]]) -> str:
+    return "\n".join(
+        f"from {module} import {', '.join(sorted(names))}"
+        for module, names in imports.items()
+        if names
+    )
+
+
 class PythonPlugin(QueryCodegenPlugin):
     SCALARS_TO_PYTHON_TYPES: ClassVar[dict[str, PythonType]] = {
         "ID": PythonType("str"),
@@ -48,28 +114,89 @@ class PythonPlugin(QueryCodegenPlugin):
         "Decimal": PythonType("Decimal", "decimal"),
     }
 
-    def __init__(self, query: Path) -> None:
+    def __init__(
+        self, query: Path, shared_fragments: SharedFragments | None = None
+    ) -> None:
         self.imports: dict[str, set[str]] = defaultdict(set)
+        self.shared_fragments = shared_fragments
         self.outfile_name: str = query.with_suffix(".py").name
         self.query = query
 
     def generate_code(
         self, types: list[GraphQLType], operation: GraphQLOperation
     ) -> list[CodegenFile]:
-        printed_types = list(filter(None, (self._print_type(type) for type in types)))
+        shared: list[GraphQLType] = []
+        if self.shared_fragments is not None:
+            shared = self._split_shared_types(types)
+            if (
+                shared or self.shared_fragments.classes
+            ) and self.outfile_name == f"{self.shared_fragments.module}.py":
+                raise ValueError(
+                    f"Operation output file {self.outfile_name!r} collides with "
+                    "the shared fragments module"
+                )
+            types = [t for t in types if t not in shared]
+
+        printed = [(type_, self._print_type(type_)) for type_ in types]
+        printed_types = [code for _, code in printed if code]
+
+        if self.shared_fragments is None or not shared:
+            files = []
+        else:
+            shared_file = self._shared_file(shared)
+            local_names = {t.name for t, code in printed if code}
+            used = {
+                dep.name
+                for root in (*types, operation.type)
+                for dep in _get_deps(root)
+                if not isinstance(dep, (GraphQLOptional, GraphQLList))
+                and dep not in types
+            }
+            if imported := set(self.shared_fragments.classes) & used:
+                self.imports[self.shared_fragments.module] |= imported
+            _ensure_distinct_names(local_names, self.imports, self.outfile_name)
+            files = [shared_file] if self.shared_fragments.classes else []
+
         imports = self._print_imports()
 
         code = imports + "\n\n" + "\n\n".join(printed_types)
 
-        return [CodegenFile(self.outfile_name, code.strip())]
+        return [*files, CodegenFile(self.outfile_name, code.strip())]
+
+    def _split_shared_types(self, types: list[GraphQLType]) -> list[GraphQLType]:
+        """Fragment types and everything they depend on."""
+        deps = [
+            dep
+            for t in types
+            if isinstance(t, GraphQLFragmentType)
+            for dep in _get_deps(t)
+        ]
+        return [t for t in types if t in deps]
+
+    def _shared_file(self, shared: list[GraphQLType]) -> CodegenFile:
+        assert self.shared_fragments is not None
+        own_imports, self.imports = self.imports, defaultdict(set)
+        printed = [
+            (
+                t.name,
+                self._print_type(t),
+                t.definition if isinstance(t, GraphQLFragmentType) else None,
+            )
+            for t in shared
+            if not isinstance(t, (GraphQLOptional, GraphQLList))
+        ]
+        shared_imports, self.imports = self.imports, own_imports
+
+        for name, code, definition in printed:
+            if code:
+                self.shared_fragments.add(name, code, shared_imports, definition)
+
+        return CodegenFile(
+            f"{self.shared_fragments.module}.py", self.shared_fragments.render()
+        )
 
     def _print_imports(self) -> str:
-        imports = [
-            f"from {import_} import {', '.join(sorted(types))}"
-            for import_, types in self.imports.items()
-        ]
-
-        return "\n".join(imports)
+        return _format_imports(self.imports)
 
     def _get_type_name(self, type_: GraphQLType) -> str:
         if isinstance(type_, GraphQLOptional):
@@ -81,15 +208,9 @@ class PythonPlugin(QueryCodegenPlugin):
             return f"list[{self._get_type_name(type_.of_type)}]"
 
         if isinstance(type_, GraphQLUnion):
-            # TODO: wrong place for this
-            self.imports["typing"].add("Union")
-
             return type_.name
 
         if isinstance(type_, (GraphQLObjectType, GraphQLEnum)):
-            if isinstance(type_, GraphQLEnum):
-                self.imports["enum"].add("Enum")
-
             return type_.name
 
         if (
@@ -102,8 +223,6 @@ class PythonPlugin(QueryCodegenPlugin):
                 self.imports[python_type.module].add(python_type.type)
 
             return python_type.type
-
-        self.imports["typing"].add("NewType")
 
         return type_.name
 
@@ -172,6 +291,7 @@ class PythonPlugin(QueryCodegenPlugin):
         return "\n".join(lines)
 
     def _print_enum_type(self, type_: GraphQLEnum) -> str:
+        self.imports["enum"].add("Enum")
         values = "\n".join(self._print_enum_value(value) for value in type_.values)
 
         return "\n".join(
@@ -189,9 +309,11 @@ class PythonPlugin(QueryCodegenPlugin):
             f"Scalar type must have a python type: {type_.name}"
         )
 
+        self.imports["typing"].add("NewType")
         return f'{type_.name} = NewType("{type_.name}", {type_.python_type.__name__})'
 
     def _print_union_type(self, type_: GraphQLUnion) -> str:
+        self.imports["typing"].add("Union")
         return f"{type_.name} = Union[{', '.join([t.name for t in type_.types])}]"
 
     def _print_type(self, type_: GraphQLType) -> str:
@@ -210,4 +332,4 @@ class PythonPlugin(QueryCodegenPlugin):
         raise ValueError(f"Unknown type: {type}")  # pragma: no cover
 
 
-__all__ = ["PythonPlugin"]
+__all__ = ["PythonPlugin", "SharedFragments"]
