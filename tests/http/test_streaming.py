@@ -90,6 +90,86 @@ def test_multipart_subscription_transport_accepts_header() -> None:
     assert transport.accepts(
         "multipart/mixed;boundary=graphql;subscriptionSpec=1.0,application/json"
     )
+    assert transport.accepts(
+        "multipart/mixed;subscriptionSpec=1.0;boundary=graphql,application/json"
+    )
+    assert transport.accepts(
+        'multipart/mixed;subscriptionSpec=1.0;boundary="graphql", application/json'
+    )
+    assert transport.accepts(
+        "application/json, multipart/mixed;boundary=graphql;subscriptionSpec=1.0"
+    )
+    assert not transport.accepts("application/json, text/event-stream")
+    assert not transport.accepts("")
+    assert not transport.accepts(", ,")
+
+
+def test_multipart_subscription_transport_accepts_custom_separator() -> None:
+    transport = MultipartSubscriptionTransport(separator="custom")
+
+    assert transport.accepts(
+        "multipart/mixed;boundary=custom;subscriptionSpec=1.0,application/json"
+    )
+    assert transport.accepts(
+        "application/json, multipart/mixed;subscriptionSpec=1.0;boundary=custom"
+    )
+    assert not transport.accepts(
+        "multipart/mixed;boundary=graphql;subscriptionSpec=1.0,application/json"
+    )
+    assert transport.accepts_content_type(
+        "multipart/mixed",
+        {"boundary": "custom", "subscriptionspec": "1.0"},
+    )
+    assert not transport.accepts_content_type(
+        "multipart/mixed",
+        {"boundary": "graphql", "subscriptionspec": "1.0"},
+    )
+
+    comma_transport = MultipartSubscriptionTransport(separator="a,b")
+    assert comma_transport.accepts(
+        'multipart/mixed;boundary="a,b";subscriptionSpec="1.0", application/json'
+    )
+
+    escaped_transport = MultipartSubscriptionTransport(separator='a"b')
+    assert escaped_transport.accepts(
+        r'multipart/mixed;boundary="a\"b";subscriptionSpec="1.0", application/json'
+    )
+
+
+def test_multipart_subscription_transport_splits_after_escaped_quote() -> None:
+    transport = MultipartSubscriptionTransport()
+
+    # If the escaped quote flipped the quote state, the comma would stay unsplit
+    # and the whole value would parse as a single `text/plain` range.
+    assert transport.accepts(
+        r'text/plain;x="a\"b", multipart/mixed;boundary=graphql;subscriptionSpec=1.0'
+    )
+
+
+def test_multipart_subscription_transport_honors_q_zero() -> None:
+    transport = MultipartSubscriptionTransport()
+
+    assert not transport.accepts(
+        "multipart/mixed;boundary=graphql;subscriptionSpec=1.0;q=0"
+    )
+    assert not transport.accepts(
+        "application/json, multipart/mixed;boundary=graphql;subscriptionSpec=1.0;q=0.0"
+    )
+    assert transport.accepts(
+        "multipart/mixed;boundary=graphql;subscriptionSpec=1.0;q=0.5"
+    )
+
+
+def test_multipart_subscription_content_type_quotes_special_separator() -> None:
+    assert MultipartSubscriptionTransport(separator="custom").headers == {
+        "Content-Type": "multipart/mixed;boundary=custom;subscriptionSpec=1.0,application/json"
+    }
+    assert MultipartSubscriptionTransport(separator="a,b").headers == {
+        "Content-Type": 'multipart/mixed;boundary="a,b";subscriptionSpec=1.0,application/json'
+    }
+    assert MultipartSubscriptionTransport(separator='a"b').headers == {
+        "Content-Type": r'multipart/mixed;boundary="a\"b";subscriptionSpec=1.0,application/json'
+    }
 
 
 def test_multipart_subscription_transport_encodes_messages() -> None:
