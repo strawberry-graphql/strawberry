@@ -2,7 +2,7 @@ from typing import Any
 
 from graphql import (
     ArgumentNode,
-    GraphQLNamedType,
+    GraphQLInputObjectType,
     ObjectValueNode,
     ValidationContext,
     ValidationRule,
@@ -11,7 +11,6 @@ from graphql import (
 
 from strawberry.exceptions import StrawberryInputCoercionError
 from strawberry.types.base import StrawberryMaybe, StrawberryOptional
-from strawberry.utils.str_converters import to_camel_case
 
 
 class MaybeNullValidationRule(ValidationRule):
@@ -67,7 +66,7 @@ class MaybeNullValidationRule(ValidationRule):
     def enter_object_value(self, node: ObjectValueNode, *_args: Any) -> None:
         # Get the input type for this object
         input_type = get_named_type(self.context.get_input_type())
-        if not input_type:
+        if not isinstance(input_type, GraphQLInputObjectType):
             return
 
         # Get the Strawberry type definition from extensions
@@ -79,15 +78,11 @@ class MaybeNullValidationRule(ValidationRule):
         self.validate_maybe_fields(node, input_type, strawberry_type)
 
     def validate_maybe_fields(
-        self, node: ObjectValueNode, input_type: GraphQLNamedType, strawberry_type: Any
+        self,
+        node: ObjectValueNode,
+        input_type: GraphQLInputObjectType,
+        strawberry_type: Any,
     ) -> None:
-        # Create a map of field names to field nodes for easy lookup
-        field_node_map = {field.name.value: field for field in node.fields}
-
-        # Check each field in the Strawberry type definition
-        if not hasattr(strawberry_type, "fields"):
-            return
-
         # Input types that build their own value, like pydantic inputs, convert
         # the values of their fields themselves, nulls included, so they can
         # report them with the other problems of the input instead of failing
@@ -95,35 +90,36 @@ class MaybeNullValidationRule(ValidationRule):
         if getattr(strawberry_type, "from_input", None) is not None:
             return
 
-        for field_def in strawberry_type.fields:
-            # Resolve the actual GraphQL field name using the same logic as NameConverter
-            if field_def.graphql_name is not None:
-                field_name = field_def.graphql_name
-            else:
-                # Apply auto_camel_case conversion if enabled (default behavior)
-                field_name = to_camel_case(field_def.python_name)
+        for field_node in node.fields:
+            if field_node.value.kind != "null_value":
+                continue
 
-            # Check if this field is present in the input and has a null value
-            if field_name in field_node_map:
-                field_node = field_node_map[field_name]
+            field_name = field_node.name.value
+            graphql_field = input_type.fields.get(field_name)
+            if not graphql_field:
+                continue
 
-                # Check if this field has a null value
-                if field_node.value.kind == "null_value":
-                    # Check if this is a Maybe[T] (not Maybe[T | None])
-                    field_type = field_def.type
-                    if isinstance(field_type, StrawberryMaybe) and not isinstance(
-                        field_type.of_type, StrawberryOptional
-                    ):
-                        # This is Maybe[T] - should not accept null values
-                        type_name = self._get_type_name(field_type.of_type)
-                        self.report_error(
-                            StrawberryInputCoercionError(
-                                f"Expected value of type '{type_name}', found null. "
-                                f"Field '{field_name}' of type 'Maybe[{type_name}]' cannot be explicitly set to null. "
-                                f"Use 'Maybe[{type_name} | None]' if you need to allow null values.",
-                                nodes=[field_node],
-                            )
+            field_def = graphql_field.extensions.get("strawberry-definition")
+            if not field_def:
+                continue
+
+            # Check if this is a Maybe[T] (not Maybe[T | None])
+            field_type = field_def.resolve_type(type_definition=strawberry_type)
+            if isinstance(field_type, StrawberryMaybe):
+                inner_type = field_type.of_type
+                while isinstance(inner_type, StrawberryMaybe):
+                    inner_type = inner_type.of_type
+                if not isinstance(inner_type, StrawberryOptional):
+                    # This is Maybe[T] - should not accept null values
+                    type_name = self._get_type_name(inner_type)
+                    self.report_error(
+                        StrawberryInputCoercionError(
+                            f"Expected value of type '{type_name}', found null. "
+                            f"Field '{field_name}' of type 'Maybe[{type_name}]' cannot be explicitly set to null. "
+                            f"Use 'Maybe[{type_name} | None]' if you need to allow null values.",
+                            nodes=[field_node],
                         )
+                    )
 
     def _get_type_name(self, type_: Any) -> str:
         """Get a readable type name for error messages."""
