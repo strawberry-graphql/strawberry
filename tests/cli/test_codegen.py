@@ -727,12 +727,17 @@ def test_codegen_shared_fragments_fragment_named_like_result_class(
 
 
 @pytest.mark.parametrize("fragment_first", [True, False])
-def test_codegen_shared_fragments_fragment_named_like_builtin_scalar(
-    cli_app: Typer, cli_runner: CliRunner, tmp_path: Path, fragment_first: bool
+@pytest.mark.parametrize("name", ["str", "list", "object"])
+def test_codegen_shared_fragments_fragment_named_like_builtin(
+    cli_app: Typer,
+    cli_runner: CliRunner,
+    tmp_path: Path,
+    fragment_first: bool,
+    name: str,
 ):
     named_like_builtin = tmp_path / "a.graphql"
     named_like_builtin.write_text(
-        "fragment str on User { name } query A { user { ...str } }"
+        f"fragment {name} on User {{ name }} query A {{ user {{ ...{name} }} }}"
     )
     uses_builtin = tmp_path / "b.graphql"
     uses_builtin.write_text("fragment F on User { age name } query B { user { ...F } }")
@@ -744,5 +749,7 @@ def test_codegen_shared_fragments_fragment_named_like_builtin_scalar(
     )
 
     assert result.exit_code != 0
-    assert "str would shadow a builtin type in fragments.py" in str(result.exception)
+    assert f"{name} would shadow a builtin type in fragments.py" in str(
+        result.exception
+    )
     assert list(out.iterdir()) == []

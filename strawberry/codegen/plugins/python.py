@@ -67,7 +67,7 @@ class SharedFragments:
             p.type
             for p in PythonPlugin.SCALARS_TO_PYTHON_TYPES.values()
             if p.module is None
-        }
+        } | {"list", "object"}  # emitted for list fields and NewType bases
         if shadowing := sorted(builtins & self.classes.keys()):
             raise ValueError(
                 f"{', '.join(shadowing)} would shadow a builtin type in "
