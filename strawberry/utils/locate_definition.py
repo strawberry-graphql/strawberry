@@ -2,9 +2,6 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from strawberry.exceptions.utils.source_finder import SourceFinder
-from strawberry.types.scalar import ScalarDefinition
-from strawberry.types.union import StrawberryUnion
 from strawberry.utils.str_converters import to_snake_case
 
 if TYPE_CHECKING:
@@ -12,6 +9,10 @@ if TYPE_CHECKING:
 
 
 def locate_definition(schema_symbol: Schema, symbol: str) -> str | None:
+    from strawberry.exceptions.utils.source_finder import SourceFinder
+    from strawberry.types.scalar import ScalarDefinition
+    from strawberry.types.union import StrawberryUnion
+
     finder = SourceFinder()
 
     if "." in symbol:

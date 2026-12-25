@@ -11,7 +11,9 @@ from unittest import mock
 import pytest
 import pytest_asyncio
 
+import strawberry
 from strawberry.subscriptions import GRAPHQL_WS_PROTOCOL
+from strawberry.subscriptions.protocols.graphql_ws.handlers import BaseGraphQLWSHandler
 from strawberry.subscriptions.protocols.graphql_ws.types import (
     CompleteMessage,
     ConnectionAckMessage,
@@ -20,6 +22,7 @@ from strawberry.subscriptions.protocols.graphql_ws.types import (
     ConnectionKeepAliveMessage,
     DataMessage,
     ErrorMessage,
+    OperationMessage,
     StartMessage,
 )
 from tests.views.schema import MyExtension, Schema, Subscription, schema
@@ -1263,3 +1266,196 @@ async def test_max_subscriptions_per_connection_disabled(
         for i in range(5):
             await ws.send_legacy_message({"type": "stop", "id": f"sub{i}"})
         await ws.close()
+
+
+class FatalError(BaseException):
+    pass
+
+
+# These tests use the handler directly because what a client sees when it raises
+# depends on the integration.
+def _create_handler(
+    subscription: type,
+    running: dict[str, asyncio.Event],
+    *,
+    last_message: OperationMessage | None = None,
+    send_json: mock.AsyncMock | None = None,
+) -> BaseGraphQLWSHandler:
+    """Create a handler whose client disconnects once every operation is running."""
+
+    @strawberry.type
+    class Query:
+        name: str = "Patrick"
+
+    async def messages(**kwargs: object) -> AsyncGenerator[object, None]:
+        yield {"type": "connection_init"}
+        for name, started in running.items():
+            query = f"subscription {{ {name} }}"
+            yield {"type": "start", "id": name, "payload": {"query": query}}
+            await asyncio.wait_for(started.wait(), timeout=5)
+        if last_message:
+            yield last_message
+
+    return BaseGraphQLWSHandler(
+        view=mock.Mock(
+            connection_init_wait_timeout=None, on_ws_connect=mock.AsyncMock()
+        ),
+        websocket=mock.Mock(
+            iter_json=messages, send_json=send_json or mock.AsyncMock()
+        ),
+        context={},
+        root_value=None,
+        schema=strawberry.Schema(query=Query, subscription=subscription),
+        keep_alive=send_json is not None,
+        keep_alive_interval=10,
+    )
+
+
+@pytest.mark.parametrize(
+    "last_message",
+    [None, {"type": "stop", "id": "failing"}],
+    ids=["disconnect", "stop"],
+)
+async def test_operation_raising_a_base_exception_ends_the_other_operations(
+    last_message: OperationMessage | None,
+):
+    running = {"failing": asyncio.Event(), "other": asyncio.Event()}
+    other_cleaned_up = False
+
+    @strawberry.type
+    class Subscription:
+        @strawberry.subscription
+        async def failing(self) -> AsyncGenerator[int, None]:
+            running["failing"].set()
+            try:
+                await asyncio.Event().wait()
+            except asyncio.CancelledError:
+                raise FatalError from None
+            yield 1
+
+        @strawberry.subscription
+        async def other(self) -> AsyncGenerator[int, None]:
+            nonlocal other_cleaned_up
+
+            running["other"].set()
+            try:
+                await asyncio.Event().wait()
+            finally:
+                await asyncio.sleep(0.01)
+                other_cleaned_up = True
+            yield 1
+
+    with pytest.raises(FatalError):
+        await _create_handler(Subscription, running, last_message=last_message).handle()
+
+    assert other_cleaned_up
+
+
+async def test_keep_alive_raising_a_base_exception_ends_the_operations():
+    running = {"other": asyncio.Event()}
+    other_cleaned_up = False
+
+    async def send_json(message: OperationMessage) -> None:
+        if message["type"] == "ka":
+            try:
+                await asyncio.Event().wait()
+            except asyncio.CancelledError:
+                raise FatalError from None
+
+    @strawberry.type
+    class Subscription:
+        @strawberry.subscription
+        async def other(self) -> AsyncGenerator[int, None]:
+            nonlocal other_cleaned_up
+
+            running["other"].set()
+            try:
+                await asyncio.Event().wait()
+            finally:
+                other_cleaned_up = True
+            yield 1
+
+    handler = _create_handler(
+        Subscription, running, send_json=mock.AsyncMock(side_effect=send_json)
+    )
+    with pytest.raises(FatalError):
+        await handler.handle()
+
+    assert other_cleaned_up
+
+
+async def test_shutdown_lets_every_operation_finish_its_cleanup():
+    running = {"first": asyncio.Event(), "second": asyncio.Event()}
+    cleaned_up = []
+
+    async def wait_and_clean_up(name: str, duration: float) -> None:
+        running[name].set()
+        try:
+            await asyncio.Event().wait()
+        finally:
+            await asyncio.sleep(duration)
+            cleaned_up.append(name)
+
+    @strawberry.type
+    class Subscription:
+        @strawberry.subscription
+        async def first(self) -> AsyncGenerator[int, None]:
+            await wait_and_clean_up("first", duration=0.01)
+            yield 1
+
+        @strawberry.subscription
+        async def second(self) -> AsyncGenerator[int, None]:
+            await wait_and_clean_up("second", duration=0.1)
+            yield 1
+
+    await _create_handler(Subscription, running).handle()
+
+    assert cleaned_up == ["first", "second"]
+
+
+async def test_cancelling_the_connection_keeps_the_cleanup_of_other_operations():
+    running = {name: asyncio.Event() for name in ("failing", "first", "second")}
+    first_is_cleaning_up = asyncio.Event()
+    second_cleaned_up = False
+
+    @strawberry.type
+    class Subscription:
+        @strawberry.subscription
+        async def failing(self) -> AsyncGenerator[int, None]:
+            running["failing"].set()
+            try:
+                await asyncio.Event().wait()
+            except asyncio.CancelledError:
+                raise FatalError from None
+            yield 1
+
+        @strawberry.subscription
+        async def first(self) -> AsyncGenerator[int, None]:
+            running["first"].set()
+            try:
+                await asyncio.Event().wait()
+            finally:
+                first_is_cleaning_up.set()
+                await asyncio.Event().wait()
+            yield 1
+
+        @strawberry.subscription
+        async def second(self) -> AsyncGenerator[int, None]:
+            nonlocal second_cleaned_up
+
+            running["second"].set()
+            try:
+                await asyncio.Event().wait()
+            finally:
+                await asyncio.sleep(0.01)
+                second_cleaned_up = True
+            yield 1
+
+    connection = asyncio.create_task(_create_handler(Subscription, running).handle())
+    await asyncio.wait_for(first_is_cleaning_up.wait(), timeout=5)
+    connection.cancel()
+
+    with pytest.raises(FatalError):
+        await connection
+
+    assert second_cleaned_up

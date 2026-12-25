@@ -3,9 +3,6 @@ from __future__ import annotations
 from functools import cached_property
 from typing import TYPE_CHECKING
 
-from strawberry.types.base import get_object_definition
-from strawberry.types.private import is_private
-
 from .exception import StrawberryException
 from .utils.source_finder import SourceFinder
 
@@ -22,6 +19,8 @@ class InvalidArgumentTypeError(StrawberryException):
         resolver: StrawberryResolver,
         argument: StrawberryArgument,
     ) -> None:
+        from strawberry.types.base import get_object_definition
+        from strawberry.types.private import is_private
         from strawberry.types.union import StrawberryUnion
 
         self.function = resolver.wrapped_func

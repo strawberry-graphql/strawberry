@@ -92,12 +92,13 @@ class BaseGraphQLWSHandler(Generic[Context, RootValue]):
                 with suppress(asyncio.CancelledError):
                     await self.connection_init_timeout_task
 
-            if self.keep_alive_task:
-                self.keep_alive_task.cancel()
-                with suppress(BaseException):
-                    await self.keep_alive_task
-
-            await self.cleanup()
+            try:
+                if self.keep_alive_task:
+                    self.keep_alive_task.cancel()
+                    with suppress(Exception, asyncio.CancelledError):
+                        await self.keep_alive_task
+            finally:
+                await self.cleanup()
 
     async def handle_message(
         self,
@@ -287,12 +288,19 @@ class BaseGraphQLWSHandler(Generic[Context, RootValue]):
             return
 
         task.cancel()
-        with suppress(BaseException):
+        with suppress(Exception, asyncio.CancelledError):
             await task
 
     async def cleanup(self) -> None:
-        for operation_id in list(self.tasks.keys()):
-            await self.cleanup_operation(operation_id)
+        try:
+            for operation_id in list(self.tasks.keys()):
+                await self.cleanup_operation(operation_id)
+        finally:
+            # Tasks are only left here when cleaning up an operation raised. Clean up
+            # one at a time: cancelling this while in an ``asyncio.gather`` would
+            # interrupt the cleanup of all of them.
+            if self.tasks:
+                await self.cleanup()
 
     async def send_data_message(
         self, execution_result: ExecutionResult, operation_id: str

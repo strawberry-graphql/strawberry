@@ -270,6 +270,7 @@ def plugin(version: str) -> type[StrawberryPlugin]:
         MypyVersion.VERSION = FALLBACK_VERSION
         warnings.warn(
             f"Mypy version {version} could not be parsed. Reverting to v0.800",
+            UserWarning,
             stacklevel=1,
         )
     return StrawberryPlugin
