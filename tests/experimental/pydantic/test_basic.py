@@ -1,4 +1,5 @@
 import dataclasses
+import functools
 import warnings
 from enum import Enum
 from typing import Annotated, Any
@@ -939,3 +940,153 @@ def test_nested_annotated():
     assert isinstance(field_b.type, StrawberryOptional)
     assert isinstance(field_b.type.of_type, StrawberryList)
     assert field_b.type.of_type.of_type is int
+
+
+def test_keeps_methods_and_properties_defined_on_the_type():
+    class User(pydantic.BaseModel):
+        age: int
+
+    @strawberry.experimental.pydantic.type(User)
+    class UserType:
+        age: strawberry.auto
+
+        @staticmethod
+        def double(value: int) -> int:
+            return value * 2
+
+        @classmethod
+        def create(cls, age: int) -> "UserType":
+            return cls(age=age)
+
+        def next_age(self) -> int:
+            return self.age + 1
+
+        @property
+        def is_adult(self) -> bool:
+            return self.age >= 18
+
+    assert UserType.double(2) == 4
+
+    user = UserType.create(age=17)
+    assert user.next_age() == 18
+    assert user.is_adult is False
+    assert UserType.from_pydantic(User(age=20)).is_adult is True
+
+    [field] = UserType.__strawberry_definition__.fields
+    assert field.python_name == "age"
+
+
+def test_keeps_cached_properties_defined_on_the_type():
+    class User(pydantic.BaseModel):
+        age: int
+
+    @strawberry.experimental.pydantic.type(User)
+    class UserType:
+        age: strawberry.auto
+
+        @functools.cached_property
+        def double_age(self) -> int:
+            return self.age * 2
+
+    assert UserType(age=2).double_age == 4
+
+
+def test_type_already_decorated_with_dataclass_accepts_all_fields():
+    class User(pydantic.BaseModel):
+        age: int
+        name: str = "Ada"
+
+    @strawberry.experimental.pydantic.type(User, all_fields=True)
+    @dataclasses.dataclass
+    class UserType:
+        pass
+
+    user = UserType.from_pydantic(User(age=3))
+    assert user.age == 3
+    assert user.name == "Ada"
+
+
+def test_copied_methods_can_call_super():
+    class User(pydantic.BaseModel):
+        age: int
+
+    class Base:
+        def describe(self) -> str:
+            return "user"
+
+        @property
+        def label(self) -> str:
+            return "label"
+
+        @classmethod
+        def kind(cls) -> str:
+            return "base"
+
+    @strawberry.experimental.pydantic.type(User)
+    class UserType(Base):
+        age: strawberry.auto
+
+        def describe(self) -> str:
+            return f"{super().describe()} aged {self.age}"
+
+        @property
+        def label(self) -> str:
+            return super().label.upper()
+
+        @classmethod
+        def kind(cls) -> str:
+            return f"{super().kind()} and pydantic"
+
+    user = UserType(age=3)
+    assert user.describe() == "user aged 3"
+    assert user.label == "LABEL"
+    assert UserType.kind() == "base and pydantic"
+
+
+def test_keeps_user_dunder_methods():
+    class User(pydantic.BaseModel):
+        age: int
+
+    @strawberry.experimental.pydantic.type(User)
+    class UserType:
+        age: strawberry.auto
+
+        def __post_init__(self) -> None:
+            self.next_age = self.age + 1
+
+        def __str__(self) -> str:
+            return f"user aged {self.age}"
+
+        def __repr__(self) -> str:
+            return f"<UserType {self.age}>"
+
+    user = UserType.from_pydantic(User(age=3))
+    assert user.next_age == 4
+    assert str(user) == "user aged 3"
+    assert repr(user) == "<UserType 3>"
+
+
+def test_copied_wrapped_method_can_call_super():
+    class User(pydantic.BaseModel):
+        age: int
+
+    def logged(method):
+        @functools.wraps(method)
+        def wrapper(*args: Any, **kwargs: Any):
+            return method(*args, **kwargs)
+
+        return wrapper
+
+    class Base:
+        def greet(self) -> str:
+            return "hello"
+
+    @strawberry.experimental.pydantic.type(User)
+    class UserType(Base):
+        age: strawberry.auto
+
+        @logged
+        def greet(self) -> str:
+            return super().greet().upper()
+
+    assert UserType(age=3).greet() == "HELLO"

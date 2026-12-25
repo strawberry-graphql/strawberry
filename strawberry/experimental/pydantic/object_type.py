@@ -1,6 +1,9 @@
 from __future__ import annotations
 
 import dataclasses
+import functools
+import inspect
+import types
 from typing import (
     TYPE_CHECKING,
     Any,
@@ -51,6 +54,62 @@ def get_type_for_field(field: CompatModelField, is_input: bool, compat: Pydantic
             return Optional[replaced_type]  # noqa: UP045
 
     return replaced_type
+
+
+# Methods that dataclasses adds to a class it processes
+_DATACLASS_METHODS = frozenset(
+    {
+        "__init__",
+        "__repr__",
+        "__eq__",
+        "__hash__",
+        "__lt__",
+        "__le__",
+        "__gt__",
+        "__ge__",
+        "__setattr__",
+        "__delattr__",
+        "__getstate__",
+        "__setstate__",
+        "__replace__",
+    }
+)
+
+
+def _update_class_cell(
+    member: Any, old_cls: builtins.type, new_cls: builtins.type
+) -> None:
+    """Point zero-argument `super()` in a copied member at the rebuilt class.
+
+    A method that uses `super()` keeps the class it was written in as a
+    `__class__` cell, so once copied to the rebuilt class it would still refer
+    to the original one. `dataclasses` does the same update for slotted classes.
+    """
+    functions: list[Any]
+    if isinstance(member, (staticmethod, classmethod)):
+        functions = [member.__func__]
+    elif isinstance(member, property):
+        functions = [member.fget, member.fset, member.fdel]
+    elif isinstance(member, functools.cached_property):
+        functions = [member.func]
+    else:
+        functions = [member]
+
+    for function in functions:
+        if function is None:
+            continue
+        try:
+            function = inspect.unwrap(function)  # noqa: PLW2901
+        except ValueError:  # a __wrapped__ loop
+            continue
+        if not isinstance(function, types.FunctionType) or not function.__closure__:
+            continue
+        if "__class__" not in function.__code__.co_freevars:
+            continue
+        index = function.__code__.co_freevars.index("__class__")
+        cell = function.__closure__[index]
+        if cell.cell_contents is old_cls:
+            cell.cell_contents = new_cls
 
 
 def _build_dataclass_creation_fields(  # noqa: PLR0917
@@ -181,6 +240,28 @@ def type(
             include_computed=include_computed,
         )
 
+        # The rebuilt class gets its __init__ from dataclasses, so that it accepts
+        # the model fields. If the class already was a dataclass, the other
+        # methods dataclasses generated for it are left out as well.
+        skipped_members = (
+            _DATACLASS_METHODS if "__dataclass_fields__" in vars(cls) else {"__init__"}
+        )
+        user_members = {
+            name: value
+            for name, value in vars(cls).items()
+            if name not in skipped_members
+            and isinstance(
+                value,
+                (
+                    staticmethod,
+                    classmethod,
+                    property,
+                    functools.cached_property,
+                    types.FunctionType,
+                ),
+            )
+        }
+
         wrapped = _wrap_dataclass(cls)
         extra_strawberry_fields = _get_fields(wrapped, {}, is_input=is_input)
         extra_fields = cast("list[dataclasses.Field]", extra_strawberry_fields)
@@ -220,7 +301,15 @@ def type(
 
             return isinstance(obj, (cls, model))
 
-        namespace = {"is_type_of": is_type_of}
+        # The class is rebuilt below, so keep the methods and properties the user
+        # defined on it, except the ones that would replace a field
+        field_names = {field.name for field in all_model_fields}
+        namespace: dict[str, Any] = {
+            name: value
+            for name, value in user_members.items()
+            if name not in field_names
+        }
+        namespace["is_type_of"] = is_type_of
         # We need to tell the difference between a from_pydantic method that is
         # inherited from a base class and one that is defined by the user in the
         # decorated class. We want to override the method only if it is
@@ -241,6 +330,7 @@ def type(
         if hasattr(cls, "resolve_reference"):
             namespace["resolve_reference"] = cls.resolve_reference
 
+        original_cls = cls
         cls = dataclasses.make_dataclass(
             cls.__name__,
             [field.to_tuple() for field in all_model_fields],
@@ -248,6 +338,8 @@ def type(
             namespace=namespace,
             kw_only=dataclasses.MISSING,  # type: ignore
         )
+        for member in namespace.values():
+            _update_class_cell(member, original_cls, cls)
 
         _process_type(
             cls,
