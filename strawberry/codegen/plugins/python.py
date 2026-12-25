@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import builtins
 import textwrap
 from collections import defaultdict
 from dataclasses import dataclass, field
@@ -63,12 +64,13 @@ class SharedFragments:
             self.imports[module] |= names
 
     def render(self) -> str:
-        builtins = {
-            p.type
-            for p in PythonPlugin.SCALARS_TO_PYTHON_TYPES.values()
-            if p.module is None
-        } | {"list", "object"}  # emitted for list fields and NewType bases
-        if shadowing := sorted(builtins & self.classes.keys()):
+        # fields, lists and the bases of custom scalars refer to these by bare name
+        shadowing = sorted(
+            name
+            for name in self.classes
+            if isinstance(getattr(builtins, name, None), type)
+        )
+        if shadowing:
             raise ValueError(
                 f"{', '.join(shadowing)} would shadow a builtin type in "
                 f"{self.module}.py. Rename the fragment."

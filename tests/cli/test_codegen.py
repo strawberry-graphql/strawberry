@@ -727,7 +727,7 @@ def test_codegen_shared_fragments_fragment_named_like_result_class(
 
 
 @pytest.mark.parametrize("fragment_first", [True, False])
-@pytest.mark.parametrize("name", ["str", "list", "object"])
+@pytest.mark.parametrize("name", ["str", "list", "object", "bytes"])
 def test_codegen_shared_fragments_fragment_named_like_builtin(
     cli_app: Typer,
     cli_runner: CliRunner,
