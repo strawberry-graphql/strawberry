@@ -18,6 +18,7 @@ Let's assume we have the following GraphQL schema built with Strawberry:
 
 ```python
 from typing import List
+from pathlib import Path
 
 import strawberry
 
@@ -102,8 +103,9 @@ Query code generation is usually used to generate types for clients using your
 GraphQL APIs.
 
 Tools like [GraphQL Codegen](https://www.graphql-code-generator.com/) exist in
-order to create types and code for your clients. Strawberry's codegen feature
-aims to address the similar problem without needing to install a separate tool.
+order in order in order to create types and code for your clients. Strawberry's
+codegen feature aims to address a similar problem without needing to install a
+separate tool.
 
 ## Plugin system
 
@@ -119,7 +121,7 @@ the plugin can be specified as a python path.
 
 ### Custom plugins
 
-The interface for plugins looks like this:
+The plugin interface looks like this:
 
 ```python
 from strawberry.codegen import CodegenPlugin, CodegenFile, CodegenResult
