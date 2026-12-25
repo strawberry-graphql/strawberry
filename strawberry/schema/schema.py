@@ -304,14 +304,33 @@ class StrawberryGraphQLCoreExecutionContext(BaseGraphQLExecutionContext):
         )
 
 
+def _resolve_root(
+    root: Any,
+) -> tuple[type[WithStrawberryObjectDefinition] | None, Any | None]:
+    """Split a schema root argument into its Strawberry type and optional instance.
+
+    When ``root`` is an instance of a Strawberry object type, returns
+    ``(type(root), root)`` so the schema is built from the type while the
+    instance is bound as the default ``root_value`` for that operation.
+    When ``root`` is a class (or ``None``), returns ``(root, None)``.
+    """
+    if root is None:
+        return None, None
+    if isinstance(root, type):
+        return cast("type[WithStrawberryObjectDefinition]", root), None
+    if has_object_definition(type(root)):
+        return type(root), root
+    return cast("type[WithStrawberryObjectDefinition]", root), None
+
+
 class Schema(BaseSchema):
     def __init__(  # noqa: PLR0917
         self,
         # TODO: can we make sure we only allow to pass
         # something that has been decorated?
-        query: type,
-        mutation: type | None = None,
-        subscription: type | None = None,
+        query: object,
+        mutation: object | None = None,
+        subscription: object | None = None,
         directives: Iterable[StrawberryDirective] = (),
         types: Iterable[type | StrawberryType] = (),
         extensions: Iterable[
@@ -335,9 +354,14 @@ class Schema(BaseSchema):
         options such as directives, extensions, and scalar overrides.
 
         Args:
-            query: The entry point for queries.
-            mutation: The entry point for mutations.
-            subscription: The entry point for subscriptions.
+            query: The entry point for queries, either a Strawberry type or an
+                instance of one to use as the default ``root_value`` for queries.
+            mutation: The entry point for mutations, either a Strawberry type or
+                an instance of one to use as the default ``root_value`` for
+                mutations.
+            subscription: The entry point for subscriptions, either a Strawberry
+                type or an instance of one to use as the default ``root_value``
+                for subscriptions.
             directives: A list of operation directives that clients can use.
                 The built-in `@include` and `@skip` are included by default.
             types: A list of additional types that will be included in the schema.
@@ -362,9 +386,21 @@ class Schema(BaseSchema):
         schema = strawberry.Schema(query=Query)
         ```
         """
-        self.query = query
-        self.mutation = mutation
-        self.subscription = subscription
+        query_cls, query_root = _resolve_root(query)
+        mutation_cls, mutation_root = _resolve_root(mutation)
+        subscription_cls, subscription_root = _resolve_root(subscription)
+
+        self.query = cast("type[WithStrawberryObjectDefinition]", query_cls)
+        self.mutation = mutation_cls
+        self.subscription = subscription_cls
+
+        self._default_root_values: dict[OperationType, Any] = {}
+        if query_root is not None:
+            self._default_root_values[OperationType.QUERY] = query_root
+        if mutation_root is not None:
+            self._default_root_values[OperationType.MUTATION] = mutation_root
+        if subscription_root is not None:
+            self._default_root_values[OperationType.SUBSCRIPTION] = subscription_root
 
         # Materialize once so generators / one-shot iterables work on later
         # ``get_extensions`` calls and so the deprecation check below doesn't
@@ -400,30 +436,22 @@ class Schema(BaseSchema):
         self.directives = tuple(directives)
         self.schema_directives = list(schema_directives)
 
-        for root_type in (query, mutation, subscription):
+        for root_type in (self.query, self.mutation, self.subscription):
             check_is_not_undecorated_subclass(root_type)
 
         query_type = self.schema_converter.from_object(
-            cast(
-                "type[WithStrawberryObjectDefinition]", query
-            ).__strawberry_definition__
+            self.query.__strawberry_definition__
         )
         mutation_type = (
-            self.schema_converter.from_object(
-                cast(
-                    "type[WithStrawberryObjectDefinition]", mutation
-                ).__strawberry_definition__
-            )
-            if mutation
+            self.schema_converter.from_object(self.mutation.__strawberry_definition__)
+            if self.mutation is not None
             else None
         )
         subscription_type = (
             self.schema_converter.from_object(
-                cast(
-                    "type[WithStrawberryObjectDefinition]", subscription
-                ).__strawberry_definition__
+                self.subscription.__strawberry_definition__
             )
-            if subscription
+            if self.subscription is not None
             else None
         )
 
@@ -712,6 +740,9 @@ class Schema(BaseSchema):
         if operation_type not in context.allowed_operations:
             raise InvalidOperationTypeError(operation_type)
 
+        if context.root_value is None and operation_type in self._default_root_values:
+            context.root_value = self._default_root_values[operation_type]
+
         async with extensions_runner.validation():
             _run_validation(context)
             if context.pre_execution_errors:
@@ -749,6 +780,9 @@ class Schema(BaseSchema):
 
         if operation_type not in context.allowed_operations:
             raise InvalidOperationTypeError(operation_type)
+
+        if context.root_value is None and operation_type in self._default_root_values:
+            context.root_value = self._default_root_values[operation_type]
 
         with extensions_runner.validation():
             _run_validation(context)

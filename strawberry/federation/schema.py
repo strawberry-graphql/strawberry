@@ -17,6 +17,7 @@ from strawberry.printer import print_schema
 from strawberry.schema import Schema as BaseSchema
 from strawberry.schema.config import StrawberryConfig
 from strawberry.schema.name_converter import NameConverter
+from strawberry.schema.schema import _resolve_root
 from strawberry.types.base import (
     StrawberryContainer,
     StrawberryObjectDefinition,
@@ -24,6 +25,7 @@ from strawberry.types.base import (
     check_is_not_undecorated_subclass,
     get_object_definition,
 )
+from strawberry.types.graphql import OperationType
 from strawberry.types.info import Info
 from strawberry.types.scalar import ScalarDefinition, ScalarWrapper, scalar
 from strawberry.types.union import StrawberryUnion
@@ -50,9 +52,9 @@ FederationAny = NewType("FederationAny", object)
 class Schema(BaseSchema):
     def __init__(  # noqa: PLR0917
         self,
-        query: type | None = None,
-        mutation: type | None = None,
-        subscription: type | None = None,
+        query: object | None = None,
+        mutation: object | None = None,
+        subscription: object | None = None,
         # TODO: we should update directives' type in the main schema
         directives: Iterable[type] = (),
         types: Iterable[type] = (),
@@ -80,13 +82,27 @@ class Schema(BaseSchema):
         ] = "2.11",
         exception_handlers: Iterable["ExceptionHandler[Any]"] = (),
     ) -> None:
+        """Create a Federated GraphQL Schema.
+
+        ``query``, ``mutation``, and ``subscription`` each accept either a
+        Strawberry object type or an instance of one. When an instance is
+        passed, the federated schema is built from its type and the instance is
+        bound as the default ``root_value`` for that operation type unless an
+        explicit ``root_value`` is provided at execution time. The same
+        instance is reused across operations, so request-scoped state should
+        still be supplied per request via ``root_value`` or ``get_root_value``.
+        """
         # Convert version string (e.g., "2.5") to version tuple (e.g., (2, 5))
         self.federation_version = parse_version(federation_version)
 
         config = config or StrawberryConfig()
 
-        query = self._get_federation_query_type(
-            query, mutation, subscription, types, config.name_converter
+        query_type, query_root = _resolve_root(query)
+        mutation_type, _ = _resolve_root(mutation)
+        subscription_type, _ = _resolve_root(subscription)
+
+        federated_query = self._get_federation_query_type(
+            query_type, mutation_type, subscription_type, types, config.name_converter
         )
 
         # Add FederationAny to types so it appears in the schema
@@ -107,7 +123,7 @@ class Schema(BaseSchema):
             federation_scalar_overrides.update(scalar_overrides)
 
         super().__init__(
-            query=query,
+            query=federated_query,
             mutation=mutation,
             subscription=subscription,
             directives=directives,  # type: ignore
@@ -119,6 +135,9 @@ class Schema(BaseSchema):
             schema_directives=schema_directives,
             exception_handlers=exception_handlers,
         )
+
+        if query_root is not None:
+            self._default_root_values[OperationType.QUERY] = query_root
 
     def _get_federation_query_type(
         self,
