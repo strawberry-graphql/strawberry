@@ -691,18 +691,29 @@ class Schema(BaseSchema):
         if not context.query and context.graphql_document is None:
             raise MissingQueryError
 
-        async with extensions_runner.parsing():
-            try:
-                _parse_operation_document(context)
+        # A parsing extension may parse the document itself (ParserCache does it
+        # in `on_parse`), and then the parse error is raised by the hook rather
+        # than by `_parse_operation_document`, so it has to be handled outside
+        # the context manager as well as inside it.
+        try:
+            async with extensions_runner.parsing():
+                try:
+                    _parse_operation_document(context)
 
-            except GraphQLError as error:
-                context.pre_execution_errors = [error]
-                return PreExecutionError(data=None, errors=[error])
+                except GraphQLError as error:
+                    return self._parsing_error_result(context, error)
 
-            except Exception as error:  # noqa: BLE001
-                error = GraphQLError(str(error), original_error=error)
-                context.pre_execution_errors = [error]
-                return PreExecutionError(data=None, errors=[error])
+                except Exception as error:  # noqa: BLE001
+                    return self._parsing_error_result(
+                        context, GraphQLError(str(error), original_error=error)
+                    )
+
+        except Exception as error:  # noqa: BLE001
+            # A hook that raises anything else is a bug in the extension, but it
+            # is still answered as a pre-execution result, as every other error
+            # here is: the error processors and extensions such as MaskErrors
+            # then see it instead of the raw message reaching the client.
+            return self._parsing_error_result(context, _coerce_error(error))
 
         try:
             operation_type = context.operation_type
@@ -722,6 +733,41 @@ class Schema(BaseSchema):
 
         return None
 
+    def _sync_parsing_error_result(
+        self,
+        context: ExecutionContext,
+        error: GraphQLError,
+        extensions_runner: SchemaExtensionsRunner,
+    ) -> ExecutionResult:
+        """Build the sync result for a request whose document could not be parsed.
+
+        The errors and the result are set on the context before the extension
+        results are collected, so an extension that reads either of them while
+        its results are gathered sees the parse error, as it does on the async
+        path.
+        """
+        self._process_errors([error], context)
+        result = self._parsing_error_result(context, error)
+        result.extensions = extensions_runner.get_extensions_results_sync()
+        return result
+
+    @staticmethod
+    def _parsing_error_result(
+        context: ExecutionContext,
+        error: GraphQLError,
+        extensions: dict[str, Any] | None = None,
+    ) -> PreExecutionError:
+        """Build the result for a request whose document could not be parsed.
+
+        The result is also stored on the execution context so that extensions
+        looking at `execution_context.result` (MaskErrors) see the same object
+        that is returned to the client.
+        """
+        context.pre_execution_errors = [error]
+        result = PreExecutionError(data=None, errors=[error], extensions=extensions)
+        context.result = result
+        return result
+
     def _prepare_operation_sync(
         self, context: ExecutionContext, extensions_runner: SchemaExtensionsRunner
     ) -> ExecutionResult | None:
@@ -729,18 +775,23 @@ class Schema(BaseSchema):
         if not context.query and context.graphql_document is None:
             raise MissingQueryError
 
-        with extensions_runner.parsing():
-            try:
-                _parse_operation_document(context)
+        # See the note in `_prepare_operation_async`: a parsing extension raises
+        # the parse error from its own hook, so both the hook and the parse call
+        # have to be covered.
+        try:
+            with extensions_runner.parsing():
+                try:
+                    _parse_operation_document(context)
 
-            except GraphQLError as error:
-                context.pre_execution_errors = [error]
-                self._process_errors([error], context)
-                return ExecutionResult(
-                    data=None,
-                    errors=[error],
-                    extensions=extensions_runner.get_extensions_results_sync(),
-                )
+                except GraphQLError as error:
+                    return self._sync_parsing_error_result(
+                        context, error, extensions_runner
+                    )
+
+        except Exception as error:  # noqa: BLE001
+            return self._sync_parsing_error_result(
+                context, _coerce_error(error), extensions_runner
+            )
 
         try:
             operation_type = context.operation_type
