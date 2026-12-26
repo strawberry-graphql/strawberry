@@ -268,6 +268,15 @@ _TYPE_TO_GRAPHQL_TYPE = {
 }
 
 
+def _get_enum_value_names(enum: StrawberryEnumDefinition, schema: Schema) -> list[str]:
+    """Return the names the enum values have in the schema."""
+    config = schema.config
+    return [
+        config.name_converter.from_enum_value(enum, value)
+        for value in enum.get_values(config.enum_graphql_name_from)
+    ]
+
+
 def _py_to_graphql_value(obj: Any, schema: Schema) -> GraphQLArgumentValue:
     """Convert a python object to a GraphQLArgumentValue."""
     if obj is None or obj is UNSET:
@@ -280,7 +289,9 @@ def _py_to_graphql_value(obj: Any, schema: Schema) -> GraphQLArgumentValue:
         name = obj.name
         if has_enum_definition(obj_type):
             enum = obj_type.__strawberry_definition__
-            name = schema.schema_converter.from_enum(enum).serialize(obj)
+            members: list[Enum] = list(enum.wrapped_cls)
+            if obj in members:
+                name = _get_enum_value_names(enum, schema)[members.index(obj)]
         return GraphQLEnumValue(name, enum_type=obj_type.__name__)
     if issubclass(obj_type, Sequence):
         return GraphQLListValue([_py_to_graphql_value(v, schema) for v in obj])
@@ -993,7 +1004,7 @@ class QueryCodegen:
     def _collect_enum(self, enum: StrawberryEnumDefinition) -> GraphQLEnum:
         graphql_enum = GraphQLEnum(
             enum.name,
-            list(self.schema.schema_converter.from_enum(enum).values),
+            _get_enum_value_names(enum, self.schema),
             python_type=enum.wrapped_cls,
         )
         self._collect_type(graphql_enum)

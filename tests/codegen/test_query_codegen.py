@@ -4,7 +4,7 @@
 # - 4. test mutations (raise?)
 # - 5. test subscriptions (raise)
 
-from enum import Enum
+from enum import Enum, IntEnum
 from pathlib import Path
 from typing import Any
 
@@ -203,6 +203,51 @@ def test_enum_defaults_use_the_names_of_the_schema(tmp_path):
     assert order.extra_flavours == [module["Flavour"].vanilla]
     assert order.size is module["Size"].BIG
     assert order.topping is module["Topping"].hazelnuts
+
+
+def test_enum_default_that_is_not_equal_to_itself(tmp_path):
+    @strawberry.enum
+    class Limit(Enum):
+        NONE = float("nan")
+
+    @strawberry.input
+    class Order:
+        limit: Limit = Limit.NONE
+
+    @strawberry.type
+    class Query:
+        @strawberry.field
+        def price(self, order: Order) -> int:
+            return 1
+
+    generator = QueryCodegen(strawberry.Schema(Query), plugins=[PythonPlugin(tmp_path)])
+
+    code = generator.run("query Price($order: Order!) { price(order: $order) }")
+
+    assert "limit: Limit = Limit.NONE" in code.to_string()
+
+
+def test_enum_defaults_do_not_add_types_to_the_schema(tmp_path):
+    @strawberry.enum
+    class Level(IntEnum):
+        LOW = 1
+
+    @strawberry.input
+    class Order:
+        level: int = Level.LOW
+
+    @strawberry.type
+    class Query:
+        @strawberry.field
+        def price(self, order: Order) -> int:
+            return 1
+
+    schema = strawberry.Schema(Query)
+    generator = QueryCodegen(schema, plugins=[PythonPlugin(tmp_path)])
+
+    generator.run("query Price($order: Order!) { price(order: $order) }")
+
+    assert "Level" not in schema.schema_converter.type_map
 
 
 def test_enum_names_use_the_name_converter(tmp_path):
