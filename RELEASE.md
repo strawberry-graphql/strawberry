@@ -25,3 +25,6 @@ enum IceCreamFlavour {
 
 Enums that set `graphql_name_from`, which `strawberry.federation.enum` now accepts
 too, and values with a custom name keep their names.
+
+Query codegen now applies `NameConverter.from_enum_value` to the names of the enum
+values too.

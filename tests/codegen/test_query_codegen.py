@@ -6,6 +6,7 @@
 
 from enum import Enum
 from pathlib import Path
+from typing import Any
 
 import pytest
 from graphql import GraphQLError
@@ -22,6 +23,7 @@ from strawberry.codegen.exceptions import (
 from strawberry.codegen.plugins.python import PythonPlugin
 from strawberry.codegen.plugins.typescript import TypeScriptPlugin
 from strawberry.schema.config import StrawberryConfig
+from strawberry.schema.name_converter import NameConverter
 
 HERE = Path(__file__).parent
 QUERIES = list(HERE.glob("queries/*.graphql"))
@@ -159,6 +161,78 @@ def test_enum_names_from_values(tmp_path):
 
     assert 'vanilla = "vanilla"' in code
     assert "VANILLA" not in code
+
+
+def test_enum_defaults_use_the_names_of_the_schema(tmp_path):
+    @strawberry.enum
+    class Flavour(Enum):
+        VANILLA = "vanilla"
+
+    @strawberry.enum(graphql_name_from="key")
+    class Size(Enum):
+        BIG = "big"
+
+    @strawberry.enum
+    class Topping(Enum):
+        NUTS = strawberry.enum_value("nuts", name="hazelnuts")
+
+    @strawberry.input
+    class Order:
+        flavour: Flavour = Flavour.VANILLA
+        extra_flavours: list[Flavour] = (Flavour.VANILLA,)  # type: ignore
+        size: Size = Size.BIG
+        topping: Topping = Topping.NUTS
+
+    @strawberry.type
+    class Query:
+        @strawberry.field
+        def price(self, order: Order) -> int:
+            return 1
+
+    schema = strawberry.Schema(
+        Query, config=StrawberryConfig(enum_graphql_name_from="value")
+    )
+    generator = QueryCodegen(schema, plugins=[PythonPlugin(tmp_path)])
+
+    code = generator.run("query Price($order: Order!) { price(order: $order) }")
+    module: dict[str, Any] = {}
+    exec(code.to_string(), module)  # noqa: S102
+
+    order = module["Order"]
+    assert order.flavour is module["Flavour"].vanilla
+    assert order.extra_flavours == [module["Flavour"].vanilla]
+    assert order.size is module["Size"].BIG
+    assert order.topping is module["Topping"].hazelnuts
+
+
+def test_enum_names_use_the_name_converter(tmp_path):
+    class LowerCaseEnums(NameConverter):
+        def from_enum_value(self, enum, enum_value):
+            return super().from_enum_value(enum, enum_value).lower()
+
+    @strawberry.enum
+    class Flavour(Enum):
+        VANILLA = 1
+
+    @strawberry.input
+    class Order:
+        flavour: Flavour = Flavour.VANILLA
+
+    @strawberry.type
+    class Query:
+        @strawberry.field
+        def price(self, order: Order) -> int:
+            return 1
+
+    schema = strawberry.Schema(
+        Query, config=StrawberryConfig(name_converter=LowerCaseEnums())
+    )
+    generator = QueryCodegen(schema, plugins=[PythonPlugin(tmp_path)])
+
+    code = generator.run("query Price($order: Order!) { price(order: $order) }")
+
+    assert 'vanilla = "vanilla"' in code.to_string()
+    assert "flavour: Flavour = Flavour.vanilla" in code.to_string()
 
 
 def test_invalid_operation_error_without_location():
