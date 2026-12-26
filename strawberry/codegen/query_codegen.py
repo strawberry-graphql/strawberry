@@ -666,8 +666,14 @@ class QueryCodegen:
                 [],
             )
 
-            for field in strawberry_type.fields:
-                field_type = self._collect_type_from_strawberry_type(field.type)
+            # The defaults need the names of the enums, so collect the types first.
+            field_types = [
+                self._collect_type_from_strawberry_type(field.type)
+                for field in strawberry_type.fields
+            ]
+            for field, field_type in zip(
+                strawberry_type.fields, field_types, strict=True
+            ):
                 default = None
                 if field.default is not MISSING:
                     default = _py_to_graphql_value(field.default, self.types)

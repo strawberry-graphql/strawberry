@@ -4,7 +4,7 @@
 # - 4. test mutations (raise?)
 # - 5. test subscriptions (raise)
 
-from enum import Enum, IntEnum
+from enum import Enum, IntEnum, StrEnum
 from pathlib import Path
 from typing import Any
 
@@ -282,6 +282,36 @@ def test_enum_default_of_an_int_field(tmp_path):
 
     assert "level: number" in code.to_string()
     assert "Level" not in schema.schema_converter.type_map
+
+
+def test_enum_default_of_a_str_field_before_the_enum(tmp_path):
+    @strawberry.enum
+    class Flavour(StrEnum):
+        VANILLA = "vanilla"
+
+    @strawberry.input
+    class Order:
+        label: str = Flavour.VANILLA
+        flavour: Flavour = Flavour.VANILLA
+
+    @strawberry.type
+    class Query:
+        @strawberry.field
+        def price(self, order: Order) -> int:
+            return 1
+
+    schema = strawberry.Schema(
+        Query, config=StrawberryConfig(enum_graphql_name_from="value")
+    )
+    generator = QueryCodegen(schema, plugins=[PythonPlugin(tmp_path)])
+
+    code = generator.run("query Price($order: Order!) { price(order: $order) }")
+    module: dict[str, Any] = {}
+    exec(code.to_string(), module)  # noqa: S102
+
+    order = module["Order"]
+    assert order.label is module["Flavour"].vanilla
+    assert order.flavour is module["Flavour"].vanilla
 
 
 def test_enum_names_use_the_name_converter(tmp_path):
