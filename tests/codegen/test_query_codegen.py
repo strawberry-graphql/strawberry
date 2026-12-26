@@ -22,6 +22,12 @@ from strawberry.codegen.exceptions import (
 )
 from strawberry.codegen.plugins.python import PythonPlugin
 from strawberry.codegen.plugins.typescript import TypeScriptPlugin
+from strawberry.codegen.query_codegen import _py_to_graphql_value
+from strawberry.codegen.types import (
+    GraphQLEnum,
+    GraphQLEnumValue,
+    GraphQLObjectValue,
+)
 from strawberry.schema.config import StrawberryConfig
 from strawberry.schema.name_converter import NameConverter
 
@@ -205,10 +211,27 @@ def test_enum_defaults_use_the_names_of_the_schema(tmp_path):
     assert order.topping is module["Topping"].hazelnuts
 
 
-def test_enum_default_that_is_not_equal_to_itself(tmp_path):
+def test_enum_in_a_mapping_uses_the_collected_name():
+    class Flavour(Enum):
+        VANILLA = "vanilla"
+
+    types = [GraphQLEnum("Flavour", ["vanilla"], Flavour)]
+
+    assert _py_to_graphql_value({"flavour": Flavour.VANILLA}, types) == (
+        GraphQLObjectValue({"flavour": GraphQLEnumValue("vanilla", "Flavour")})
+    )
+
+
+def test_enum_default_is_found_by_identity(tmp_path):
     @strawberry.enum
     class Limit(Enum):
+        SOME = 1.0
         NONE = float("nan")
+
+        def __eq__(self, other):
+            return isinstance(other, Limit)
+
+        __hash__ = Enum.__hash__
 
     @strawberry.input
     class Order:
@@ -227,7 +250,12 @@ def test_enum_default_that_is_not_equal_to_itself(tmp_path):
     assert "limit: Limit = Limit.NONE" in code.to_string()
 
 
-def test_enum_defaults_do_not_add_types_to_the_schema(tmp_path):
+class LowerCaseEnums(NameConverter):
+    def from_enum_value(self, enum, enum_value):
+        return super().from_enum_value(enum, enum_value).lower()
+
+
+def test_enum_default_of_an_int_field(tmp_path):
     @strawberry.enum
     class Level(IntEnum):
         LOW = 1
@@ -242,19 +270,21 @@ def test_enum_defaults_do_not_add_types_to_the_schema(tmp_path):
         def price(self, order: Order) -> int:
             return 1
 
-    schema = strawberry.Schema(Query)
-    generator = QueryCodegen(schema, plugins=[PythonPlugin(tmp_path)])
+    schema = strawberry.Schema(
+        Query,
+        config=StrawberryConfig(
+            enum_graphql_name_from="value", name_converter=LowerCaseEnums()
+        ),
+    )
+    generator = QueryCodegen(schema, plugins=[TypeScriptPlugin(tmp_path)])
 
-    generator.run("query Price($order: Order!) { price(order: $order) }")
+    code = generator.run("query Price($order: Order!) { price(order: $order) }")
 
+    assert "level: number" in code.to_string()
     assert "Level" not in schema.schema_converter.type_map
 
 
 def test_enum_names_use_the_name_converter(tmp_path):
-    class LowerCaseEnums(NameConverter):
-        def from_enum_value(self, enum, enum_value):
-            return super().from_enum_value(enum, enum_value).lower()
-
     @strawberry.enum
     class Flavour(Enum):
         VANILLA = 1
