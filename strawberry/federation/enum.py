@@ -13,6 +13,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Iterable
 
     from strawberry.enum import EnumType, EnumValueDefinition
+    from strawberry.types.enum import GraphqlEnumNameFrom
 
 
 def enum_value(  # noqa: PLR0917
@@ -53,6 +54,7 @@ def enum(
     policy: list[list[str]] | None = None,
     requires_scopes: list[list[str]] | None = None,
     tags: Iterable[str] | None = (),
+    graphql_name_from: GraphqlEnumNameFrom | None = None,
 ) -> EnumType: ...
 
 
@@ -68,6 +70,7 @@ def enum(
     policy: list[list[str]] | None = None,
     requires_scopes: list[list[str]] | None = None,
     tags: Iterable[str] | None = (),
+    graphql_name_from: GraphqlEnumNameFrom | None = None,
 ) -> Callable[[EnumType], EnumType]: ...
 
 
@@ -82,6 +85,7 @@ def enum(
     policy: list[list[str]] | None = None,
     requires_scopes: list[list[str]] | None = None,
     tags: Iterable[str] | None = (),
+    graphql_name_from: GraphqlEnumNameFrom | None = None,
 ) -> EnumType | Callable[[EnumType], EnumType]:
     """Registers the enum in the GraphQL type system.
 
@@ -114,7 +118,13 @@ def enum(
         directives.extend(Tag(name=tag) for tag in tags)
 
     def wrap(cls: EnumType) -> EnumType:
-        return _process_enum(cls, name, description, directives=directives)
+        return _process_enum(
+            cls,
+            name,
+            description,
+            directives=directives,
+            graphql_name_from=graphql_name_from,
+        )
 
     if not _cls:
         return wrap

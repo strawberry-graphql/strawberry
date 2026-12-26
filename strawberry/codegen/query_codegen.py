@@ -987,7 +987,10 @@ class QueryCodegen:
     def _collect_enum(self, enum: StrawberryEnumDefinition) -> GraphQLEnum:
         graphql_enum = GraphQLEnum(
             enum.name,
-            [value.name for value in enum.values],
+            [
+                value.name
+                for value in enum.get_values(self.schema.config.enum_graphql_name_from)
+            ],
             python_type=enum.wrapped_cls,
         )
         self._collect_type(graphql_enum)

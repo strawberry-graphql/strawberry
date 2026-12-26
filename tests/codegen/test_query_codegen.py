@@ -4,12 +4,14 @@
 # - 4. test mutations (raise?)
 # - 5. test subscriptions (raise)
 
+from enum import Enum
 from pathlib import Path
 
 import pytest
 from graphql import GraphQLError
 from pytest_snapshot.plugin import Snapshot
 
+import strawberry
 from strawberry.codegen import QueryCodegen, QueryCodegenPlugin
 from strawberry.codegen.exceptions import (
     InvalidOperationError,
@@ -19,6 +21,7 @@ from strawberry.codegen.exceptions import (
 )
 from strawberry.codegen.plugins.python import PythonPlugin
 from strawberry.codegen.plugins.typescript import TypeScriptPlugin
+from strawberry.schema.config import StrawberryConfig
 
 HERE = Path(__file__).parent
 QUERIES = list(HERE.glob("queries/*.graphql"))
@@ -136,6 +139,26 @@ def test_fails_with_unknown_fragment(schema, tmp_path):
 
     with pytest.raises(InvalidOperationError, match="Unknown fragment 'Missing'"):
         generator.run(data)
+
+
+def test_enum_names_from_values(tmp_path):
+    @strawberry.enum
+    class Flavour(Enum):
+        VANILLA = "vanilla"
+
+    @strawberry.type
+    class Query:
+        flavour: Flavour
+
+    schema = strawberry.Schema(
+        Query, config=StrawberryConfig(enum_graphql_name_from="value")
+    )
+    generator = QueryCodegen(schema, plugins=[TypeScriptPlugin(tmp_path)])
+
+    code = generator.run("query Flavours { flavour }").to_string()
+
+    assert 'vanilla = "vanilla"' in code
+    assert "VANILLA" not in code
 
 
 def test_invalid_operation_error_without_location():

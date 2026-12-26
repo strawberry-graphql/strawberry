@@ -119,6 +119,62 @@ schema easier to read and diff.
 schema = strawberry.Schema(query=Query, config=StrawberryConfig(sort_schema=True))
 ```
 
+### enum_graphql_name_from
+
+By default Strawberry uses the names of Python enum members as the names of
+GraphQL enum values. You can use their values instead for all the enums in a
+schema by setting `enum_graphql_name_from` to `"value"`.
+
+```python
+from enum import Enum, IntEnum
+
+
+@strawberry.enum
+class IceCreamFlavour(Enum):
+    VANILLA = "vanilla"
+    CHOCOLATE = "chocolate"
+
+
+@strawberry.enum(graphql_name_from="key")
+class Scoops(IntEnum):
+    ONE = 1
+    TWO = 2
+
+
+@strawberry.type
+class Query:
+    flavour: IceCreamFlavour
+    scoops: Scoops
+
+
+schema = strawberry.Schema(
+    query=Query, config=StrawberryConfig(enum_graphql_name_from="value")
+)
+```
+
+This will produce the following GraphQL schema:
+
+```graphql
+enum IceCreamFlavour {
+  vanilla
+  chocolate
+}
+
+type Query {
+  flavour: IceCreamFlavour!
+  scoops: Scoops!
+}
+
+enum Scoops {
+  ONE
+  TWO
+}
+```
+
+An enum with its own `graphql_name_from`, or a value with a custom name, keeps
+it. GraphQL names can't be numbers or contain spaces, so enums with such values
+need `graphql_name_from="key"`, like `Scoops` above.
+
 ### info_class
 
 By default Strawberry will create an object of type `strawberry.Info` when the

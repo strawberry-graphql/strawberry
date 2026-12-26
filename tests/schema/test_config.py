@@ -37,3 +37,10 @@ def test_config_post_init_info_class_is_not_subclass():
         StrawberryConfig(info_class=object)
 
     assert str(exc_info.value) == "`info_class` must be a subclass of strawberry.Info"
+
+
+def test_config_post_init_invalid_enum_graphql_name_from():
+    with pytest.raises(
+        ValueError, match="`enum_graphql_name_from` must be 'key' or 'value'"
+    ):
+        StrawberryConfig(enum_graphql_name_from="name")

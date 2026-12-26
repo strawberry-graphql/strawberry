@@ -255,3 +255,18 @@ def test_interface_resolves_its_implementation_by_its_converted_name():
     assert result.data == {
         "animalX": {"__typename": "DogX", "nameX": "Rex", "breedX": "Beagle"}
     }
+
+
+def test_enum_values_are_named_from_config_before_the_name_converter():
+    @strawberry.type
+    class Query:
+        enum: MyEnum
+
+    schema = strawberry.Schema(
+        query=Query,
+        config=StrawberryConfig(
+            name_converter=AppendsNameConverter("X"), enum_graphql_name_from="value"
+        ),
+    )
+
+    assert list(schema._schema.type_map["MyEnumX"].values) == ["aX", "bX"]
