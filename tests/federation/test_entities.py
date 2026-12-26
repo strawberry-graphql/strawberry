@@ -1,3 +1,5 @@
+from copy import deepcopy
+
 from graphql import located_error
 
 import strawberry
@@ -495,3 +497,173 @@ async def test_can_use_async_resolve_reference_multiple_representations():
     assert not result.errors
 
     assert result.data == {"_entities": [{"upc": "B00005N5PF"}, {"upc": "B00005N5PG"}]}
+
+
+def test_multiple_entities_fields_can_use_the_same_variable():
+    @strawberry.federation.type(keys=["upc"])
+    class Product:
+        upc: str
+
+        @classmethod
+        def resolve_reference(cls, upc: str) -> "Product":
+            return Product(upc=upc)
+
+    @strawberry.federation.type(keys=["id"])
+    class Store:
+        # uses the default implementation of resolve_reference
+        id: str
+
+    @strawberry.federation.type(extend=True)
+    class Query:
+        @strawberry.field
+        def top_products(self, first: int) -> list[Product]:  # pragma: no cover
+            return []
+
+        @strawberry.field
+        def stores(self) -> list[Store]:  # pragma: no cover
+            return []
+
+    schema = strawberry.federation.Schema(query=Query)
+
+    # Apollo Router sends a field for each entity, all of them using the same
+    # representations, when the entities it fetches get different values for an
+    # argument that uses @fromContext
+    query = """
+        query ($representations: [_Any!]!) {
+            _0: _entities(representations: $representations) {
+                ... on Product {
+                    upc
+                }
+                ... on Store {
+                    id
+                }
+            }
+            _1: _entities(representations: $representations) {
+                ... on Product {
+                    upc
+                }
+                ... on Store {
+                    id
+                }
+            }
+        }
+    """
+
+    result = schema.execute_sync(
+        query,
+        variable_values={
+            "representations": [
+                {"__typename": "Product", "upc": "B00005N5PF"},
+                {"__typename": "Store", "id": "1"},
+            ]
+        },
+    )
+
+    assert not result.errors
+
+    assert result.data == {
+        "_0": [{"upc": "B00005N5PF"}, {"id": "1"}],
+        "_1": [{"upc": "B00005N5PF"}, {"id": "1"}],
+    }
+
+
+async def test_multiple_entities_fields_can_use_the_same_variable_async():
+    @strawberry.federation.type(keys=["upc"])
+    class Product:
+        upc: str
+
+        @classmethod
+        async def resolve_reference(cls, upc: str) -> "Product":
+            return Product(upc=upc)
+
+    @strawberry.federation.type(extend=True)
+    class Query:
+        @strawberry.field
+        def top_products(self, first: int) -> list[Product]:  # pragma: no cover
+            return []
+
+    schema = strawberry.federation.Schema(query=Query)
+
+    query = """
+        query ($representations: [_Any!]!) {
+            _0: _entities(representations: $representations) {
+                ... on Product {
+                    upc
+                }
+            }
+            _1: _entities(representations: $representations) {
+                ... on Product {
+                    upc
+                }
+            }
+        }
+    """
+
+    result = await schema.execute(
+        query,
+        variable_values={
+            "representations": [{"__typename": "Product", "upc": "B00005N5PF"}]
+        },
+    )
+
+    assert not result.errors
+
+    assert result.data == {
+        "_0": [{"upc": "B00005N5PF"}],
+        "_1": [{"upc": "B00005N5PF"}],
+    }
+
+
+def test_resolving_entities_does_not_change_the_variables():
+    @strawberry.federation.type(keys=["upc"])
+    class Product:
+        upc: str
+
+        @classmethod
+        def resolve_reference(cls, info: strawberry.Info, upc: str) -> "Product":
+            return Product(upc=upc)
+
+    @strawberry.federation.type(keys=["id"])
+    class Store:
+        # uses the default implementation of resolve_reference
+        id: str
+
+    @strawberry.federation.type(extend=True)
+    class Query:
+        @strawberry.field
+        def top_products(self, first: int) -> list[Product]:  # pragma: no cover
+            return []
+
+        @strawberry.field
+        def stores(self) -> list[Store]:  # pragma: no cover
+            return []
+
+    schema = strawberry.federation.Schema(query=Query)
+
+    query = """
+        query ($representations: [_Any!]!) {
+            _entities(representations: $representations) {
+                ... on Product {
+                    upc
+                }
+                ... on Store {
+                    id
+                }
+            }
+        }
+    """
+
+    variables = {
+        "representations": [
+            {"__typename": "Product", "upc": "B00005N5PF"},
+            {"__typename": "Store", "id": "1"},
+        ]
+    }
+    original_variables = deepcopy(variables)
+
+    result = schema.execute_sync(query, variable_values=variables)
+
+    assert not result.errors
+
+    assert result.data == {"_entities": [{"upc": "B00005N5PF"}, {"id": "1"}]}
+    assert variables == original_variables
