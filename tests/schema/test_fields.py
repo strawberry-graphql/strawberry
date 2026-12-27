@@ -9,6 +9,7 @@ import pytest
 import strawberry
 from strawberry import relay
 from strawberry.exceptions import DuplicatedFieldError
+from strawberry.extensions.field_extension import FieldExtension
 from strawberry.printer import print_schema
 from strawberry.schema.config import StrawberryConfig
 from strawberry.types.field import StrawberryField
@@ -238,6 +239,40 @@ def test_annotation_and_staticmethod_resolver_raises_duplicated_field_error():
             return "value"
 
 
+def test_explicit_resolver_from_the_class_body_is_not_a_duplicated_field():
+    @strawberry.type
+    class Query:
+        def answer() -> int:
+            return 42
+
+        answer: str = strawberry.field(resolver=answer)
+
+    result = strawberry.Schema(query=Query).execute_sync("{ answer }")
+    assert not result.errors
+    assert result.data == {"answer": "42"}
+
+
+@pytest.mark.parametrize("decorator_form", [True, False])
+def test_resolver_with_the_same_qualname_is_not_a_duplicated_field(decorator_form):
+    def helper() -> str:
+        return "from another module"
+
+    helper.__module__ = "helpers"
+    helper.__qualname__ = f"{test_resolver_with_the_same_qualname_is_not_a_duplicated_field.__qualname__}.<locals>.Query.answer"
+
+    @strawberry.type
+    class Query:
+        answer: str = (
+            strawberry.field(helper)
+            if decorator_form
+            else strawberry.field(resolver=helper)
+        )
+
+    result = strawberry.Schema(query=Query).execute_sync("{ answer }")
+    assert not result.errors
+    assert result.data == {"answer": "from another module"}
+
+
 @pytest.mark.raises_strawberry_exception(
     DuplicatedFieldError,
     match=(
@@ -394,6 +429,26 @@ def test_subclass_graphql_name_collision_with_inherited_field_raises_error():
         child: Child
 
     strawberry.Schema(query=Query)
+
+
+@pytest.mark.parametrize("attribute", ["python_name", "graphql_name"])
+def test_field_extension_can_change_the_graphql_name(attribute: str):
+    class RenameExtension(FieldExtension):
+        def apply(self, field: StrawberryField) -> None:
+            setattr(field, attribute, "renamed")
+
+        def resolve(self, next_, source, info, **kwargs: object):
+            return next_(source, info, **kwargs)
+
+    @strawberry.type
+    class Query:
+        @strawberry.field(extensions=[RenameExtension()])
+        def value(self) -> str:
+            return "hi"
+
+    result = strawberry.Schema(query=Query).execute_sync("{ renamed }")
+    assert not result.errors
+    assert result.data == {"renamed": "hi"}
 
 
 def test_private_field_does_not_collide_with_graphql_field_name():

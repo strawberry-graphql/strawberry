@@ -216,15 +216,18 @@ def _get_interfaces(cls: builtins.type[Any]) -> list[StrawberryObjectDefinition]
     return interfaces
 
 
-def _is_decorator_resolver(
+def _is_resolver_from_class_body(
     cls: builtins.type[Any], field_name: str, field_: StrawberryField
 ) -> bool:
-    """Distinguish `@strawberry.field` decorators from `strawberry.field(resolver=fn)`."""
+    """Whether the resolver is a function `field_name` defined in the body of `cls`."""
     if field_.base_resolver is None:
         return False
 
-    resolver_qualname = getattr(field_.base_resolver.wrapped_func, "__qualname__", "")
-    return resolver_qualname == f"{cls.__qualname__}.{field_name}"
+    resolver = field_.base_resolver.wrapped_func
+    return (
+        getattr(resolver, "__qualname__", "") == f"{cls.__qualname__}.{field_name}"
+        and getattr(resolver, "__module__", None) == cls.__module__
+    )
 
 
 def _check_field_annotations(cls: builtins.type[Any]) -> set[str]:
@@ -253,8 +256,10 @@ def _check_field_annotations(cls: builtins.type[Any]) -> set[str]:
         # to make sure dataclasses.dataclass is ready for it
         if isinstance(field_, StrawberryField):
             # e.g. `slot_info: str` paired with `@strawberry.field def slot_info(...)`
-            if field_name in cls_annotations and _is_decorator_resolver(
-                cls, field_name, field_
+            if (
+                field_name in cls_annotations
+                and not field_.has_explicit_resolver
+                and _is_resolver_from_class_body(cls, field_name, field_)
             ):
                 raise DuplicatedFieldError(field_name=field_name, cls=cls)
 
@@ -277,7 +282,7 @@ def _check_field_annotations(cls: builtins.type[Any]) -> set[str]:
                 # TODO: Maybe check this immediately when adding resolver to
                 #       field
                 if field_.base_resolver.type_annotation is None:
-                    if not _is_decorator_resolver(cls, field_name, field_):
+                    if not _is_resolver_from_class_body(cls, field_name, field_):
                         raise MissingFieldAnnotationError(field_name, cls)
                     raise MissingReturnAnnotationError(
                         field_name, resolver=field_.base_resolver

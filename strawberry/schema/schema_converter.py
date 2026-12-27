@@ -297,7 +297,7 @@ def _get_thunk_mapping(
     """
     thunk_mapping: dict[str, FieldType] = {}
     seen_fields: dict[str, StrawberryField] = {}
-    non_private_fields: list[tuple[str, StrawberryField]] = []
+    non_private_fields: list[tuple[str, StrawberryField, FieldType]] = []
 
     fields = get_fields(type_definition)
 
@@ -308,18 +308,20 @@ def _get_thunk_mapping(
             raise UnresolvedFieldTypeError(type_definition, field)
 
         if not is_private(field_type):
-            non_private_fields.append((name_converter(field), field))
+            # Convert first, the extensions of a field can change its name
+            graphql_field = field_converter(field, type_definition=type_definition)
+            non_private_fields.append((name_converter(field), field, graphql_field))
 
     # `relay.Node` exposes its GraphQL `id` field under Python name `_id` so
     # subclasses can declare `id: relay.NodeID[...]` or replace `id` with their
     # own non-private `id` field.
     custom_id_graphql_names = {
         graphql_name
-        for graphql_name, field in non_private_fields
+        for graphql_name, field, _ in non_private_fields
         if field.python_name == "id" and not _is_relay_node_id_field(field)
     }
 
-    for graphql_name, field in non_private_fields:
+    for graphql_name, field, graphql_field in non_private_fields:
         if _is_relay_node_id_field(field) and graphql_name in custom_id_graphql_names:
             continue
 
@@ -331,10 +333,7 @@ def _get_thunk_mapping(
                 field_names=(existing_field.python_name, field.python_name),
             )
         seen_fields[graphql_name] = field
-        thunk_mapping[graphql_name] = field_converter(
-            field,
-            type_definition=type_definition,
-        )
+        thunk_mapping[graphql_name] = graphql_field
 
     return thunk_mapping
 

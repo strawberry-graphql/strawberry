@@ -87,6 +87,9 @@ def _is_generic(resolver_type: StrawberryType | type) -> bool:
 class StrawberryField(dataclasses.Field):
     type_annotation: StrawberryAnnotation | None
     default_resolver: Callable[[Any, str], object] = getattr
+    # `strawberry.field(resolver=fn)` takes its type from the class annotation,
+    # the decorator form takes it from the function
+    has_explicit_resolver: bool = False
 
     def __init__(  # noqa: PLR0917
         self,
@@ -642,8 +645,10 @@ def field(
 
 
 def field(
-    resolver: _RESOLVER_TYPE[Any] | None = None,
+    decorated: _RESOLVER_TYPE[Any] | None = None,
+    /,
     *,
+    resolver: _RESOLVER_TYPE[Any] | None = None,
     name: str | None = None,
     is_subscription: bool = False,
     description: str | None = None,
@@ -663,6 +668,7 @@ def field(
     """Annotates a method or property as a GraphQL field.
 
     Args:
+        decorated: The function when the field is used as a decorator.
         resolver: The resolver for the field. This can be a function or a `StrawberryResolver`.
         name: The GraphQL name of the field.
         is_subscription: Whether the field is a subscription field.
@@ -719,8 +725,9 @@ def field(
 
     if resolver:
         assert init is not True, "Can't set init as True when passing a resolver."
+        field_.has_explicit_resolver = True
         return field_(resolver)
-    return field_
+    return field_(decorated) if decorated else field_
 
 
 __all__ = ["StrawberryField", "field", "get_annotated_field"]
