@@ -4,11 +4,12 @@ import dataclasses
 import keyword
 from collections import defaultdict
 from graphlib import TopologicalSorter
-from typing import TYPE_CHECKING, TypeAlias
+from typing import TYPE_CHECKING, TypeAlias, cast
 from typing_extensions import Protocol
 
 import libcst as cst
 from graphql import (
+    DEFAULT_DEPRECATION_REASON,
     EnumTypeDefinitionNode,
     EnumValueDefinitionNode,
     FieldDefinitionNode,
@@ -317,6 +318,34 @@ def _get_argument(name: str, value: ArgumentValue) -> cst.Arg:
     )
 
 
+def _get_deprecation_reason(
+    node: FieldDefinitionNode | InputValueDefinitionNode | EnumValueDefinitionNode,
+) -> str | None:
+    deprecated = _get_directives(node).get("deprecated")
+
+    if not deprecated:
+        return None
+
+    # `reason` is a string argument, so its value is always a string here
+    return cast("str", deprecated[0].get("reason", DEFAULT_DEPRECATION_REASON))
+
+
+def _get_metadata_arguments(
+    node: FieldDefinitionNode | InputValueDefinitionNode | EnumValueDefinitionNode,
+) -> list[cst.Arg]:
+    args = []
+
+    if node.description and node.description.value:
+        args.append(_get_argument("description", node.description.value))
+
+    deprecation_reason = _get_deprecation_reason(node)
+
+    if deprecation_reason is not None:
+        args.append(_get_argument("deprecation_reason", deprecation_reason))
+
+    return args
+
+
 def _get_field_value(
     field: FieldDefinitionNode | InputValueDefinitionNode,
     alias: str | None,
@@ -325,17 +354,10 @@ def _get_field_value(
     *,
     default_value: cst.BaseExpression | None = None,
 ) -> cst.Call | cst.BaseExpression | None:
-    description = field.description.value if field.description else None
+    args = _get_metadata_arguments(field)
 
-    args = list(
-        filter(
-            None,
-            [
-                _get_argument("description", description) if description else None,
-                _get_argument("name", alias) if alias else None,
-            ],
-        )
-    )
+    if alias:
+        args.append(_get_argument("name", alias))
 
     directives = _get_directives(field)
 
@@ -659,24 +681,38 @@ def _get_class_definition(
 
 def _get_enum_value(enum_value: EnumValueDefinitionNode) -> cst.SimpleStatementLine:
     name = enum_value.name.value
+    value: cst.BaseExpression = cst.SimpleString(f'"{name}"')
+
+    if arguments := _get_metadata_arguments(enum_value):
+        value = cst.Call(
+            func=cst.Attribute(
+                value=cst.Name("strawberry"),
+                attr=cst.Name("enum_value"),
+            ),
+            args=[cst.Arg(value), *arguments],
+        )
 
     return cst.SimpleStatementLine(
         body=[
             cst.Assign(
                 targets=[cst.AssignTarget(cst.Name(name))],
-                value=cst.SimpleString(f'"{name}"'),
+                value=value,
             )
         ]
     )
 
 
 def _get_enum_definition(definition: EnumTypeDefinitionNode) -> Definition:
-    decorator = cst.Decorator(
-        decorator=cst.Attribute(
-            value=cst.Name("strawberry"),
-            attr=cst.Name("enum"),
-        ),
+    decorator: cst.BaseExpression = cst.Attribute(
+        value=cst.Name("strawberry"),
+        attr=cst.Name("enum"),
     )
+
+    if definition.description:
+        decorator = cst.Call(
+            func=decorator,
+            args=[_get_argument("description", definition.description.value)],
+        )
 
     class_definition = cst.ClassDef(
         name=cst.Name(definition.name.value),
@@ -684,7 +720,7 @@ def _get_enum_definition(definition: EnumTypeDefinitionNode) -> Definition:
         body=cst.IndentedBlock(
             body=[_get_enum_value(value) for value in definition.values or ()]
         ),
-        decorators=[decorator],
+        decorators=[cst.Decorator(decorator=decorator)],
     )
 
     return Definition(
