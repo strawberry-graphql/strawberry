@@ -4,6 +4,7 @@ import types
 
 import pytest
 
+import strawberry
 from strawberry.schema_codegen import codegen
 
 
@@ -94,6 +95,23 @@ def test_enum_descriptions_and_deprecations():
     assert codegen(schema).strip() == expected
 
 
+def test_enum_value_ignores_other_directives():
+    schema = """
+    enum Colour {
+        RED @weight(value: 1)
+        BLUE @weight(value: 2) @deprecated(reason: \"Use RED\")
+    }
+    """
+
+    generated = codegen(schema)
+
+    assert 'RED = "RED"' in generated
+    assert (
+        'BLUE = strawberry.enum_value("BLUE", deprecation_reason="Use RED")'
+        in generated
+    )
+
+
 def test_descriptions_and_deprecations_round_trip(monkeypatch: pytest.MonkeyPatch):
     schema = textwrap.dedent(
         '''
@@ -124,7 +142,9 @@ def test_descriptions_and_deprecations_round_trip(monkeypatch: pytest.MonkeyPatc
     monkeypatch.setitem(sys.modules, module.__name__, module)
     exec(codegen(schema), module.__dict__)  # noqa: S102
 
-    definitions = module.schema._schema.type_map
+    definitions = strawberry.Schema(
+        query=module.Query, types=[module.Filter]
+    )._schema.type_map
     colour = definitions["Colour"]
 
     assert colour.description == "A colour"
@@ -139,3 +159,9 @@ def test_descriptions_and_deprecations_round_trip(monkeypatch: pytest.MonkeyPatc
     assert query_fields["first"].deprecation_reason == "Use last"
     assert query_fields["last"].deprecation_reason == "No longer supported"
     assert query_fields["filter"].deprecation_reason is None
+
+    filter_fields = definitions["Filter"].fields
+
+    assert filter_fields["colour"].description == "The colour to keep"
+    assert filter_fields["colour"].default_value == module.Colour.RED
+    assert filter_fields["limit"].deprecation_reason == "Use first"

@@ -2,8 +2,8 @@
 release type: patch
 ---
 
-This release makes `strawberry schema-codegen` keep enum descriptions and
-`@deprecated` directives, which were silently dropped from the generated code.
+This release fixes `strawberry schema-codegen` silently dropping enum
+descriptions and `@deprecated` directives from the generated code.
 
 For example, this schema:
 

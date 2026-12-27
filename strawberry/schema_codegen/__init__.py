@@ -321,13 +321,18 @@ def _get_argument(name: str, value: ArgumentValue) -> cst.Arg:
 def _get_deprecation_reason(
     node: FieldDefinitionNode | InputValueDefinitionNode | EnumValueDefinitionNode,
 ) -> str | None:
-    deprecated = _get_directives(node).get("deprecated")
+    # Other directives are ignored, as their arguments might not be supported
+    for directive in node.directives or ():
+        if directive.name.value != "deprecated":
+            continue
 
-    if not deprecated:
-        return None
+        for argument in directive.arguments or ():
+            if argument.name.value == "reason":
+                return cast("str", _get_argument_value(argument.value))
 
-    # `reason` is a string argument, so its value is always a string here
-    return cast("str", deprecated[0].get("reason", DEFAULT_DEPRECATION_REASON))
+        return DEFAULT_DEPRECATION_REASON
+
+    return None
 
 
 def _get_metadata_arguments(
