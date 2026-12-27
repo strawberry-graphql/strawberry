@@ -12,6 +12,7 @@ from strawberry.cli.app import app
 from strawberry.codemods.annotated_unions import ConvertUnionToAnnotatedUnion
 from strawberry.codemods.maybe_optional import ConvertMaybeToOptional
 from strawberry.codemods.replace_scalar_wrappers import ReplaceScalarWrappers
+from strawberry.codemods.schema_config import ConvertSchemaConfigToOptions
 from strawberry.codemods.update_imports import UpdateImportsCodemod
 
 from ._run_codemod import run_codemod
@@ -21,6 +22,7 @@ codemods = {
     "update-imports": UpdateImportsCodemod,
     "maybe-optional": ConvertMaybeToOptional,
     "replace-scalar-wrappers": ReplaceScalarWrappers,
+    "schema-config": ConvertSchemaConfigToOptions,
 }
 
 
@@ -55,12 +57,15 @@ def upgrade(
         | ReplaceScalarWrappers
         | ConvertMaybeToOptional
         | ConvertUnionToAnnotatedUnion
+        | ConvertSchemaConfigToOptions
     )
 
     if codemod == "update-imports":
         transformer = UpdateImportsCodemod(context=context)
     elif codemod == "replace-scalar-wrappers":
         transformer = ReplaceScalarWrappers(context=context)
+    elif codemod == "schema-config":
+        transformer = ConvertSchemaConfigToOptions(context=context)
     elif codemod == "maybe-optional":
         transformer = ConvertMaybeToOptional(context=context)
     else:
