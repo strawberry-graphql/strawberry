@@ -139,7 +139,7 @@ class Schema(BaseSchema):
             types=types,
             extensions=extensions,
             execution_context_class=execution_context_class,
-            config=config,
+            _config=config,
             scalar_overrides=federation_scalar_overrides,
             schema_directives=schema_directives,
             exception_handlers=exception_handlers,

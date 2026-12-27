@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import warnings
 from dataclasses import InitVar, dataclass, field
 from typing import TYPE_CHECKING, Any, TypedDict
 
@@ -62,6 +63,14 @@ class StrawberryConfig:
             raise TypeError("`info_class` must be a subclass of strawberry.Info")
 
 
+_CONFIG_DEPRECATION = (
+    "Passing `config=StrawberryConfig(...)` is deprecated and will be removed in "
+    "Strawberry 1.0. Pass the options directly to `Schema(...)` instead, e.g. "
+    "`Schema(Query, auto_camel_case=False)`. Run "
+    "`strawberry upgrade schema-config .` for an automated migration."
+)
+
+
 def normalize_schema_options(
     config: StrawberryConfig | None,
     *,
@@ -103,6 +112,8 @@ def normalize_schema_options(
                 f"({', '.join(sorted(provided))}). Pass the options directly to "
                 "`Schema(...)` and drop `config`."
             )
+
+        warnings.warn(_CONFIG_DEPRECATION, DeprecationWarning, stacklevel=3)
 
         return config
 

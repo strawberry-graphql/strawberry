@@ -328,6 +328,7 @@ class Schema(BaseSchema):
         schema_directives: Iterable[object] = (),
         exception_handlers: Iterable[ExceptionHandler[Any]] = (),
         *,
+        _config: StrawberryConfig | None = None,
         auto_camel_case: bool | None = None,
         name_converter: NameConverter | None = None,
         default_resolver: Callable[[Any, str], object] | None = None,
@@ -411,20 +412,24 @@ class Schema(BaseSchema):
         self.execution_context_class = (
             execution_context_class or StrawberryGraphQLCoreExecutionContext
         )
-        self.config = normalize_schema_options(
-            config,
-            auto_camel_case=auto_camel_case,
-            name_converter=name_converter,
-            default_resolver=default_resolver,
-            relay_max_results=relay_max_results,
-            relay_use_legacy_global_id=relay_use_legacy_global_id,
-            disable_field_suggestions=disable_field_suggestions,
-            info_class=info_class,
-            enable_experimental_incremental_execution=(
-                enable_experimental_incremental_execution
-            ),
-            scalar_map=scalar_map,
-            max_batch_operations=max_batch_operations,
+        self.config = (
+            _config
+            if _config is not None
+            else normalize_schema_options(
+                config,
+                auto_camel_case=auto_camel_case,
+                name_converter=name_converter,
+                default_resolver=default_resolver,
+                relay_max_results=relay_max_results,
+                relay_use_legacy_global_id=relay_use_legacy_global_id,
+                disable_field_suggestions=disable_field_suggestions,
+                info_class=info_class,
+                enable_experimental_incremental_execution=(
+                    enable_experimental_incremental_execution
+                ),
+                scalar_map=scalar_map,
+                max_batch_operations=max_batch_operations,
+            )
         )
         self.exception_handlers = tuple(exception_handlers)
 
