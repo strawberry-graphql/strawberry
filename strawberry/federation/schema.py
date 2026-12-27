@@ -90,6 +90,7 @@ class Schema(BaseSchema):
         enable_experimental_incremental_execution: bool | None = None,
         scalar_map: Mapping[object, "ScalarDefinition"] | None = None,
         max_batch_operations: int | None = None,
+        sort_schema: bool | None = None,
     ) -> None:
         # Convert version string (e.g., "2.5") to version tuple (e.g., (2, 5))
         self.federation_version = parse_version(federation_version)
@@ -108,6 +109,7 @@ class Schema(BaseSchema):
             ),
             scalar_map=scalar_map,
             max_batch_operations=max_batch_operations,
+            sort_schema=sort_schema,
         )
 
         query = self._get_federation_query_type(

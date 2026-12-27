@@ -84,6 +84,7 @@ def normalize_schema_options(
     enable_experimental_incremental_execution: bool | None = None,
     scalar_map: Mapping[object, ScalarDefinition] | None = None,
     max_batch_operations: int | None = None,
+    sort_schema: bool | None = None,
 ) -> StrawberryConfig:
     options: dict[str, Any] = {
         "auto_camel_case": auto_camel_case,
@@ -97,6 +98,7 @@ def normalize_schema_options(
             enable_experimental_incremental_execution
         ),
         "scalar_map": scalar_map,
+        "sort_schema": sort_schema,
     }
     provided = {name: value for name, value in options.items() if value is not None}
 

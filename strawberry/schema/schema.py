@@ -339,6 +339,7 @@ class Schema(BaseSchema):
         enable_experimental_incremental_execution: bool | None = None,
         scalar_map: Mapping[object, ScalarDefinition] | None = None,
         max_batch_operations: int | None = None,
+        sort_schema: bool | None = None,
     ) -> None:
         """Default Schema to be used in a Strawberry application.
 
@@ -374,6 +375,7 @@ class Schema(BaseSchema):
                 and `@stream` support.
             scalar_map: A mapping of types to their scalar definitions.
             max_batch_operations: The maximum number of operations per batch.
+            sort_schema: Whether to sort the schema lexicographically.
 
         Example:
         ```python
@@ -429,6 +431,7 @@ class Schema(BaseSchema):
                 ),
                 scalar_map=scalar_map,
                 max_batch_operations=max_batch_operations,
+                sort_schema=sort_schema,
             )
         )
         self.exception_handlers = tuple(exception_handlers)
