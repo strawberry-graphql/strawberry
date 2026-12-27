@@ -24,6 +24,7 @@ from typing_extensions import (
 
 from strawberry.annotation import StrawberryAnnotation
 from strawberry.exceptions import (
+    DuplicatedFieldError,
     InvalidSuperclassInterfaceError,
     MissingFieldAnnotationError,
     MissingReturnAnnotationError,
@@ -215,6 +216,17 @@ def _get_interfaces(cls: builtins.type[Any]) -> list[StrawberryObjectDefinition]
     return interfaces
 
 
+def _is_decorator_resolver(
+    cls: builtins.type[Any], field_name: str, field_: StrawberryField
+) -> bool:
+    """Distinguish `@strawberry.field` decorators from `strawberry.field(resolver=fn)`."""
+    if field_.base_resolver is None:
+        return False
+
+    resolver_qualname = getattr(field_.base_resolver.wrapped_func, "__qualname__", "")
+    return resolver_qualname == f"{cls.__qualname__}.{field_name}"
+
+
 def _check_field_annotations(cls: builtins.type[Any]) -> set[str]:
     """Are any of the dataclass Fields missing type annotations?
 
@@ -240,6 +252,12 @@ def _check_field_annotations(cls: builtins.type[Any]) -> set[str]:
         # If the field is a StrawberryField we need to do a bit of extra work
         # to make sure dataclasses.dataclass is ready for it
         if isinstance(field_, StrawberryField):
+            # e.g. `slot_info: str` paired with `@strawberry.field def slot_info(...)`
+            if field_name in cls_annotations and _is_decorator_resolver(
+                cls, field_name, field_
+            ):
+                raise DuplicatedFieldError(field_name=field_name, cls=cls)
+
             # If the field has a type override then use that instead of using
             # the class annotations or resolver annotation
             if field_.type_annotation is not None:
@@ -259,12 +277,7 @@ def _check_field_annotations(cls: builtins.type[Any]) -> set[str]:
                 # TODO: Maybe check this immediately when adding resolver to
                 #       field
                 if field_.base_resolver.type_annotation is None:
-                    # Distinguish @strawberry.field decorator from explicit
-                    # strawberry.field(resolver=fn) assignment.
-                    resolver_qualname = getattr(
-                        field_.base_resolver.wrapped_func, "__qualname__", ""
-                    )
-                    if resolver_qualname != f"{cls.__qualname__}.{field_name}":
+                    if not _is_decorator_resolver(cls, field_name, field_):
                         raise MissingFieldAnnotationError(field_name, cls)
                     raise MissingReturnAnnotationError(
                         field_name, resolver=field_.base_resolver
