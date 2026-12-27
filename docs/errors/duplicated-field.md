@@ -6,9 +6,11 @@ title: Duplicated Field Error
 
 ## Description
 
-This error is raised when a type defines the same field more than once or when two fields on a type map to the same GraphQL field name.
+This error is raised when a type defines the same field more than once or when
+two fields on a type map to the same GraphQL field name.
 
-The first case happens when a class declares both a type annotation and a decorated resolver with the same name:
+The first case happens when a class declares both a type annotation and a
+decorated resolver with the same name:
 
 ```python
 import strawberry
@@ -24,7 +26,9 @@ class Example:
         return None
 ```
 
-The second case happens when two fields convert to the same GraphQL field name, either through `strawberry.field(name=...)` or through name conversion such as `auto_camel_case`:
+The second case happens when two fields convert to the same GraphQL field name,
+either through `strawberry.field(name=...)` or through name conversion such as
+`auto_camel_case`:
 
 ```python
 import strawberry
@@ -38,7 +42,8 @@ class Example:
 
 ## How to fix this error
 
-Remove either the type annotation or the duplicate field definition when a field is declared twice on the same class:
+Remove either the type annotation or the duplicate field definition when a field
+is declared twice on the same class:
 
 ```python
 import strawberry
@@ -53,7 +58,8 @@ class Example:
         return None
 ```
 
-When two fields share the same GraphQL field name, rename one of the fields or give it a distinct name with `strawberry.field(name=...)`:
+When two fields share the same GraphQL field name, rename one of the fields or
+give it a distinct name with `strawberry.field(name=...)`:
 
 ```python
 import strawberry
