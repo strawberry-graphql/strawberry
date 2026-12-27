@@ -15,7 +15,7 @@ from graphql import GraphQLError
 from strawberry.annotation import StrawberryAnnotation
 from strawberry.printer import print_schema
 from strawberry.schema import Schema as BaseSchema
-from strawberry.schema.config import StrawberryConfig
+from strawberry.schema.config import StrawberryConfig, normalize_schema_options
 from strawberry.schema.name_converter import NameConverter
 from strawberry.types.base import (
     StrawberryContainer,
@@ -79,11 +79,36 @@ class Schema(BaseSchema):
             "2.11",
         ] = "2.11",
         exception_handlers: Iterable["ExceptionHandler[Any]"] = (),
+        *,
+        auto_camel_case: bool | None = None,
+        name_converter: Optional["NameConverter"] = None,
+        default_resolver: Callable[[Any, str], object] | None = None,
+        relay_max_results: int | None = None,
+        relay_use_legacy_global_id: bool | None = None,
+        disable_field_suggestions: bool | None = None,
+        info_class: type["Info"] | None = None,
+        enable_experimental_incremental_execution: bool | None = None,
+        scalar_map: Mapping[object, "ScalarDefinition"] | None = None,
+        max_batch_operations: int | None = None,
     ) -> None:
         # Convert version string (e.g., "2.5") to version tuple (e.g., (2, 5))
         self.federation_version = parse_version(federation_version)
 
-        config = config or StrawberryConfig()
+        config = normalize_schema_options(
+            config,
+            auto_camel_case=auto_camel_case,
+            name_converter=name_converter,
+            default_resolver=default_resolver,
+            relay_max_results=relay_max_results,
+            relay_use_legacy_global_id=relay_use_legacy_global_id,
+            disable_field_suggestions=disable_field_suggestions,
+            info_class=info_class,
+            enable_experimental_incremental_execution=(
+                enable_experimental_incremental_execution
+            ),
+            scalar_map=scalar_map,
+            max_batch_operations=max_batch_operations,
+        )
 
         query = self._get_federation_query_type(
             query, mutation, subscription, types, config.name_converter
