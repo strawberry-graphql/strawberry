@@ -188,4 +188,7 @@ def test_generates_enum_before_input_using_it_in_a_list_default():
     input_pos = generated.index("@strawberry.input\nclass SortInput:")
 
     assert enum_pos < input_pos, "Enum must precede the input using it as default"
-    assert "nulls: list[Nulls] = [Nulls.first, Nulls.last]" in generated
+    assert (
+        "nulls: list[Nulls] = "
+        "strawberry.field(default_factory=lambda: [Nulls.first, Nulls.last])"
+    ) in generated

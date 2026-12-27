@@ -1,5 +1,10 @@
+import sys
 import textwrap
+from types import ModuleType
 
+import pytest
+
+import strawberry
 from strawberry.schema_codegen import codegen
 
 
@@ -301,7 +306,7 @@ def test_input_field_list_default():
 
         @strawberry.input
         class Config:
-            values: list[int] = [1, 2, 3]
+            values: list[int] = strawberry.field(default_factory=lambda: [1, 2, 3])
         """
     ).strip()
 
@@ -328,3 +333,78 @@ def test_input_field_default_with_description():
     ).strip()
 
     assert codegen(schema).strip() == expected
+
+
+@pytest.mark.parametrize(
+    ("field", "expected"),
+    [
+        ("offset: Int! = -1", "offset: int = -1"),
+        ("offset: Float! = -1.5", "offset: float = -1.5"),
+        ("offset: Float! = -1e10", "offset: float = -1e10"),
+    ],
+)
+def test_input_field_negative_number_default(field: str, expected: str):
+    assert expected in codegen(f"input Config {{ {field} }}")
+
+
+def test_input_field_list_default_with_description():
+    schema = '''
+    input Config {
+        """The values"""
+        values: [Int!]! = [-1, 2]
+    }
+    '''
+
+    assert (
+        "values: list[int] = strawberry.field("
+        'description="The values", default_factory=lambda: [-1, 2])'
+    ) in codegen(schema)
+
+
+def test_generated_input_defaults_keep_the_original_schema(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    """The generated module can be imported and has the same defaults."""
+    schema = """
+    enum Status {
+        ACTIVE
+        INACTIVE
+    }
+
+    input Config {
+        offset: Int! = -1
+        rate: Float! = -1.5
+        values: [Int!]! = [1, -2]
+        nested: [[Int!]!]! = [[1], [2, 3]]
+        tags: [String!]! = []
+        statuses: [Status!]! = [ACTIVE]
+    }
+    """
+
+    module = ModuleType("generated_input_defaults")
+    monkeypatch.setitem(sys.modules, module.__name__, module)
+    exec(codegen(schema), module.__dict__)  # noqa: S102
+
+    config = module.Config
+    status = module.Status
+
+    assert config().values == [1, -2]
+    assert config().values is not config().values
+
+    @strawberry.type
+    class Query:
+        @strawberry.field
+        def example(self, config: config) -> bool:
+            return True
+
+    printed = strawberry.Schema(query=Query, types=[status]).as_str()
+
+    for line in (
+        "offset: Int! = -1",
+        "rate: Float! = -1.5",
+        "values: [Int!]! = [1, -2]",
+        "nested: [[Int!]!]! = [[1], [2, 3]]",
+        "tags: [String!]! = []",
+        "statuses: [Status!]! = [ACTIVE]",
+    ):
+        assert line in printed

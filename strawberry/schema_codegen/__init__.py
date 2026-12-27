@@ -186,6 +186,18 @@ def _get_base_type_name(type_node: TypeNode) -> str:
     raise NotImplementedError(f"Unknown type node {type_node}")
 
 
+def _number_literal(
+    value: str, node_type: type[cst.Integer | cst.Float]
+) -> cst.BaseExpression:
+    """Return a Python number, negative GraphQL values become a unary minus."""
+    if value.startswith("-"):
+        return cst.UnaryOperation(
+            operator=cst.Minus(), expression=node_type(value.removeprefix("-"))
+        )
+
+    return node_type(value)
+
+
 def _get_default_value_expr(
     node: ConstValueNode,
     *,
@@ -193,10 +205,10 @@ def _get_default_value_expr(
 ) -> cst.BaseExpression:
     """Convert a GraphQL default value AST node to a libcst expression."""
     if isinstance(node, IntValueNode):
-        return cst.Integer(node.value)
+        return _number_literal(node.value, cst.Integer)
 
     if isinstance(node, FloatValueNode):
-        return cst.Float(node.value)
+        return _number_literal(node.value, cst.Float)
 
     if isinstance(node, StringValueNode):
         return _string_literal(node.value, allow_triple_quotes=False)
@@ -341,15 +353,21 @@ def _get_field_value(
 
     apollo_federation_args = _get_federation_arguments(directives, imports)
 
-    default_arg = (
-        cst.Arg(
+    default_arg: cst.Arg | None = None
+
+    if default_value is not None:
+        default_keyword = "default"
+
+        # Dataclasses don't allow lists as defaults, they need a factory
+        if isinstance(default_value, cst.List):
+            default_keyword = "default_factory"
+            default_value = cst.Lambda(params=cst.Parameters(), body=default_value)
+
+        default_arg = cst.Arg(
             value=default_value,
-            keyword=cst.Name("default"),
+            keyword=cst.Name(default_keyword),
             equal=cst.AssignEqual(cst.SimpleWhitespace(""), cst.SimpleWhitespace("")),
         )
-        if default_value is not None
-        else None
-    )
 
     if is_apollo_federation and apollo_federation_args:
         if default_arg is not None:
@@ -367,7 +385,7 @@ def _get_field_value(
             args=args,
         )
 
-    if args:
+    if args or isinstance(default_value, cst.Lambda):
         if default_arg is not None:
             args.append(default_arg)
         return cst.Call(
