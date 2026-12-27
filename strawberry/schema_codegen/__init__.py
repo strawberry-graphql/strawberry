@@ -340,7 +340,7 @@ def _get_metadata_arguments(
 ) -> list[cst.Arg]:
     args = []
 
-    if node.description and node.description.value:
+    if node.description:
         args.append(_get_argument("description", node.description.value))
 
     deprecation_reason = _get_deprecation_reason(node)
