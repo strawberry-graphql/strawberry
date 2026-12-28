@@ -1,0 +1,7 @@
+mutation AddBlogPosts {
+  addBlogPosts(input: {posts: [{title: "A \"quoted\" title\nwith a \\ backslash", pi: 3.14, anOptionalInt: null}]}) {
+    posts {
+      title
+    }
+  }
+}
