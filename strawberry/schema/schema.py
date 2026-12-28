@@ -10,6 +10,7 @@ from typing import (
     TYPE_CHECKING,
     Any,
     NamedTuple,
+    TypeGuard,
     cast,
 )
 
@@ -57,6 +58,7 @@ from strawberry.types.base import (
     StrawberryObjectDefinition,
     WithStrawberryObjectDefinition,
     check_is_not_undecorated_subclass,
+    get_object_definition,
     has_object_definition,
 )
 from strawberry.types.execution import (
@@ -304,6 +306,11 @@ class StrawberryGraphQLCoreExecutionContext(BaseGraphQLExecutionContext):
         )
 
 
+def _is_type_extension(type_: Any) -> TypeGuard[type[WithStrawberryObjectDefinition]]:
+    definition = get_object_definition(type_)
+    return definition is not None and definition.extend and not definition.is_interface
+
+
 class Schema(BaseSchema):
     def __init__(  # noqa: PLR0917
         self,
@@ -403,6 +410,14 @@ class Schema(BaseSchema):
         for root_type in (query, mutation, subscription):
             check_is_not_undecorated_subclass(root_type)
 
+        # Extensions have to be known before the types they extend are converted
+        types = list(types)
+        for type_ in types:
+            if _is_type_extension(type_):
+                self.schema_converter.add_type_extension(
+                    type_.__strawberry_definition__
+                )
+
         query_type = self.schema_converter.from_object(
             cast(
                 "type[WithStrawberryObjectDefinition]", query
@@ -432,7 +447,7 @@ class Schema(BaseSchema):
         for type_ in types:
             if compat.is_schema_directive(type_):
                 explicit_directive_types.append(type_)
-            else:
+            elif not _is_type_extension(type_):
                 if (
                     has_object_definition(type_)
                     and type_.__strawberry_definition__.is_graphql_generic
@@ -453,7 +468,8 @@ class Schema(BaseSchema):
             # receives the complete directive and type graph.
             schema_directive_types = self._collect_schema_directives(
                 explicit_directive_types,
-                [query_type, mutation_type, subscription_type, *graphql_types],
+                [query_type, mutation_type, subscription_type],
+                graphql_types,
             )
             self._schema = GraphQLSchema(
                 query=query_type,
@@ -501,13 +517,27 @@ class Schema(BaseSchema):
     def _collect_schema_directives(
         self,
         explicit_directive_types: Iterable[type],
-        graphql_types: Iterable[GraphQLNamedType | None],
+        root_types: Iterable[GraphQLNamedType | None],
+        graphql_types: list[GraphQLNamedType],
     ) -> list[type]:
         collector = SchemaDirectiveCollector(self.schema_converter)
         for directive_type in explicit_directive_types:
             collector.add_directive_type(directive_type)
         collector.add_schema_directives(self.schema_directives)
-        collector.add_graphql_types(graphql_types)
+        collector.add_graphql_types([*root_types, *graphql_types])
+        collector.collect()
+
+        # All the types have been converted by now. An extension of a type that isn't
+        # one of them, e.g. one from another subgraph, is a type of its own.
+        for extension in self.schema_converter.get_unused_type_extensions():
+            if extension.is_input:
+                raise TypeError(
+                    f"{extension.origin.__name__} extends the input {extension.name}, "
+                    "which this schema doesn't have"
+                )
+            graphql_type = self.schema_converter.from_object(extension)
+            graphql_types.append(graphql_type)
+            collector.add_graphql_types([graphql_type])
         collector.collect()
 
         # Federation reads the applications found so far to generate @link and

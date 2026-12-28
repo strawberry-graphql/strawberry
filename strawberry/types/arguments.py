@@ -31,6 +31,7 @@ if TYPE_CHECKING:
     from collections.abc import Iterable, Mapping
 
     from strawberry.schema.config import StrawberryConfig
+    from strawberry.types.base import StrawberryObjectDefinition
     from strawberry.types.info import Info
     from strawberry.types.scalar import ScalarDefinition, ScalarWrapper
 
@@ -219,6 +220,16 @@ class InputContext:
         )
 
 
+class ExtendedInputValue(dict[str, Any]):
+    """The value of an input type that has extensions in this schema."""
+
+    def __init__(
+        self, value: Mapping[str, Any], type_definition: StrawberryObjectDefinition
+    ) -> None:
+        super().__init__(value)
+        self.type_definition = type_definition
+
+
 def convert_argument(
     value: object,
     type_: StrawberryType | type,
@@ -329,6 +340,9 @@ def convert_argument(
         type_definition = type_.__strawberry_definition__
         type_ = cast("type", type_)
 
+        if isinstance(value, ExtendedInputValue):
+            type_definition = value.type_definition
+            type_ = type_definition.origin
         if type_definition.from_input is not None:
             return type_definition.from_input(
                 type_,

@@ -144,9 +144,55 @@ type Query {
 
 </CodeGrid>
 
+## Extending input types
+
+Like [object types](./object-types.md#extending-types), an input type can get
+fields from a class in another module:
+
+<CodeGrid>
+
+```python
+import strawberry
+
+
+@strawberry.input
+class BookFilter:
+    title: str = ""
+
+
+@strawberry.input(name="BookFilter", extend=True)
+class ReviewFilter:
+    min_rating: int = 0
+
+
+@strawberry.type
+class Query:
+    @strawberry.field
+    def books(self, where: BookFilter) -> list[str]:
+        return []
+
+
+schema = strawberry.Schema(query=Query, types=[ReviewFilter])
+```
+
+```graphql
+input BookFilter {
+  title: String! = ""
+  minRating: Int! = 0
+}
+
+type Query {
+  books(where: BookFilter!): [String!]!
+}
+```
+
+</CodeGrid>
+
+The resolver gets an instance of both classes, with all the fields.
+
 ## API
 
-`@strawberry.input(name: str = None, description: str = None)`
+`@strawberry.input(name: str = None, description: str = None, extend: bool = False)`
 
 Creates an input type from a class definition.
 
