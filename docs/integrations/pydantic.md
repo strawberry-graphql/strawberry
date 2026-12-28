@@ -1564,9 +1564,9 @@ class UserType:
 
 ### Nullable fields
 
-Use `strawberry.auto | None` (or `Optional[strawberry.auto]`) to take the type of
-a field from the Pydantic model, but make it nullable in GraphQL. This is useful
-for partial updates, where clients only send some of the fields:
+Use `strawberry.auto | None` (or `Optional[strawberry.auto]`) to take the type
+of a field from the Pydantic model, but make it nullable in GraphQL. This is
+useful for partial updates, where clients only send some of the fields:
 
 ```python
 import strawberry
