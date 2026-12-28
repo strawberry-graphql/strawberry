@@ -32,6 +32,7 @@ from graphql import (
     GraphQLSchema,
     OperationDefinitionNode,
     get_introspection_query,
+    get_named_type,
     lexicographic_sort_schema,
     parse,
     validate_schema,
@@ -414,6 +415,7 @@ class Schema(BaseSchema):
         types = list(types)
         for type_ in types:
             if _is_type_extension(type_):
+                check_is_not_undecorated_subclass(type_)
                 self.schema_converter.add_type_extension(
                     type_.__strawberry_definition__
                 )
@@ -525,6 +527,22 @@ class Schema(BaseSchema):
             collector.add_directive_type(directive_type)
         collector.add_schema_directives(self.schema_directives)
         collector.add_graphql_types([*root_types, *graphql_types])
+        collector.collect()
+
+        # The types that only extensions refer to can have extensions too
+        for extension in self.schema_converter.get_unused_type_extensions():
+            if not extension.is_input:
+                fields = self.schema_converter.get_graphql_fields(extension).values()
+                collector.add_graphql_types(
+                    [
+                        get_named_type(type_)
+                        for field in fields
+                        for type_ in (
+                            field.type,
+                            *(a.type for a in field.args.values()),
+                        )
+                    ]
+                )
         collector.collect()
 
         # All the types have been converted by now. An extension of a type that isn't

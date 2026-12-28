@@ -215,3 +215,169 @@ def test_refuses_to_extend_a_missing_input():
 
     with pytest.raises(TypeError, match="Extra extends the input Missing"):
         strawberry.Schema(Query, types=[Extra])
+
+
+@strawberry.type
+class Movie:
+    title: str = "Up"
+
+
+@strawberry.type
+class Song:
+    length: int = 3
+
+
+@strawberry.type(name="Movie", extend=True)
+class MovieRating:
+    @strawberry.field
+    def rating(self) -> int:
+        return 5
+
+
+def test_extended_type_in_a_union():
+    @strawberry.type
+    class Query:
+        @strawberry.field
+        def favourite(self) -> Movie | Song:
+            return Movie()
+
+    schema = strawberry.Schema(Query, types=[MovieRating])
+
+    result = schema.execute_sync("{ favourite { ... on Movie { title rating } } }")
+    assert not result.errors
+    assert result.data == {"favourite": {"title": "Up", "rating": 5}}
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+def test_extends_a_type_only_another_extension_refers_to(reverse):
+    @strawberry.input
+    class Search:
+        title: str = ""
+
+    @strawberry.input(name="Search", extend=True)
+    class RatingSearch:
+        stars: int = 3
+
+    @strawberry.type(name="Studio", extend=True)
+    class StudioMovies:
+        id: strawberry.ID
+
+        @strawberry.field
+        def movies(self, where: Search) -> list[Movie]:
+            return []
+
+    types = [StudioMovies, MovieRating, RatingSearch]
+    schema = strawberry.Schema(Query, types=types[::-1] if reverse else types)
+
+    assert "extend type Studio" in str(schema)
+    assert "\ntype Movie {\n  title: String!\n  rating: Int!\n}" in str(schema)
+    assert "stars: Int! = 3" in str(schema)
+
+
+def test_extended_input_as_a_default():
+    @strawberry.input
+    class Search:
+        title: str = "Up"
+
+    @strawberry.input(name="Search", extend=True)
+    class RatingSearch:
+        stars: int = 3
+
+    @strawberry.type
+    class Query:
+        @strawberry.field
+        def search(self, where: Search = Search(title="Cars")) -> str:
+            return f"{where.title} {where.stars}"
+
+    schema = strawberry.Schema(Query, types=[RatingSearch])
+
+    assert schema.execute_sync("{ search }").data == {"search": "Cars 3"}
+    assert schema.execute_sync("{ search(where: {}) }").data == {"search": "Up 3"}
+
+
+class Secret: ...
+
+
+@strawberry.type
+class Account:
+    id: strawberry.ID
+    balance: "strawberry.Private[Secret]" = None
+
+
+def test_can_use_the_name_of_a_private_field():
+    @strawberry.type(name="Account", extend=True)
+    class AccountBalance:
+        @strawberry.field
+        def balance(self) -> int:
+            return 1
+
+    @strawberry.type
+    class Query:
+        account: Account
+
+    assert "balance: Int!" in str(strawberry.Schema(Query, types=[AccountBalance]))
+
+
+def _extended_input():
+    @strawberry.input(name="Movie", extend=True)
+    class Extra:
+        stars: int = 1
+
+    return Extra
+
+
+def _redeclared_interface_field():
+    @strawberry.interface
+    class Titled:
+        title: str
+
+    @strawberry.type(name="Movie", extend=True)
+    class Extra(Titled):
+        @strawberry.field
+        def title(self) -> str:
+            return "mine"
+
+    return Extra
+
+
+def _undecorated_subclass():
+    class Extra(MovieRating):
+        stars: int = 1
+
+    return Extra
+
+
+@pytest.mark.parametrize(
+    ("make_extension", "message"),
+    [
+        (_extended_input, "one is an input and the other isn't"),
+        (_redeclared_interface_field, "can't add the field 'title' to Movie"),
+        (_undecorated_subclass, "Extra"),
+    ],
+)
+def test_refuses_a_wrong_extension(make_extension, message):
+    @strawberry.type
+    class Query:
+        movie: Movie
+
+    with pytest.raises(Exception, match=message):
+        strawberry.Schema(Query, types=[make_extension()])
+
+
+def test_refuses_input_fields_that_set_the_same_attribute():
+    @strawberry.input
+    class Search:
+        stars: int = strawberry.field(name="minStars", default=0)
+
+    @strawberry.input(name="Search", extend=True)
+    class Extra:
+        stars: int = strawberry.field(name="maxStars", default=0)
+
+    @strawberry.type
+    class Query:
+        @strawberry.field
+        def search(self, where: Search) -> int:
+            return where.stars
+
+    with pytest.raises(TypeError, match="can't add the field 'maxStars'"):
+        strawberry.Schema(Query, types=[Extra])

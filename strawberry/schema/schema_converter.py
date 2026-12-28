@@ -746,6 +746,10 @@ class GraphQLCoreConverter:
     def _to_input_object_value(
         self, value: Any, type_definition: StrawberryObjectDefinition
     ) -> dict[str, Any]:
+        base_definition = type_definition
+        type_definition = self._extend(
+            self.config.name_converter.from_type(base_definition), base_definition
+        )
         python_values: Mapping[str, Any] | None = None
 
         # e.g. only the fields that were set on the instance
@@ -794,6 +798,9 @@ class GraphQLCoreConverter:
                     continue
 
             input_value[graphql_name] = self._to_input_value(field_value, field_type)
+
+        if type_definition is not base_definition:
+            return ExtendedInputValue(input_value, type_definition)
 
         return input_value
 
@@ -1071,18 +1078,33 @@ class GraphQLCoreConverter:
         directives = list(object_type.directives or ())
 
         for extension in self.type_extensions[name]:
+            if extension.is_input != object_type.is_input:
+                raise TypeError(
+                    f"{extension.origin.__name__} can't extend {name}: "
+                    "one is an input and the other isn't"
+                )
+
             # an extension that implements an interface inherits fields the type
             # can already have, like `id`
-            inherited = {
-                get_name(field)
+            inherited = [
+                field
                 for interface in extension.interfaces
                 for field in self.get_fields(interface)
-            }
+            ]
             for field in self.get_fields(extension):
                 field_name = get_name(field)
-                if field_name not in fields:
+                existing = fields.get(field_name)
+                if object_type.is_input and existing is None:
+                    # both would set the same attribute
+                    existing = next(
+                        (f for f in fields.values() if f.name == field.name), None
+                    )
+
+                if existing is None or is_private(existing.type):
                     fields[field_name] = field
-                elif field_name not in inherited:
+                elif not is_private(field.type) and not any(
+                    field.origin is f.origin and field.name == f.name for f in inherited
+                ):
                     raise TypeError(
                         f"{extension.origin.__name__} can't add the field "
                         f"'{field_name}' to {name}, which already has it"
