@@ -225,6 +225,20 @@ class TestConvertSchemaConfigToOptions(CodemodTest):
 
         self.assertCodemod(before, before)
 
+    def test_leaves_non_schema_calls_alone(self) -> None:
+        before = """
+            from strawberry.schema.config import StrawberryConfig
+
+            convert_arguments(
+                args,
+                arguments,
+                scalar_registry=DEFAULT_SCALAR_REGISTRY,
+                config=StrawberryConfig(),
+            )
+        """
+
+        self.assertCodemod(before, before)
+
     def test_leaves_other_config_arguments_alone(self) -> None:
         before = """
             schema = SomethingElse(query=Query, config=SomeOtherConfig(auto_camel_case=False))

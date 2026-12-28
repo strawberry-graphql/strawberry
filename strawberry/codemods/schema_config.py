@@ -18,6 +18,10 @@ _MAX_OPERATIONS = "max_operations"
 # private, so it has no direct equivalent: calls using it are left alone
 _UNSUPPORTED_OPTIONS = frozenset({"_unsafe_disable_same_type_validation"})
 
+# only a schema takes these options: other callables, such as
+# `convert_arguments`, keep taking a config object
+_SCHEMA_CALL = m.Call(func=m.Name("Schema") | m.Attribute(attr=m.Name("Schema")))
+
 _CONFIG_CALL = m.Call(
     func=m.Name("StrawberryConfig") | m.Attribute(attr=m.Name("StrawberryConfig"))
 )
@@ -46,6 +50,9 @@ class ConvertSchemaConfigToOptions(VisitorBasedCodemodCommand):
     def leave_Call(  # noqa: N802
         self, original_node: cst.Call, updated_node: cst.Call
     ) -> cst.BaseExpression:
+        if not m.matches(updated_node, _SCHEMA_CALL):
+            return updated_node
+
         config_index = next(
             (
                 index
