@@ -43,7 +43,7 @@ from strawberry.types.fields.resolver import StrawberryResolver
 from strawberry.types.lazy_type import LazyType
 from strawberry.types.unset import UNSET
 from strawberry.utils.aio import asyncgen_to_list
-from strawberry.utils.typing import eval_type, is_generic_alias, is_optional, is_union
+from strawberry.utils.typing import eval_type, is_generic_alias, is_union
 
 from .types import Connection, GlobalID, Node
 
@@ -52,6 +52,29 @@ if TYPE_CHECKING:
 
     import strawberry
     from strawberry.permission import BasePermission
+
+
+def _is_valid_connection_resolver_type(annotation: object) -> bool:
+    """Return whether a connection resolver return annotation is a valid iterable type.
+
+    Unions are valid when they contain at least one non-``None`` member and
+    every non-``None`` member is an iterable or async iterable (covering
+    ``Optional[list[T]]``, ``None | list[T]``, ``list[T] | Iterator[T]``, and
+    ``NodeIterableType[T]``).
+    """
+    if get_origin(annotation) is Annotated:
+        return _is_valid_connection_resolver_type(get_args(annotation)[0])
+
+    if is_union(annotation):
+        non_none_args = [arg for arg in get_args(annotation) if arg is not type(None)]
+        return bool(non_none_args) and all(
+            _is_valid_connection_resolver_type(arg) for arg in non_none_args
+        )
+
+    origin = get_origin(annotation)
+    return isinstance(origin, type) and issubclass(
+        origin, (Iterator, Iterable, AsyncIterator, AsyncIterable)
+    )
 
 
 class NodeExtension(FieldExtension):
@@ -299,16 +322,7 @@ class ConnectionExtension(FieldExtension):
                 None,
             )
 
-        if is_union(resolver_type):
-            assert is_optional(resolver_type)
-
-            resolver_type = get_args(resolver_type)[0]
-
-        origin = get_origin(resolver_type)
-
-        if origin is None or not issubclass(
-            origin, (Iterator, Iterable, AsyncIterator, AsyncIterable)
-        ):
+        if not _is_valid_connection_resolver_type(resolver_type):
             raise RelayWrongResolverAnnotationError(field.name, field.base_resolver)
 
         self.connection_type = cast("type[Connection[Node]]", f_type)
