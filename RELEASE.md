@@ -1,15 +1,5 @@
 ---
 release type: minor
-social_messages:
-  x: >-
-    {project_name} {version} is out! Schema options can now be passed directly
-    to `strawberry.Schema(...)`, with no `StrawberryConfig` wrapper. 🍓
-    https://strawberry.rocks/release/{version}
-  linkedin: >-
-    {project_name} {version} is out. Schema options such as `auto_camel_case`
-    and `relay_max_results` can now be passed directly to
-    `strawberry.Schema(...)` instead of being wrapped in `StrawberryConfig`, and
-    a codemod is included to migrate existing code.
 ---
 
 This release adds schema options directly on `strawberry.Schema`, so they no longer have to be wrapped in `StrawberryConfig`:
