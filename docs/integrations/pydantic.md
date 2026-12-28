@@ -1562,6 +1562,38 @@ class UserType:
     pass
 ```
 
+### Nullable fields
+
+Use `strawberry.auto | None` (or `Optional[strawberry.auto]`) to take the type of
+a field from the Pydantic model, but make it nullable in GraphQL. This is useful
+for partial updates, where clients only send some of the fields:
+
+```python
+import strawberry
+from pydantic import BaseModel
+
+
+class User(BaseModel):
+    name: str
+    age: int
+
+
+@strawberry.experimental.pydantic.input(model=User)
+class UpdateUserInput:
+    name: strawberry.auto | None
+    age: strawberry.auto | None
+```
+
+```graphql
+input UpdateUserInput {
+  name: String
+  age: Int
+}
+```
+
+The Pydantic model doesn't change, so calling `to_pydantic()` still raises a
+validation error if a field it requires is `None`.
+
 ### Input types
 
 Input types are similar to types; we can create one by using the
