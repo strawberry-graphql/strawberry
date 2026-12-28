@@ -197,5 +197,9 @@ strawberry upgrade schema-config .
 Run your formatter afterwards, since removing `config=StrawberryConfig(...)` can
 leave a call short enough to fit on a single line.
 
+The codemod only rewrites a `StrawberryConfig(...)` written inline in the
+`Schema(...)` call. A config built in a variable first, such as
+`config = StrawberryConfig(...)`, has to be moved by hand.
+
 Passing `config` together with any of the options above raises a `TypeError`, so
 a partial migration fails loudly instead of silently ignoring one of them.
