@@ -359,7 +359,7 @@ class Schema(BaseSchema):
             types: A list of additional types that will be included in the schema.
             extensions: A list of Strawberry extensions.
             execution_context_class: The execution context class.
-            config: The configuration for the schema.
+            config: Deprecated, pass the schema options directly instead.
             scalar_overrides: A dictionary of overrides for scalars.
             schema_directives: A list of schema directives for the schema.
             exception_handlers: A list of handlers that can convert Python
