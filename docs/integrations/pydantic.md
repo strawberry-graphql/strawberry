@@ -719,7 +719,6 @@ from pydantic import BaseModel
 
 import strawberry
 from strawberry.scalars import JSON
-from strawberry.schema.config import StrawberryConfig
 
 Money = NewType("Money", str)
 
@@ -733,11 +732,7 @@ class Product(BaseModel):
 
 schema = strawberry.Schema(
     query=Query,
-    config=StrawberryConfig(
-        scalar_map={
-            Money: strawberry.scalar(name="Money", serialize=str, parse_value=str)
-        }
-    ),
+    scalar_map={Money: strawberry.scalar(name="Money", serialize=str, parse_value=str)},
 )
 ```
 

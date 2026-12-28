@@ -129,7 +129,6 @@ import base64
 from typing import NewType
 
 import strawberry
-from strawberry.schema.config import StrawberryConfig
 
 Base64 = NewType("Base64", bytes)
 
@@ -143,15 +142,13 @@ class Query:
 
 schema = strawberry.Schema(
     Query,
-    config=StrawberryConfig(
-        scalar_map={
-            Base64: strawberry.scalar(
-                name="Base64",
-                serialize=lambda v: base64.b64encode(v).decode("utf-8"),
-                parse_value=lambda v: base64.b64decode(v.encode("utf-8")),
-            )
-        }
-    ),
+    scalar_map={
+        Base64: strawberry.scalar(
+            name="Base64",
+            serialize=lambda v: base64.b64encode(v).decode("utf-8"),
+            parse_value=lambda v: base64.b64decode(v.encode("utf-8")),
+        )
+    },
 )
 
 result = schema.execute_sync("{ base64 }")
@@ -204,9 +201,9 @@ order_id_scalar = strawberry.scalar(
 )
 ```
 
-The resulting scalar definition can be added to `StrawberryConfig.scalar_map`.
-Only catch exceptions that represent expected conversion errors so unexpected
-parser exceptions continue to be reported as server faults. See
+The resulting scalar definition can be added to the schema's `scalar_map`. Only
+catch exceptions that represent expected conversion errors so unexpected parser
+exceptions continue to be reported as server faults. See
 [Dealing with errors](../guides/errors#strawberry-input-coercion-errors) for how
 to identify direct and wrapped coercion errors.
 
@@ -222,7 +219,6 @@ from io import BytesIO
 from PIL import Image
 
 import strawberry
-from strawberry.schema.config import StrawberryConfig
 
 
 @strawberry.type
@@ -235,18 +231,14 @@ class Query:
 
 schema = strawberry.Schema(
     Query,
-    config=StrawberryConfig(
-        scalar_map={
-            Image.Image: strawberry.scalar(
-                name="Image",
-                description="A Pillow Image, serialized as base64-encoded PNG",
-                serialize=lambda img: base64.b64encode(img.tobytes("png")).decode(
-                    "utf-8"
-                ),
-                parse_value=lambda v: Image.open(BytesIO(base64.b64decode(v))),
-            )
-        }
-    ),
+    scalar_map={
+        Image.Image: strawberry.scalar(
+            name="Image",
+            description="A Pillow Image, serialized as base64-encoded PNG",
+            serialize=lambda img: base64.b64encode(img.tobytes("png")).decode("utf-8"),
+            parse_value=lambda v: Image.open(BytesIO(base64.b64decode(v))),
+        )
+    },
 )
 ```
 
@@ -290,7 +282,6 @@ from decimal import Decimal
 from typing import NewType
 
 import strawberry
-from strawberry.schema.config import StrawberryConfig
 
 # Define a NewType for currency - this is a proper type that type checkers understand
 Currency = NewType("Currency", Decimal)
@@ -305,16 +296,14 @@ class Query:
 
 schema = strawberry.Schema(
     Query,
-    config=StrawberryConfig(
-        scalar_map={
-            Currency: strawberry.scalar(
-                name="Currency",
-                description="A monetary value with 2 decimal places",
-                serialize=lambda v: str(v.quantize(Decimal("0.01"))),
-                parse_value=lambda v: Currency(v).quantize(Decimal("0.01")),
-            )
-        }
-    ),
+    scalar_map={
+        Currency: strawberry.scalar(
+            name="Currency",
+            description="A monetary value with 2 decimal places",
+            serialize=lambda v: str(v.quantize(Decimal("0.01"))),
+            parse_value=lambda v: Currency(v).quantize(Decimal("0.01")),
+        )
+    },
 )
 ```
 
@@ -370,7 +359,6 @@ serializes all datetimes as Unix timestamps:
 ```python
 from datetime import datetime, timezone
 import strawberry
-from strawberry.schema.config import StrawberryConfig
 
 
 @strawberry.type
@@ -382,17 +370,13 @@ class Query:
 
 schema = strawberry.Schema(
     Query,
-    config=StrawberryConfig(
-        scalar_map={
-            datetime: strawberry.scalar(
-                name="DateTime",
-                serialize=lambda value: int(value.timestamp()),
-                parse_value=lambda value: datetime.fromtimestamp(
-                    int(value), timezone.utc
-                ),
-            ),
-        }
-    ),
+    scalar_map={
+        datetime: strawberry.scalar(
+            name="DateTime",
+            serialize=lambda value: int(value.timestamp()),
+            parse_value=lambda value: datetime.fromtimestamp(int(value), timezone.utc),
+        ),
+    },
 )
 result = schema.execute_sync("{ currentTime }")
 assert result.data == {"currentTime": 1628683200}
@@ -413,7 +397,6 @@ from datetime import datetime
 from typing import Union
 
 import strawberry
-from strawberry.schema.config import StrawberryConfig
 
 
 def serialize_datetime(dt: Union[pendulum.DateTime, datetime]) -> str:  # type: ignore
@@ -436,16 +419,14 @@ class Query:
 
 schema = strawberry.Schema(
     Query,
-    config=StrawberryConfig(
-        scalar_map={
-            datetime: strawberry.scalar(
-                name="DateTime",
-                description="A date and time",
-                serialize=serialize_datetime,
-                parse_value=parse_datetime,
-            ),
-        }
-    ),
+    scalar_map={
+        datetime: strawberry.scalar(
+            name="DateTime",
+            description="A date and time",
+            serialize=serialize_datetime,
+            parse_value=parse_datetime,
+        ),
+    },
 )
 ```
 
@@ -461,7 +442,6 @@ workaround, you could use the following approach:
 from typing import NewType, Union
 
 import strawberry
-from strawberry.schema.config import StrawberryConfig
 
 BigInt = NewType("BigInt", int)
 
@@ -475,16 +455,14 @@ class Query:
 
 schema = strawberry.Schema(
     Query,
-    config=StrawberryConfig(
-        scalar_map={
-            BigInt: strawberry.scalar(
-                name="BigInt",
-                description="BigInt field",
-                serialize=lambda v: int(v),
-                parse_value=lambda v: str(v),
-            ),
-        }
-    ),
+    scalar_map={
+        BigInt: strawberry.scalar(
+            name="BigInt",
+            description="BigInt field",
+            serialize=lambda v: int(v),
+            parse_value=lambda v: str(v),
+        ),
+    },
 )
 ```
 
@@ -505,14 +483,12 @@ schema = strawberry.Schema(
     query=Query,
     mutation=Mutation,
     subscription=Subscription,
-    config=StrawberryConfig(
-        scalar_map={
-            int: strawberry.scalar(
-                name="BigInt",
-                serialize=lambda v: int(v),
-                parse_value=lambda v: str(v),
-            ),
-        }
-    ),
+    scalar_map={
+        int: strawberry.scalar(
+            name="BigInt",
+            serialize=lambda v: int(v),
+            parse_value=lambda v: str(v),
+        ),
+    },
 )
 ```

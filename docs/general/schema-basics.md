@@ -309,7 +309,7 @@ defined in our schema.
 
 Strawberry converts fields names from snake case to camel case by default. This
 can be changed by specifying a
-[custom `StrawberryConfig` on the schema](../types/schema-configurations.md)
+[schema configuration](../types/schema-configurations.md)
 
 </Note>
 

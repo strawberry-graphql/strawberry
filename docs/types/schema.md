@@ -53,10 +53,21 @@ The root mutation type. Usually called `Mutation`.
 
 The root subscription type. Usually called `Subscription`.
 
+#### Schema options
+
+Options such as `auto_camel_case`, `relay_max_results` and `sort_schema`
+configure how the schema is generated and are passed directly to the schema.
+[Read more](/docs/types/schema-configurations).
+
 #### `config: Optional[StrawberryConfig] = None`
 
-Pass a `StrawberryConfig` object to configure how the schema is generated.
-[Read more](/docs/types/schema-configurations).
+<Note>
+
+Deprecated, and removed in Strawberry 1.0. Pass the options directly instead, or
+run `strawberry upgrade schema-config .` to migrate.
+[Read more](/docs/types/schema-configurations#migrating-from-strawberryconfig).
+
+</Note>
 
 #### `types: List[Type] = []`
 
