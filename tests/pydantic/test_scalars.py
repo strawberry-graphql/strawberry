@@ -9,7 +9,6 @@ from inline_snapshot import snapshot
 import strawberry
 from strawberry.file_uploads import Upload
 from strawberry.scalars import JSON
-from strawberry.schema.config import StrawberryConfig
 
 UserId = NewType("UserId", int)
 Money = NewType("Money", str)
@@ -169,15 +168,13 @@ def test_scalar_map_new_types():
 
     schema = strawberry.Schema(
         query=Query,
-        config=StrawberryConfig(
-            scalar_map={
-                Money: strawberry.scalar(
-                    name="Money",
-                    serialize=lambda value: f"{value} EUR",
-                    parse_value=lambda value: value.removesuffix(" EUR"),
-                )
-            }
-        ),
+        scalar_map={
+            Money: strawberry.scalar(
+                name="Money",
+                serialize=lambda value: f"{value} EUR",
+                parse_value=lambda value: value.removesuffix(" EUR"),
+            )
+        },
     )
 
     assert "price: Money!" in str(schema)
@@ -449,15 +446,13 @@ def test_explicit_scalar_maps_override_pydantic_fallbacks(annotation, value):
     ordinary_sdl = str(strawberry.Schema(query=Query))
     schema = strawberry.Schema(
         query=Query,
-        config=StrawberryConfig(
-            scalar_map={
-                annotation: strawberry.scalar(
-                    name="Encoded",
-                    serialize=lambda value: f"encoded:{value}",
-                    parse_value=lambda value: value.removeprefix("encoded:"),
-                )
-            }
-        ),
+        scalar_map={
+            annotation: strawberry.scalar(
+                name="Encoded",
+                serialize=lambda value: f"encoded:{value}",
+                parse_value=lambda value: value.removeprefix("encoded:"),
+            )
+        },
     )
     assert "values: [Encoded]!" in str(schema)
     result = schema.execute_sync(
@@ -492,17 +487,15 @@ def test_undecorated_models_can_be_scalar_map_keys(return_instance):
 
     schema = strawberry.Schema(
         query=Query,
-        config=StrawberryConfig(
-            scalar_map={
-                Token: strawberry.scalar(
-                    name="Token",
-                    serialize=lambda token: token.value,
-                    parse_value=lambda value: (
-                        Token(value=value) if return_instance else {"value": value}
-                    ),
-                )
-            }
-        ),
+        scalar_map={
+            Token: strawberry.scalar(
+                name="Token",
+                serialize=lambda token: token.value,
+                parse_value=lambda value: (
+                    Token(value=value) if return_instance else {"value": value}
+                ),
+            )
+        },
     )
     result = schema.execute_sync(
         '{ echo(data: {tokens: ["opaque", null]}) { tokens } }'

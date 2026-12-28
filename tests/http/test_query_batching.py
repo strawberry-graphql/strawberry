@@ -14,7 +14,7 @@ def batching_http_client(http_client_class: type[HttpClient]) -> HttpClient:
             mutation=Mutation,
             subscription=Subscription,
             extensions=[MyExtension],
-            config=StrawberryConfig(batching_config={"max_operations": 10}),
+            max_batch_operations=10,
         )
     )
 
@@ -186,7 +186,7 @@ async def test_returns_error_when_trying_too_many_operations(
             mutation=Mutation,
             subscription=Subscription,
             extensions=[MyExtension],
-            config=StrawberryConfig(batching_config={"max_operations": 2}),
+            max_batch_operations=2,
         )
     )
 

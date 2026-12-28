@@ -5,7 +5,6 @@ import pytest
 
 import strawberry
 from strawberry.http.base import BaseView
-from strawberry.schema.config import StrawberryConfig
 from strawberry.subscriptions import MULTIPART_SUBSCRIPTION_PROTOCOL
 from tests.http.clients.base import HttpClient
 from tests.views.schema import Mutation, MyExtension, Query, Subscription, schema
@@ -169,7 +168,7 @@ async def test_returns_error_when_trying_to_use_batching_with_multipart_subscrip
             mutation=Mutation,
             subscription=Subscription,
             extensions=[MyExtension],
-            config=StrawberryConfig(batching_config={"max_operations": 10}),
+            max_batch_operations=10,
         ),
         subscription_protocols=(MULTIPART_SUBSCRIPTION_PROTOCOL,),
     )

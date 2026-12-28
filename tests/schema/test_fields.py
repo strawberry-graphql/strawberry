@@ -4,7 +4,6 @@ from operator import getitem
 
 import strawberry
 from strawberry.printer import print_schema
-from strawberry.schema.config import StrawberryConfig
 from strawberry.types.field import StrawberryField
 
 
@@ -62,7 +61,7 @@ def test_can_change_default_resolver():
 
     schema = strawberry.Schema(
         query=Query,
-        config=StrawberryConfig(default_resolver=getitem),
+        default_resolver=getitem,
     )
 
     query = "{ user { name } }"

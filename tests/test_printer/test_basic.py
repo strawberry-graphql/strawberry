@@ -5,7 +5,6 @@ import strawberry
 from strawberry import UNSET, Maybe, Some
 from strawberry.printer import print_schema
 from strawberry.scalars import JSON
-from strawberry.schema.config import StrawberryConfig
 
 
 def test_simple_required_types():
@@ -114,9 +113,7 @@ def test_printer_with_camel_case_on():
     }
     """
 
-    schema = strawberry.Schema(
-        query=Query, config=StrawberryConfig(auto_camel_case=True)
-    )
+    schema = strawberry.Schema(query=Query, auto_camel_case=True)
 
     assert print_schema(schema) == textwrap.dedent(expected_type).strip()
 
@@ -132,9 +129,7 @@ def test_printer_with_camel_case_off():
     }
     """
 
-    schema = strawberry.Schema(
-        query=Query, config=StrawberryConfig(auto_camel_case=False)
-    )
+    schema = strawberry.Schema(query=Query, auto_camel_case=False)
 
     assert print_schema(schema) == textwrap.dedent(expected_type).strip()
 

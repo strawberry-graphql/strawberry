@@ -2,7 +2,6 @@ import textwrap
 
 import strawberry
 from strawberry.printer import print_schema
-from strawberry.schema.config import StrawberryConfig
 
 
 def test_sort_schema_export():
@@ -25,7 +24,7 @@ def test_sort_schema_export():
     schema = strawberry.Schema(
         query=Query,
         mutation=Mutation,
-        config=StrawberryConfig(sort_schema=True),
+        sort_schema=True,
     )
 
     expected = """
@@ -58,7 +57,7 @@ def test_sort_schema_introspection():
 
     schema = strawberry.Schema(
         query=Query,
-        config=StrawberryConfig(sort_schema=True),
+        sort_schema=True,
     )
 
     query = """

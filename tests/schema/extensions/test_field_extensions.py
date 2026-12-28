@@ -10,7 +10,6 @@ from strawberry.extensions.field_extension import (
     FieldExtension,
     SyncExtensionResolver,
 )
-from strawberry.schema.config import StrawberryConfig
 
 
 class UpperCaseExtension(FieldExtension):
@@ -404,9 +403,7 @@ def test_extension_has_custom_info_class():
         def string(self) -> str:
             return "This is a test!!"
 
-    schema = strawberry.Schema(
-        query=Query, config=StrawberryConfig(info_class=CustomInfo)
-    )
+    schema = strawberry.Schema(query=Query, info_class=CustomInfo)
     query = "query { string }"
     result = schema.execute_sync(query)
     assert result.data, result.errors

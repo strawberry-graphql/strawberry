@@ -7,7 +7,6 @@ import strawberry
 from strawberry.permission import BasePermission
 from strawberry.relay import Connection, Node, PageInfo, to_base64
 from strawberry.relay.types import Edge, ListConnection
-from strawberry.schema.config import StrawberryConfig
 
 
 @strawberry.type
@@ -248,7 +247,7 @@ def test_max_results(
 
     schema = strawberry.Schema(
         query=Query,
-        config=StrawberryConfig(relay_max_results=schema_max_results),
+        relay_max_results=schema_max_results,
     )
     query = """
       query {
@@ -291,7 +290,7 @@ def test_max_results_with_before(
 
     schema = strawberry.Schema(
         query=Query,
-        config=StrawberryConfig(relay_max_results=schema_max_results),
+        relay_max_results=schema_max_results,
     )
     query = """
       query ($before: String) {

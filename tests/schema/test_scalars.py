@@ -600,8 +600,6 @@ def test_scalar_map_with_newtype():
     """Test scalar_map configuration with NewType."""
     from typing import NewType
 
-    from strawberry.schema.config import StrawberryConfig
-
     MyString = NewType("MyString", str)
 
     @strawberry.type
@@ -616,16 +614,14 @@ def test_scalar_map_with_newtype():
 
     schema = strawberry.Schema(
         query=Query,
-        config=StrawberryConfig(
-            scalar_map={
-                MyString: strawberry.scalar(
-                    name="MyString",
-                    description="A custom string scalar",
-                    serialize=lambda v: v.upper(),
-                    parse_value=lambda v: v.lower(),
-                )
-            }
-        ),
+        scalar_map={
+            MyString: strawberry.scalar(
+                name="MyString",
+                description="A custom string scalar",
+                serialize=lambda v: v.upper(),
+                parse_value=lambda v: v.lower(),
+            )
+        },
     )
 
     expected_schema = dedent(
@@ -653,7 +649,6 @@ def test_scalar_map_with_newtype():
 
 def test_scalar_map_override_builtin():
     """Test scalar_map can override built-in scalars."""
-    from strawberry.schema.config import StrawberryConfig
 
     @strawberry.type
     class Query:
@@ -667,15 +662,13 @@ def test_scalar_map_override_builtin():
 
     schema = strawberry.Schema(
         query=Query,
-        config=StrawberryConfig(
-            scalar_map={
-                datetime: strawberry.scalar(
-                    name="DateTime",
-                    serialize=lambda v: int(v.timestamp()),
-                    parse_value=lambda v: datetime.fromtimestamp(int(v), UTC),
-                )
-            }
-        ),
+        scalar_map={
+            datetime: strawberry.scalar(
+                name="DateTime",
+                serialize=lambda v: int(v.timestamp()),
+                parse_value=lambda v: datetime.fromtimestamp(int(v), UTC),
+            )
+        },
     )
 
     result = schema.execute_sync("{ currentTime parseTime(value: 1628683200) }")
@@ -688,8 +681,6 @@ def test_scalar_map_with_specified_by_url():
     """Test scalar_map with specified_by_url."""
     from typing import NewType
 
-    from strawberry.schema.config import StrawberryConfig
-
     Email = NewType("Email", str)
 
     @strawberry.type
@@ -700,15 +691,13 @@ def test_scalar_map_with_specified_by_url():
 
     schema = strawberry.Schema(
         query=Query,
-        config=StrawberryConfig(
-            scalar_map={
-                Email: strawberry.scalar(
-                    name="Email",
-                    description="An email address",
-                    specified_by_url="https://html.spec.whatwg.org/multipage/input.html#valid-e-mail-address",
-                )
-            }
-        ),
+        scalar_map={
+            Email: strawberry.scalar(
+                name="Email",
+                description="An email address",
+                specified_by_url="https://html.spec.whatwg.org/multipage/input.html#valid-e-mail-address",
+            )
+        },
     )
 
     expected = 'scalar Email @specifiedBy(url: "https://html.spec.whatwg.org/multipage/input.html#valid-e-mail-address")'
@@ -719,8 +708,6 @@ def test_scalar_map_combined_with_scalar_overrides():
     """Test that scalar_map and scalar_overrides work together."""
     import warnings
     from typing import NewType
-
-    from strawberry.schema.config import StrawberryConfig
 
     MyInt = NewType("MyInt", int)
 
@@ -739,14 +726,12 @@ def test_scalar_map_combined_with_scalar_overrides():
 
     schema = strawberry.Schema(
         query=Query,
-        config=StrawberryConfig(
-            scalar_map={
-                MyInt: strawberry.scalar(
-                    name="MyInt",
-                    serialize=lambda v: v * 2,
-                )
-            }
-        ),
+        scalar_map={
+            MyInt: strawberry.scalar(
+                name="MyInt",
+                serialize=lambda v: v * 2,
+            )
+        },
         scalar_overrides={
             float: MyFloat,
         },

@@ -6,7 +6,6 @@ from inline_snapshot import snapshot
 
 import strawberry
 from strawberry.extensions.mask_errors import MaskErrors
-from strawberry.schema.config import StrawberryConfig
 from tests.http.clients.base import HttpClient
 from tests.views.schema import Mutation, Query, Subscription
 
@@ -70,7 +69,7 @@ async def test_defer_with_mask_error_extension(
         mutation=Mutation,
         subscription=Subscription,
         extensions=[MaskErrors()],
-        config=StrawberryConfig(enable_experimental_incremental_execution=(True)),
+        enable_experimental_incremental_execution=(True),
     )
 
     http_client = incremental_http_client_class(schema=schema)

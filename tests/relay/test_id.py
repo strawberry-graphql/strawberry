@@ -4,7 +4,6 @@ from inline_snapshot import snapshot
 
 import strawberry
 from strawberry.relay import GlobalID
-from strawberry.schema.config import StrawberryConfig
 
 
 @strawberry.type
@@ -55,9 +54,7 @@ type Query {
 
 
 def test_we_can_still_use_global_id() -> None:
-    schema = strawberry.Schema(
-        query=Query, config=StrawberryConfig(relay_use_legacy_global_id=True)
-    )
+    schema = strawberry.Schema(query=Query, relay_use_legacy_global_id=True)
 
     assert str(schema) == snapshot('''\
 type Book {
@@ -144,9 +141,7 @@ def test_can_use_both_global_id_and_id_legacy() -> None:
         def hello2(self, id: strawberry.ID) -> str:
             return id
 
-    schema = strawberry.Schema(
-        query=Query, config=StrawberryConfig(relay_use_legacy_global_id=True)
-    )
+    schema = strawberry.Schema(query=Query, relay_use_legacy_global_id=True)
 
     assert str(schema) == snapshot('''\
 """
@@ -230,9 +225,7 @@ def test_can_return_global_id_legacy() -> None:
         def hello2(self, id: strawberry.ID) -> strawberry.ID:
             return id
 
-    schema = strawberry.Schema(
-        query=Query, config=StrawberryConfig(relay_use_legacy_global_id=True)
-    )
+    schema = strawberry.Schema(query=Query, relay_use_legacy_global_id=True)
 
     result = schema.execute_sync(
         """

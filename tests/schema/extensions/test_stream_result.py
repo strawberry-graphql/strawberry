@@ -9,7 +9,6 @@ from strawberry.schema._graphql_core import (
     InitialIncrementalExecutionResult,
     SubsequentIncrementalExecutionResult,
 )
-from strawberry.schema.config import StrawberryConfig
 from strawberry.types import ExecutionResult, StreamExecutionResult
 
 
@@ -154,7 +153,7 @@ async def test_stream_result_hook_wraps_incremental_delivery_frames() -> None:
     schema = strawberry.Schema(
         query=IncrementalQuery,
         extensions=[IncrementalModifierExtension],
-        config=StrawberryConfig(enable_experimental_incremental_execution=True),
+        enable_experimental_incremental_execution=True,
     )
 
     results = await schema.stream("{ streamable @stream }")
@@ -241,7 +240,7 @@ async def test_mask_errors_in_incremental_defer_result() -> None:
     schema = strawberry.Schema(
         query=IncrementalQuery,
         extensions=[MaskErrors],
-        config=StrawberryConfig(enable_experimental_incremental_execution=True),
+        enable_experimental_incremental_execution=True,
     )
 
     results = await schema.stream("{ deferredPayload { ... @defer { dangerous } } }")
@@ -261,7 +260,7 @@ async def test_mask_errors_in_incremental_completed_result() -> None:
     schema = strawberry.Schema(
         query=IncrementalQuery,
         extensions=[MaskErrors],
-        config=StrawberryConfig(enable_experimental_incremental_execution=True),
+        enable_experimental_incremental_execution=True,
     )
 
     results = await schema.stream("{ dangerousStream @stream }")
