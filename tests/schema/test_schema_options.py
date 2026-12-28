@@ -237,6 +237,21 @@ def test_deprecation_warning_points_at_the_caller():
     assert records[0].filename == __file__
 
 
+def test_batching_config_deprecation_points_at_max_batch_operations():
+    @strawberry.type
+    class Query:
+        hello: str
+
+    with pytest.warns(DeprecationWarning, match="`max_batch_operations=10`") as records:
+        schema = strawberry.Schema(
+            query=Query,
+            config=StrawberryConfig(batching_config={"max_operations": 10}),
+        )
+
+    assert len(records) == 1
+    assert schema.config.batching_config == {"max_operations": 10}
+
+
 def test_config_together_with_direct_options_raises():
     @strawberry.type
     class Query:

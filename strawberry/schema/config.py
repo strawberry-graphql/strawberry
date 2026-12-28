@@ -115,7 +115,15 @@ def normalize_schema_options(
                 "`Schema(...)` and drop `config`."
             )
 
-        warnings.warn(_CONFIG_DEPRECATION, DeprecationWarning, stacklevel=3)
+        message = _CONFIG_DEPRECATION
+        if config.batching_config is not None:
+            max_operations = config.batching_config["max_operations"]
+            message += (
+                f" `batching_config={{'max_operations': {max_operations}}}` is now "
+                f"`max_batch_operations={max_operations}`."
+            )
+
+        warnings.warn(message, DeprecationWarning, stacklevel=3)
 
         return config
 
