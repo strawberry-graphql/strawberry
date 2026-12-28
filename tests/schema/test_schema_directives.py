@@ -693,10 +693,7 @@ def test_schema_directive_argument_default_factory_is_printed_and_introspected()
             return User(name="Patrick")
 
     schema = strawberry.Schema(query=Query)
-    assert (
-        'directive @tag(tags: [String!]! = ["red"]) on OBJECT'
-        in str(schema)
-    )
+    assert 'directive @tag(tags: [String!]! = ["red"]) on OBJECT' in str(schema)
     result = schema.execute_sync(
         """
         {
