@@ -959,3 +959,55 @@ def test_permission_returning_non_boolean_is_not_silenced_by_fail_silently():
 
     assert result.errors is not None
     assert "permissions must return a boolean" in result.errors[0].message
+
+
+def test_shared_fail_silently_permission_extension_respects_each_field_type():
+    class IsAuthorized(BasePermission):
+        message = "User is not authorized"
+
+        def has_permission(self, source, info, **kwargs: typing.Any) -> bool:
+            return False
+
+    shared_extension = PermissionExtension([IsAuthorized()], fail_silently=True)
+
+    @strawberry.type
+    class Query:
+        @strawberry.field(extensions=[shared_extension])
+        def names(self) -> list[str] | None:  # pragma: no cover
+            return ["ABC"]
+
+        @strawberry.field(extensions=[shared_extension])
+        def name(self) -> str | None:  # pragma: no cover
+            return "ABC"
+
+    schema = strawberry.Schema(query=Query)
+    result = schema.execute_sync("{ names name }")
+
+    assert result.errors is None
+    assert result.data == {"names": [], "name": None}
+
+
+async def test_shared_fail_silently_permission_extension_async():
+    class IsAuthorized(BasePermission):
+        message = "User is not authorized"
+
+        async def has_permission(self, source, info, **kwargs: typing.Any) -> bool:
+            return False
+
+    shared_extension = PermissionExtension([IsAuthorized()], fail_silently=True)
+
+    @strawberry.type
+    class Query:
+        @strawberry.field(extensions=[shared_extension])
+        async def names(self) -> list[str]:  # pragma: no cover
+            return ["ABC"]
+
+        @strawberry.field(extensions=[shared_extension])
+        async def name(self) -> str | None:  # pragma: no cover
+            return "ABC"
+
+    schema = strawberry.Schema(query=Query)
+    result = await schema.execute("{ names name }")
+
+    assert result.errors is None
+    assert result.data == {"names": [], "name": None}
