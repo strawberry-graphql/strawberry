@@ -194,6 +194,7 @@ def test_nullable_connection_with_pipe():
         Union[None, list[User]],
         Annotated[None | list[User], "meta"],  # noqa: RUF036
         None | Annotated[list[User], "meta"],
+        list[User] | Annotated[None, "meta"],
     ],
 )
 def test_nullable_connection_with_none_first_resolver_annotation(

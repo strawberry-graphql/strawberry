@@ -54,6 +54,12 @@ if TYPE_CHECKING:
     from strawberry.permission import BasePermission
 
 
+def _unwrap_annotated(annotation: object) -> object:
+    while get_origin(annotation) is Annotated:
+        annotation = get_args(annotation)[0]
+    return annotation
+
+
 def _is_valid_connection_resolver_type(annotation: object) -> bool:
     """Return whether a connection resolver return annotation is a valid iterable type.
 
@@ -62,11 +68,14 @@ def _is_valid_connection_resolver_type(annotation: object) -> bool:
     ``Optional[list[T]]``, ``None | list[T]``, ``list[T] | Iterator[T]``, and
     ``NodeIterableType[T]``).
     """
-    if get_origin(annotation) is Annotated:
-        return _is_valid_connection_resolver_type(get_args(annotation)[0])
+    annotation = _unwrap_annotated(annotation)
 
     if is_union(annotation):
-        non_none_args = [arg for arg in get_args(annotation) if arg is not type(None)]
+        non_none_args = [
+            unwrapped
+            for arg in get_args(annotation)
+            if (unwrapped := _unwrap_annotated(arg)) is not type(None)
+        ]
         return bool(non_none_args) and all(
             _is_valid_connection_resolver_type(arg) for arg in non_none_args
         )

@@ -1,3 +1,5 @@
+from typing import Annotated
+
 import pytest
 
 import strawberry
@@ -162,6 +164,7 @@ def test_raises_error_on_connection_resolver_wrong_annotation():
         list[int] | int,
         list[int] | int | None,
         None,
+        Annotated[None, "meta"] | None,
     ],
 )
 @pytest.mark.raises_strawberry_exception(
