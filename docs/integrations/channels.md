@@ -492,6 +492,16 @@ Importing `mysite.asgi` sets `DJANGO_SETTINGS_MODULE` and sets up Django, so no
 extra pytest configuration is needed. `subscribe()` works for queries and
 mutations too, which is how Bob sends the message above.
 
+<Note>
+
+The test expects the subscription from [The subscription](#the-subscription). If
+you added the `yield None` from
+[Confirming GraphQL Subscriptions](#confirming-graphql-subscriptions), the first
+result is `{"joinChatRooms": None}`. Consume it with an extra
+`await anext(subscription)` before checking the "joined" message.
+
+</Note>
+
 ### Passing connection params
 
 Connection parameters can be passed using the `connection_params` parameter of
