@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import warnings
 from dataclasses import InitVar, dataclass, field
 from typing import TYPE_CHECKING, Any, TypedDict
 
@@ -62,4 +63,71 @@ class StrawberryConfig:
             raise TypeError("`info_class` must be a subclass of strawberry.Info")
 
 
-__all__ = ["StrawberryConfig"]
+_CONFIG_DEPRECATION = (
+    "Passing `config=StrawberryConfig(...)` is deprecated and will be removed in "
+    "Strawberry 1.0. Pass the options directly to `Schema(...)` instead, e.g. "
+    "`Schema(Query, auto_camel_case=False)`. Run "
+    "`strawberry upgrade schema-config .` for an automated migration."
+)
+
+
+def normalize_schema_options(
+    config: StrawberryConfig | None,
+    *,
+    auto_camel_case: bool | None = None,
+    name_converter: NameConverter | None = None,
+    default_resolver: Callable[[Any, str], object] | None = None,
+    relay_max_results: int | None = None,
+    relay_use_legacy_global_id: bool | None = None,
+    disable_field_suggestions: bool | None = None,
+    info_class: type[Info] | None = None,
+    enable_experimental_incremental_execution: bool | None = None,
+    scalar_map: Mapping[object, ScalarDefinition] | None = None,
+    max_batch_operations: int | None = None,
+    sort_schema: bool | None = None,
+) -> StrawberryConfig:
+    options: dict[str, Any] = {
+        "auto_camel_case": auto_camel_case,
+        "name_converter": name_converter,
+        "default_resolver": default_resolver,
+        "relay_max_results": relay_max_results,
+        "relay_use_legacy_global_id": relay_use_legacy_global_id,
+        "disable_field_suggestions": disable_field_suggestions,
+        "info_class": info_class,
+        "enable_experimental_incremental_execution": (
+            enable_experimental_incremental_execution
+        ),
+        "scalar_map": scalar_map,
+        "sort_schema": sort_schema,
+    }
+    provided = {name: value for name, value in options.items() if value is not None}
+
+    if max_batch_operations is not None:
+        provided["batching_config"] = BatchingConfig(
+            max_operations=max_batch_operations
+        )
+
+    if config is not None:
+        if provided:
+            raise TypeError(
+                "Cannot pass `config` together with individual schema options "
+                f"({', '.join(sorted(provided))}). Pass the options directly to "
+                "`Schema(...)` and drop `config`."
+            )
+
+        message = _CONFIG_DEPRECATION
+        if config.batching_config is not None:
+            max_operations = config.batching_config["max_operations"]
+            message += (
+                f" `batching_config={{'max_operations': {max_operations}}}` is now "
+                f"`max_batch_operations={max_operations}`."
+            )
+
+        warnings.warn(message, DeprecationWarning, stacklevel=3)
+
+        return config
+
+    return StrawberryConfig(**provided)
+
+
+__all__ = ["StrawberryConfig", "normalize_schema_options"]

@@ -51,7 +51,7 @@ When a query names a field that does not exist, the error message suggests
 similar field names, which leaks parts of the schema even with introspection
 disabled. Set
 [`disable_field_suggestions`](../types/schema-configurations.md#disable_field_suggestions)
-in your `StrawberryConfig`.
+on your schema.
 
 ### Mask unexpected errors
 

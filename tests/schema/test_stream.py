@@ -6,7 +6,6 @@ from graphql import GraphQLError
 import strawberry
 from strawberry.extensions import MaxTokensLimiter, SchemaExtension
 from strawberry.schema._graphql_core import GraphQLIncrementalExecutionResults
-from strawberry.schema.config import StrawberryConfig
 from strawberry.types.execution import ExecutionResult, PreExecutionError
 from strawberry.types.graphql import OperationType
 from strawberry.utils.aio import aclosing
@@ -182,7 +181,7 @@ async def test_stream_expands_incremental_delivery():
 
     incremental_schema = strawberry.Schema(
         query=StreamQuery,
-        config=StrawberryConfig(enable_experimental_incremental_execution=True),
+        enable_experimental_incremental_execution=True,
     )
 
     frames = await collect(
@@ -336,7 +335,7 @@ def test_defer_with_sync_execution_returns_error():
 
     defer_schema = strawberry.Schema(
         query=DeferQuery,
-        config=StrawberryConfig(enable_experimental_incremental_execution=True),
+        enable_experimental_incremental_execution=True,
     )
 
     result = defer_schema.execute_sync("{ hero { id ... @defer { name } } }")

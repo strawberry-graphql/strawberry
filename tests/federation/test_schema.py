@@ -7,7 +7,6 @@ from graphql import build_schema
 
 import strawberry
 from strawberry.federation.types import FieldSet, LinkImport, LinkPurpose
-from strawberry.schema.config import StrawberryConfig
 from strawberry.schema.name_converter import HasGraphQLName, NameConverter
 from strawberry.schema_directive import Location
 
@@ -506,7 +505,7 @@ def test_query_fields_are_matched_with_the_name_converter():
             return CustomService(sdl="custom sdl")
 
     schema = strawberry.federation.Schema(
-        query=Query, config=StrawberryConfig(name_converter=UpperCaseNameConverter())
+        query=Query, name_converter=UpperCaseNameConverter()
     )
 
     result = schema.execute_sync("{ _SERVICE { SDL } }")

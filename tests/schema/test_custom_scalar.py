@@ -3,7 +3,6 @@ from typing import NewType
 
 import strawberry
 from strawberry.exceptions import StrawberryInputCoercionError
-from strawberry.schema.config import StrawberryConfig
 
 Base64Encoded = strawberry.scalar(
     NewType("Base64Encoded", bytes),
@@ -68,15 +67,13 @@ def test_custom_scalar_input_errors_can_be_classified():
 
     schema = strawberry.Schema(
         Query,
-        config=StrawberryConfig(
-            scalar_map={
-                CustomValue: strawberry.scalar(
-                    name="CustomValue",
-                    serialize=str,
-                    parse_value=parse_value,
-                )
-            }
-        ),
+        scalar_map={
+            CustomValue: strawberry.scalar(
+                name="CustomValue",
+                serialize=str,
+                parse_value=parse_value,
+            )
+        },
     )
 
     literal_result = schema.execute_sync('{ parse(value: "invalid") }')

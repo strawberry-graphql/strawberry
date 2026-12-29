@@ -34,7 +34,6 @@ incremental execution in your schema configuration:
 
 ```python
 import strawberry
-from strawberry.schema.config import StrawberryConfig
 
 
 @strawberry.type
@@ -43,9 +42,7 @@ class Query:
     pass
 
 
-schema = strawberry.Schema(
-    query=Query, config=StrawberryConfig(enable_experimental_incremental_execution=True)
-)
+schema = strawberry.Schema(query=Query, enable_experimental_incremental_execution=True)
 ```
 
 ## Using @defer

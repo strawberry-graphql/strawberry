@@ -12,7 +12,6 @@ from strawberry.extensions import (
     DisableValidation,
     SchemaExtension,
 )
-from strawberry.schema.config import StrawberryConfig
 from strawberry.schema.schema import StrawberryGraphQLCoreExecutionContext
 
 
@@ -506,7 +505,7 @@ async def test_defer_with_custom_execution_context_class():
     schema = strawberry.Schema(
         query=Query,
         execution_context_class=CustomExecutionContext,
-        config=StrawberryConfig(enable_experimental_incremental_execution=True),
+        enable_experimental_incremental_execution=True,
     )
 
     result = await schema.execute("{ hero { id ... @defer { name } } }")

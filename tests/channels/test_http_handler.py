@@ -2,7 +2,6 @@ import json
 
 import pytest
 
-from strawberry.schema.config import StrawberryConfig
 from tests.views.schema import Query
 
 
@@ -32,7 +31,7 @@ async def test_encode_json_override(consumer_name, return_bytes, batch, with_err
 
     schema = strawberry.Schema(
         query=Query,
-        config=StrawberryConfig(batching_config={"max_operations": 10}),
+        max_batch_operations=10,
     )
     query = '{ teapot setHeader(name: "Strawberry") }'
     if with_error:

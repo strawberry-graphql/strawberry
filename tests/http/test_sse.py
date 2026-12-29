@@ -9,7 +9,6 @@ import pytest
 import strawberry
 from strawberry.http.base import BaseView
 from strawberry.http.streaming import SSETransport
-from strawberry.schema.config import StrawberryConfig
 from strawberry.subscriptions import (
     GRAPHQL_SSE_PROTOCOL,
     GRAPHQL_TRANSPORT_WS_PROTOCOL,
@@ -676,7 +675,7 @@ async def test_sse_rejects_batching(http_client_class: type[HttpClient]):
             mutation=Mutation,
             subscription=Subscription,
             extensions=[MyExtension],
-            config=StrawberryConfig(batching_config={"max_operations": 10}),
+            max_batch_operations=10,
         ),
     )
 

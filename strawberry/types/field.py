@@ -300,7 +300,7 @@ class StrawberryField(dataclasses.Field):
         """Calls the resolver defined for the StrawberryField.
 
         If the field doesn't have a resolver defined we default
-        to using the default resolver specified in StrawberryConfig.
+        to using the default resolver configured on the schema.
         """
         if self.base_resolver:
             return self.base_resolver(*args, **kwargs)

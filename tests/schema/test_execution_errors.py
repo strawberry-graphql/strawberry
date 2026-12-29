@@ -1,7 +1,6 @@
 import pytest
 
 import strawberry
-from strawberry.schema.config import StrawberryConfig
 
 
 def test_runs_parsing():
@@ -94,9 +93,7 @@ def test_can_disable_field_suggestions():
     class Query:
         name: str
 
-    schema = strawberry.Schema(
-        query=Query, config=StrawberryConfig(disable_field_suggestions=True)
-    )
+    schema = strawberry.Schema(query=Query, disable_field_suggestions=True)
 
     query = """
         query {
@@ -116,9 +113,7 @@ def test_can_disable_field_suggestions_multiple_fields():
         name: str
         age: str
 
-    schema = strawberry.Schema(
-        query=Query, config=StrawberryConfig(disable_field_suggestions=True)
-    )
+    schema = strawberry.Schema(query=Query, disable_field_suggestions=True)
 
     query = """
         query {

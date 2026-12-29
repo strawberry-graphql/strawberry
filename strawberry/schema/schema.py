@@ -82,7 +82,7 @@ from ._graphql_core import (
     subscribe,
 )
 from .base import BaseSchema
-from .config import StrawberryConfig
+from .config import StrawberryConfig, normalize_schema_options
 from .directive_collector import SchemaDirectiveCollector
 from .exceptions import CannotGetOperationTypeError, InvalidOperationTypeError
 
@@ -100,8 +100,11 @@ if TYPE_CHECKING:
     from strawberry.types.base import StrawberryType
     from strawberry.types.enum import StrawberryEnumDefinition
     from strawberry.types.field import StrawberryField
+    from strawberry.types.info import Info
     from strawberry.types.scalar import ScalarDefinition, ScalarWrapper
     from strawberry.types.union import StrawberryUnion
+
+    from .name_converter import NameConverter
 
 
 SubscriptionResult: TypeAlias = AsyncGenerator[
@@ -324,6 +327,19 @@ class Schema(BaseSchema):
         ) = None,
         schema_directives: Iterable[object] = (),
         exception_handlers: Iterable[ExceptionHandler[Any]] = (),
+        *,
+        _config: StrawberryConfig | None = None,
+        auto_camel_case: bool | None = None,
+        name_converter: NameConverter | None = None,
+        default_resolver: Callable[[Any, str], object] | None = None,
+        relay_max_results: int | None = None,
+        relay_use_legacy_global_id: bool | None = None,
+        disable_field_suggestions: bool | None = None,
+        info_class: type[Info] | None = None,
+        enable_experimental_incremental_execution: bool | None = None,
+        scalar_map: Mapping[object, ScalarDefinition] | None = None,
+        max_batch_operations: int | None = None,
+        sort_schema: bool | None = None,
     ) -> None:
         """Default Schema to be used in a Strawberry application.
 
@@ -343,11 +359,23 @@ class Schema(BaseSchema):
             types: A list of additional types that will be included in the schema.
             extensions: A list of Strawberry extensions.
             execution_context_class: The execution context class.
-            config: The configuration for the schema.
+            config: Deprecated, pass the schema options directly instead.
             scalar_overrides: A dictionary of overrides for scalars.
             schema_directives: A list of schema directives for the schema.
             exception_handlers: A list of handlers that can convert Python
                 exceptions into explicit GraphQL union return values.
+            auto_camel_case: Whether to convert field names to camelCase.
+            name_converter: The name converter used for type and field names.
+            default_resolver: The default resolver used for fields.
+            relay_max_results: The maximum number of results for Relay connections.
+            relay_use_legacy_global_id: Whether to use the legacy GlobalID format.
+            disable_field_suggestions: Whether to hide field suggestions in errors.
+            info_class: The `Info` subclass passed to resolvers.
+            enable_experimental_incremental_execution: Whether to enable `@defer`
+                and `@stream` support.
+            scalar_map: A mapping of types to their scalar definitions.
+            max_batch_operations: The maximum number of operations per batch.
+            sort_schema: Whether to sort the schema lexicographically.
 
         Example:
         ```python
@@ -386,7 +414,26 @@ class Schema(BaseSchema):
         self.execution_context_class = (
             execution_context_class or StrawberryGraphQLCoreExecutionContext
         )
-        self.config = config or StrawberryConfig()
+        self.config = (
+            _config
+            if _config is not None
+            else normalize_schema_options(
+                config,
+                auto_camel_case=auto_camel_case,
+                name_converter=name_converter,
+                default_resolver=default_resolver,
+                relay_max_results=relay_max_results,
+                relay_use_legacy_global_id=relay_use_legacy_global_id,
+                disable_field_suggestions=disable_field_suggestions,
+                info_class=info_class,
+                enable_experimental_incremental_execution=(
+                    enable_experimental_incremental_execution
+                ),
+                scalar_map=scalar_map,
+                max_batch_operations=max_batch_operations,
+                sort_schema=sort_schema,
+            )
+        )
         self.exception_handlers = tuple(exception_handlers)
 
         self.schema_converter = GraphQLCoreConverter(

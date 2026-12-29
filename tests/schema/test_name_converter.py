@@ -4,7 +4,6 @@ from typing import Annotated, Generic, TypeVar
 
 import strawberry
 from strawberry.directive import StrawberryDirective
-from strawberry.schema.config import StrawberryConfig
 from strawberry.schema.name_converter import NameConverter
 from strawberry.schema_directive import Location, StrawberrySchemaDirective
 from strawberry.types.arguments import StrawberryArgument
@@ -137,7 +136,7 @@ class Query:
 schema = strawberry.Schema(
     query=Query,
     types=[MyScalar, Node],
-    config=StrawberryConfig(name_converter=AppendsNameConverter("X")),
+    name_converter=AppendsNameConverter("X"),
 )
 
 
@@ -244,7 +243,7 @@ def test_interface_resolves_its_implementation_by_its_converted_name():
     schema = strawberry.Schema(
         query=Query,
         types=[Dog],
-        config=StrawberryConfig(name_converter=AppendsNameConverter("X")),
+        name_converter=AppendsNameConverter("X"),
     )
 
     result = schema.execute_sync(

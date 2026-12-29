@@ -191,7 +191,7 @@ def scalar(  # noqa: D417
     This function can be used in three ways:
 
     1. With a `name` but no `cls`: Returns a `ScalarDefinition` for use in
-       `StrawberryConfig.scalar_map`. This is the recommended approach as it
+       the `scalar_map` option of `Schema`. This is the recommended approach as it
        provides proper type checking support.
 
     2. As a decorator (no `cls`): Returns a decorator function. When the `cls`
@@ -200,7 +200,7 @@ def scalar(  # noqa: D417
 
     3. With a `cls` argument (deprecated): Wraps the class/type directly.
        This approach is deprecated because it causes type checker issues.
-       Use `scalar_map` in `StrawberryConfig` instead.
+       Use the `scalar_map` option of `Schema` instead.
 
     Args:
         cls: The class or type to annotate (deprecated, use scalar_map instead).
@@ -223,23 +223,20 @@ def scalar(  # noqa: D417
     ```python
     from typing import NewType
     import strawberry
-    from strawberry.schema.config import StrawberryConfig
 
     # Define the type
     Base64 = NewType("Base64", bytes)
 
-    # Configure the scalar in schema config
+    # Configure the scalar on the schema
     schema = strawberry.Schema(
         query=Query,
-        config=StrawberryConfig(
-            scalar_map={
-                Base64: strawberry.scalar(
-                    name="Base64",
-                    serialize=lambda v: base64.b64encode(v).decode(),
-                    parse_value=lambda v: base64.b64decode(v),
-                )
-            }
-        ),
+        scalar_map={
+            Base64: strawberry.scalar(
+                name="Base64",
+                serialize=lambda v: base64.b64encode(v).decode(),
+                parse_value=lambda v: base64.b64decode(v),
+            )
+        },
     )
     ```
 
@@ -286,7 +283,7 @@ def scalar(  # noqa: D417
 
         warnings.warn(
             "Passing a class to strawberry.scalar() is deprecated. "
-            "Use StrawberryConfig.scalar_map instead for better type checking support. "
+            "Use the scalar_map option of Schema instead for better type checking support. "
             "See: https://strawberry.rocks/docs/types/scalars",
             DeprecationWarning,
             stacklevel=3,
