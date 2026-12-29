@@ -351,7 +351,7 @@ from strawberry.scalars import JSON
 ## Overriding built-in scalars
 
 To override the behaviour of the built-in scalars, you can pass a `scalar_map`
-in your schema config.
+to your schema.
 
 Here is a full example of replacing the built-in `DateTime` scalar with one that
 serializes all datetimes as Unix timestamps:

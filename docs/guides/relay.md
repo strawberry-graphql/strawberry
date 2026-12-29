@@ -212,8 +212,8 @@ It can be defined in the `Query` objects in 4 ways:
 ### Max results for connections
 
 The implementation of `relay.ListConnection` will limit the number of results to
-the `relay_max_results` configuration in the
-[schema's config](../types/schema-configurations.md) (which defaults to `100`).
+the `relay_max_results` option of the
+[schema](../types/schema-configurations.md) (which defaults to `100`).
 
 That can also be configured on a per-field basis by passing `max_results` to the
 `@connection` decorator. For example:
