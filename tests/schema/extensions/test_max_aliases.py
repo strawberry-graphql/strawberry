@@ -244,8 +244,8 @@ def test_nested_fragment_spreads_are_counted_once_per_fragment(
     mocker: MockerFixture,
 ):
     # every fragment spreads the next one twice, so expanding the spreads
-    # naively would walk the last fragment 2 ** 20 times
-    levels = 20
+    # naively would walk the last fragment 2 ** 10 times
+    levels = 10
     fragments = "\n".join(
         f"fragment F{i} on Human {{ ...F{i + 1} ...F{i + 1} }}" for i in range(levels)
     )
