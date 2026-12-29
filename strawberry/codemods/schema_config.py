@@ -80,6 +80,9 @@ class ConvertSchemaConfigToOptions(VisitorBasedCodemodCommand):
         RemoveImportsVisitor.remove_unused_import(
             self.context, "strawberry.schema.config", "StrawberryConfig"
         )
+        RemoveImportsVisitor.remove_unused_import(
+            self.context, "strawberry.schema.config", "BatchingConfig"
+        )
 
         args_before = list(updated_node.args[:config_index])
         args_after = list(updated_node.args[config_index + 1 :])

@@ -155,7 +155,6 @@ class TestConvertSchemaConfigToOptions(CodemodTest):
 
         after = """
             import strawberry
-            from strawberry.schema.config import BatchingConfig
 
             schema = strawberry.Schema(query=Query, max_batch_operations=5)
         """
@@ -177,6 +176,25 @@ class TestConvertSchemaConfigToOptions(CodemodTest):
 
             other = StrawberryConfig(auto_camel_case=False)
             schema = strawberry.Schema(query=Query, auto_camel_case=False)
+        """
+
+        self.assertCodemod(before, after)
+
+    def test_keeps_batching_config_import_when_still_used(self) -> None:
+        before = """
+            import strawberry
+            from strawberry.schema.config import BatchingConfig, StrawberryConfig
+
+            batching: BatchingConfig = {"max_operations": 5}
+            schema = strawberry.Schema(query=Query, config=StrawberryConfig(batching_config=BatchingConfig(max_operations=5)))
+        """
+
+        after = """
+            import strawberry
+            from strawberry.schema.config import BatchingConfig
+
+            batching: BatchingConfig = {"max_operations": 5}
+            schema = strawberry.Schema(query=Query, max_batch_operations=5)
         """
 
         self.assertCodemod(before, after)
