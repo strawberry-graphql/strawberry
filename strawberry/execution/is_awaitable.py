@@ -43,7 +43,8 @@ def optimized_is_awaitable(value: Any) -> bool:
 
     Performance characteristics:
     - Fast path for primitives: O(1) type lookup
-    - Checks other types directly, preserving graphql-core's check order
+    - Coroutines and generators: exact type checks
+    - Other types: a single attribute lookup, like in graphql-core 3.3.3
 
     Args:
         value: The value to check
@@ -55,13 +56,12 @@ def optimized_is_awaitable(value: Any) -> bool:
     if type(value) in _NON_AWAITABLE_TYPES:
         return False
 
-    # Keep graphql-core's order: isinstance can access a custom __class__, and
-    # hasattr can invoke a descriptor. Reordering changes their side effects.
-    return (
-        isinstance(value, CoroutineType)
-        or (
-            isinstance(value, GeneratorType)
-            and bool(value.gi_code.co_flags & CO_ITERABLE_COROUTINE)
-        )
-        or hasattr(value, "__await__")
-    )
+    # Fast path for native coroutines
+    if type(value) is CoroutineType:
+        return True
+
+    # Generator-based coroutines are awaitable, but have no __await__ attribute
+    if type(value) is GeneratorType:
+        return bool(value.gi_code.co_flags & CO_ITERABLE_COROUTINE)
+
+    return hasattr(value, "__await__")
