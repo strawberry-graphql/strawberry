@@ -675,3 +675,44 @@ def test_reports_unresolved_directive_argument_types():
         ),
     ):
         strawberry.Schema(query=Query)
+
+
+def test_schema_directive_argument_default_factory_is_printed_and_introspected():
+    @strawberry.schema_directive(locations=[Location.OBJECT])
+    class Tag:
+        tags: list[str] = strawberry.field(default_factory=lambda: ["red"])
+
+    @strawberry.type(directives=[Tag()])
+    class User:
+        name: str
+
+    @strawberry.type
+    class Query:
+        @strawberry.field
+        def user(self) -> User:
+            return User(name="Patrick")
+
+    schema = strawberry.Schema(query=Query)
+    assert 'directive @tag(tags: [String!]! = ["red"]) on OBJECT' in str(schema)
+    result = schema.execute_sync(
+        """
+        {
+          __schema {
+            directives {
+              name
+              args {
+                name
+                defaultValue
+              }
+            }
+          }
+        }
+        """
+    )
+    assert result.errors is None
+    tag = next(
+        directive
+        for directive in result.data["__schema"]["directives"]
+        if directive["name"] == "tag"
+    )
+    assert tag["args"] == [{"name": "tags", "defaultValue": '["red"]'}]
