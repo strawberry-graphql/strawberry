@@ -501,7 +501,7 @@ class GraphQLCoreConverter:
                 self.config.name_converter.from_enum_value(
                     enum, item
                 ): self.from_enum_value(item)
-                for item in enum.values
+                for item in enum.get_values(self.config.enum_graphql_name_from)
             },
             description=enum.description,
             extensions={

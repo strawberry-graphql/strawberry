@@ -6,6 +6,7 @@ import pytest
 
 import strawberry
 from strawberry.exceptions import ObjectIsNotAnEnumError
+from strawberry.schema.config import StrawberryConfig
 from strawberry.types.base import get_object_definition
 from strawberry.types.enum import StrawberryEnumDefinition
 
@@ -238,6 +239,99 @@ def test_invalid_enum_value() -> None:
 
     with pytest.raises(TypeError, match=r"Expected name to be a string."):
         strawberry.Schema(Query)
+
+
+def test_use_enum_values_from_config():
+    @strawberry.enum
+    class Flavour(Enum):
+        VANILLA = "vanilla"
+        MINT = strawberry.enum_value("mint", deprecation_reason="Sold out")
+        COOKIE = strawberry.enum_value("cookie", name="cookieDough")
+
+    @strawberry.enum(graphql_name_from="key")
+    class Size(IntEnum):
+        SMALL = 1
+
+    class Topping(Enum):
+        NUTS = "nuts"
+
+    @strawberry.input
+    class Order:
+        flavour: Flavour = Flavour.MINT
+        toppings: list[Topping]
+
+    @strawberry.type
+    class Query:
+        @strawberry.field
+        def flavours(self, order: Order, size: Size = Size.SMALL) -> list[Flavour]:
+            assert order.toppings == [Topping.NUTS]
+            assert size is Size.SMALL
+            return [order.flavour, Flavour.VANILLA, Flavour.COOKIE]
+
+    schema = strawberry.Schema(
+        Query, config=StrawberryConfig(enum_graphql_name_from="value")
+    )
+
+    assert (
+        str(schema)
+        == textwrap.dedent(
+            """
+        enum Flavour {
+          vanilla
+          mint @deprecated(reason: "Sold out")
+          cookieDough
+        }
+
+        input Order {
+          flavour: Flavour! = mint
+          toppings: [Topping!]!
+        }
+
+        type Query {
+          flavours(order: Order!, size: Size! = SMALL): [Flavour!]!
+        }
+
+        enum Size {
+          SMALL
+        }
+
+        enum Topping {
+          nuts
+        }
+        """
+        ).strip()
+    )
+
+    res = schema.execute_sync("{ flavours(order: { toppings: [nuts] }) }")
+    assert not res.errors
+    assert res.data == {"flavours": ["mint", "vanilla", "cookieDough"]}
+
+    res = schema.execute_sync(
+        "query ($order: Order!) { flavours(order: $order) }",
+        variable_values={"order": {"flavour": "vanilla", "toppings": ["nuts"]}},
+    )
+    assert not res.errors
+    assert res.data == {"flavours": ["vanilla", "vanilla", "cookieDough"]}
+
+
+def test_enum_shared_between_schemas_with_different_configs():
+    @strawberry.enum
+    class Flavour(Enum):
+        VANILLA = "vanilla"
+
+    @strawberry.type
+    class Query:
+        flavour: Flavour = Flavour.VANILLA
+
+    by_value = strawberry.Schema(
+        Query, config=StrawberryConfig(enum_graphql_name_from="value")
+    )
+    by_key = strawberry.Schema(Query)
+
+    for schema, name in ((by_value, "vanilla"), (by_key, "VANILLA")):
+        res = schema.execute_sync("{ flavour }", root_value=Query())
+        assert not res.errors
+        assert res.data == {"flavour": name}
 
 
 def test_annotated_enum_with_description():

@@ -11,6 +11,8 @@ from strawberry.types.base import (
     has_strawberry_definition,
 )
 
+GraphqlEnumNameFrom = Literal["key", "value"]
+
 
 @dataclasses.dataclass
 class EnumValue:
@@ -19,6 +21,9 @@ class EnumValue:
     deprecation_reason: str | None = None
     directives: Iterable[object] = ()
     description: str | None = None
+    # Whether the name comes from neither `strawberry.enum_value(name=...)` nor
+    # `strawberry.enum(graphql_name_from=...)`, so that the schema can choose it.
+    has_default_name: bool = False
 
     def __post_init__(self) -> None:
         # Directives are read by several consumers (schema construction,
@@ -41,6 +46,26 @@ class StrawberryEnumDefinition(StrawberryType):
     def __hash__(self) -> int:
         # TODO: Is this enough for unique-ness?
         return hash(self.name)
+
+    def get_values(self, default_name_from: GraphqlEnumNameFrom) -> list[EnumValue]:
+        """Return the enum values with the names to use in a schema.
+
+        Enums can be shared between schemas with different configurations, so this
+        returns copies instead of changing the values of this definition.
+
+        Args:
+            default_name_from: Whether values without an explicit name should be
+                named after the names (key) or the values of the Python enum.
+        """
+        if default_name_from == "key":
+            return self.values
+
+        return [
+            dataclasses.replace(value, name=value.value)
+            if value.has_default_name
+            else value
+            for value in self.values
+        ]
 
     def copy_with(
         self, type_var_map: Mapping[str, StrawberryType | type]
@@ -112,7 +137,6 @@ def enum_value(
 
 
 EnumType = TypeVar("EnumType", bound=EnumMeta)
-GraphqlEnumNameFrom = Literal["key", "value"]
 
 
 @dataclasses.dataclass(frozen=True)
@@ -120,7 +144,7 @@ class EnumAnnotation:
     name: str | None = None
     description: str | None = None
     directives: Iterable[object] = ()
-    graphql_name_from: GraphqlEnumNameFrom = "key"
+    graphql_name_from: GraphqlEnumNameFrom | None = None
     print_definition: bool = True
 
     def __call__(self, cls: EnumType) -> EnumType:
@@ -139,7 +163,7 @@ def _process_enum(
     name: str | None = None,
     description: str | None = None,
     directives: Iterable[object] = (),
-    graphql_name_from: GraphqlEnumNameFrom = "key",
+    graphql_name_from: GraphqlEnumNameFrom | None = None,
     *,
     print_definition: bool = True,
 ) -> EnumType:
@@ -173,8 +197,10 @@ def _process_enum(
             graphql_name = item_value.graphql_name
             item_value = item_value.value
 
+        has_default_name = not graphql_name and graphql_name_from is None
+
         if not graphql_name:
-            if graphql_name_from == "key":
+            if graphql_name_from is None or graphql_name_from == "key":
                 graphql_name = item_name
             elif graphql_name_from == "value":
                 graphql_name = item_value
@@ -187,6 +213,7 @@ def _process_enum(
             deprecation_reason=deprecation_reason,
             directives=item_directives,
             description=enum_value_description,
+            has_default_name=has_default_name,
         )
         values.append(value)
 
@@ -209,7 +236,7 @@ def enum(
     name: str | None = None,
     description: str | None = None,
     directives: Iterable[object] = (),
-    graphql_name_from: GraphqlEnumNameFrom = "key",
+    graphql_name_from: GraphqlEnumNameFrom | None = None,
     print_definition: bool = True,
 ) -> EnumType: ...
 
@@ -221,7 +248,7 @@ def enum(
     name: str | None = None,
     description: str | None = None,
     directives: Iterable[object] = (),
-    graphql_name_from: GraphqlEnumNameFrom = "key",
+    graphql_name_from: GraphqlEnumNameFrom | None = None,
     print_definition: bool = True,
 ) -> Callable[[EnumType], EnumType]: ...
 
@@ -232,14 +259,16 @@ def enum(  # noqa: D417
     name: str | None = None,
     description: str | None = None,
     directives: Iterable[object] = (),
-    graphql_name_from: GraphqlEnumNameFrom = "key",
+    graphql_name_from: GraphqlEnumNameFrom | None = None,
     print_definition: bool = True,
 ) -> EnumType | Callable[[EnumType], EnumType]:
     """Annotates an Enum class a GraphQL enum.
 
     GraphQL enums only have names, while Python enums have names and values,
     Strawberry will by default use the names of the Python enum as the names of the
-    GraphQL enum values. You can use the values instead by using mode="value".
+    GraphQL enum values. You can use the values instead by using
+    `graphql_name_from="value"`, or by setting `enum_graphql_name_from="value"` in
+    `StrawberryConfig` to do it for all the enums in a schema.
 
     Args:
         cls: The Enum class to be annotated.
@@ -247,6 +276,7 @@ def enum(  # noqa: D417
         description: The description of the GraphQL enum.
         directives: The directives to attach to the GraphQL enum.
         graphql_name_from: Whether to use the names (key) or values of the Python enums in GraphQL.
+            Defaults to the `enum_graphql_name_from` setting of the schema.
 
     Returns:
         The decorated Enum class.

@@ -268,7 +268,18 @@ _TYPE_TO_GRAPHQL_TYPE = {
 }
 
 
-def _py_to_graphql_value(obj: Any) -> GraphQLArgumentValue:
+def _get_enum_value_name(obj: Enum, types: list[GraphQLType]) -> str:
+    """Return the name an enum member has in the collected types."""
+    for type_ in types:
+        if isinstance(type_, GraphQLEnum) and type_.python_type is type(obj):
+            members: list[Enum] = list(type_.python_type)
+            names = zip(members, type_.values, strict=True)
+            return next((name for member, name in names if member is obj), obj.name)
+
+    return obj.name
+
+
+def _py_to_graphql_value(obj: Any, types: list[GraphQLType]) -> GraphQLArgumentValue:
     """Convert a python object to a GraphQLArgumentValue."""
     if obj is None or obj is UNSET:
         return GraphQLNullValue(value=obj)
@@ -277,11 +288,14 @@ def _py_to_graphql_value(obj: Any) -> GraphQLArgumentValue:
     if obj_type in _TYPE_TO_GRAPHQL_TYPE:
         return _TYPE_TO_GRAPHQL_TYPE[obj_type](obj)
     if issubclass(obj_type, Enum):
-        return GraphQLEnumValue(obj.name, enum_type=obj_type.__name__)
+        name = _get_enum_value_name(obj, types)
+        return GraphQLEnumValue(name, enum_type=obj_type.__name__)
     if issubclass(obj_type, Sequence):
-        return GraphQLListValue([_py_to_graphql_value(v) for v in obj])
+        return GraphQLListValue([_py_to_graphql_value(v, types) for v in obj])
     if issubclass(obj_type, Mapping):
-        return GraphQLObjectValue({k: _py_to_graphql_value(v) for k, v in obj.items()})
+        return GraphQLObjectValue(
+            {k: _py_to_graphql_value(v, types) for k, v in obj.items()}
+        )
     raise ValueError(f"Cannot convert {obj!r} into a GraphQLArgumentValue")
 
 
@@ -652,11 +666,17 @@ class QueryCodegen:
                 [],
             )
 
-            for field in strawberry_type.fields:
-                field_type = self._collect_type_from_strawberry_type(field.type)
+            # The defaults need the names of the enums, so collect the types first.
+            field_types = [
+                self._collect_type_from_strawberry_type(field.type)
+                for field in strawberry_type.fields
+            ]
+            for field, field_type in zip(
+                strawberry_type.fields, field_types, strict=True
+            ):
                 default = None
                 if field.default is not MISSING:
-                    default = _py_to_graphql_value(field.default)
+                    default = _py_to_graphql_value(field.default, self.types)
                 type_.fields.append(
                     GraphQLField(
                         _get_field_name(field), None, field_type, default_value=default
@@ -985,9 +1005,13 @@ class QueryCodegen:
         return graphql_scalar
 
     def _collect_enum(self, enum: StrawberryEnumDefinition) -> GraphQLEnum:
+        config = self.schema.config
         graphql_enum = GraphQLEnum(
             enum.name,
-            [value.name for value in enum.values],
+            [
+                config.name_converter.from_enum_value(enum, value)
+                for value in enum.get_values(config.enum_graphql_name_from)
+            ],
             python_type=enum.wrapped_cls,
         )
         self._collect_type(graphql_enum)

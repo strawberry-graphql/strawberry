@@ -10,6 +10,7 @@ from .name_converter import NameConverter
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping
 
+    from strawberry.types.enum import GraphqlEnumNameFrom
     from strawberry.types.scalar import ScalarDefinition
 
 
@@ -36,6 +37,9 @@ class StrawberryConfig:
         batching_config: Configuration for operation batching.
         sort_schema: Sort the GraphQL schema lexicographically, affecting
             both introspection and exported schemas.
+        enum_graphql_name_from: Whether to name enum values after the names ("key")
+            or the values ("value") of the Python enums. Names set on an enum with
+            `graphql_name_from` or on one of its values take precedence.
     """
 
     auto_camel_case: InitVar[bool] = None  # pyright: reportGeneralTypeIssues=false
@@ -50,6 +54,7 @@ class StrawberryConfig:
     scalar_map: Mapping[object, ScalarDefinition] = field(default_factory=dict)
     batching_config: BatchingConfig | None = None
     sort_schema: bool = False
+    enum_graphql_name_from: GraphqlEnumNameFrom = "key"
 
     def __post_init__(
         self,
@@ -60,6 +65,9 @@ class StrawberryConfig:
 
         if not issubclass(self.info_class, Info):
             raise TypeError("`info_class` must be a subclass of strawberry.Info")
+
+        if self.enum_graphql_name_from not in {"key", "value"}:
+            raise ValueError("`enum_graphql_name_from` must be 'key' or 'value'")
 
 
 __all__ = ["StrawberryConfig"]

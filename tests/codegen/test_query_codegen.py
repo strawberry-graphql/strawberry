@@ -4,12 +4,15 @@
 # - 4. test mutations (raise?)
 # - 5. test subscriptions (raise)
 
+from enum import Enum, IntEnum, StrEnum
 from pathlib import Path
+from typing import Any
 
 import pytest
 from graphql import GraphQLError
 from pytest_snapshot.plugin import Snapshot
 
+import strawberry
 from strawberry.codegen import QueryCodegen, QueryCodegenPlugin
 from strawberry.codegen.exceptions import (
     InvalidOperationError,
@@ -19,6 +22,14 @@ from strawberry.codegen.exceptions import (
 )
 from strawberry.codegen.plugins.python import PythonPlugin
 from strawberry.codegen.plugins.typescript import TypeScriptPlugin
+from strawberry.codegen.query_codegen import _py_to_graphql_value
+from strawberry.codegen.types import (
+    GraphQLEnum,
+    GraphQLEnumValue,
+    GraphQLObjectValue,
+)
+from strawberry.schema.config import StrawberryConfig
+from strawberry.schema.name_converter import NameConverter
 
 HERE = Path(__file__).parent
 QUERIES = list(HERE.glob("queries/*.graphql"))
@@ -136,6 +147,197 @@ def test_fails_with_unknown_fragment(schema, tmp_path):
 
     with pytest.raises(InvalidOperationError, match="Unknown fragment 'Missing'"):
         generator.run(data)
+
+
+def test_enum_names_from_values(tmp_path):
+    @strawberry.enum
+    class Flavour(Enum):
+        VANILLA = "vanilla"
+
+    @strawberry.type
+    class Query:
+        flavour: Flavour
+
+    schema = strawberry.Schema(
+        Query, config=StrawberryConfig(enum_graphql_name_from="value")
+    )
+    generator = QueryCodegen(schema, plugins=[TypeScriptPlugin(tmp_path)])
+
+    code = generator.run("query Flavours { flavour }").to_string()
+
+    assert 'vanilla = "vanilla"' in code
+    assert "VANILLA" not in code
+
+
+def test_enum_defaults_use_the_names_of_the_schema(tmp_path):
+    @strawberry.enum
+    class Flavour(Enum):
+        VANILLA = "vanilla"
+
+    @strawberry.enum(graphql_name_from="key")
+    class Size(Enum):
+        BIG = "big"
+
+    @strawberry.enum
+    class Topping(Enum):
+        NUTS = strawberry.enum_value("nuts", name="hazelnuts")
+
+    @strawberry.input
+    class Order:
+        flavour: Flavour = Flavour.VANILLA
+        extra_flavours: list[Flavour] = (Flavour.VANILLA,)  # type: ignore
+        size: Size = Size.BIG
+        topping: Topping = Topping.NUTS
+
+    @strawberry.type
+    class Query:
+        @strawberry.field
+        def price(self, order: Order) -> int:
+            return 1
+
+    schema = strawberry.Schema(
+        Query, config=StrawberryConfig(enum_graphql_name_from="value")
+    )
+    generator = QueryCodegen(schema, plugins=[PythonPlugin(tmp_path)])
+
+    code = generator.run("query Price($order: Order!) { price(order: $order) }")
+    module: dict[str, Any] = {}
+    exec(code.to_string(), module)  # noqa: S102
+
+    order = module["Order"]
+    assert order.flavour is module["Flavour"].vanilla
+    assert order.extra_flavours == [module["Flavour"].vanilla]
+    assert order.size is module["Size"].BIG
+    assert order.topping is module["Topping"].hazelnuts
+
+
+def test_enum_in_a_mapping_uses_the_collected_name():
+    class Flavour(Enum):
+        VANILLA = "vanilla"
+
+    types = [GraphQLEnum("Flavour", ["vanilla"], Flavour)]
+
+    assert _py_to_graphql_value({"flavour": Flavour.VANILLA}, types) == (
+        GraphQLObjectValue({"flavour": GraphQLEnumValue("vanilla", "Flavour")})
+    )
+
+
+def test_enum_default_is_found_by_identity(tmp_path):
+    @strawberry.enum
+    class Limit(Enum):
+        SOME = 1.0
+        NONE = float("nan")
+
+        def __eq__(self, other):
+            return isinstance(other, Limit)
+
+        __hash__ = Enum.__hash__
+
+    @strawberry.input
+    class Order:
+        limit: Limit = Limit.NONE
+
+    @strawberry.type
+    class Query:
+        @strawberry.field
+        def price(self, order: Order) -> int:
+            return 1
+
+    generator = QueryCodegen(strawberry.Schema(Query), plugins=[PythonPlugin(tmp_path)])
+
+    code = generator.run("query Price($order: Order!) { price(order: $order) }")
+
+    assert "limit: Limit = Limit.NONE" in code.to_string()
+
+
+class LowerCaseEnums(NameConverter):
+    def from_enum_value(self, enum, enum_value):
+        return super().from_enum_value(enum, enum_value).lower()
+
+
+def test_enum_default_of_an_int_field(tmp_path):
+    @strawberry.enum
+    class Level(IntEnum):
+        LOW = 1
+
+    @strawberry.input
+    class Order:
+        level: int = Level.LOW
+
+    @strawberry.type
+    class Query:
+        @strawberry.field
+        def price(self, order: Order) -> int:
+            return 1
+
+    schema = strawberry.Schema(
+        Query,
+        config=StrawberryConfig(
+            enum_graphql_name_from="value", name_converter=LowerCaseEnums()
+        ),
+    )
+    generator = QueryCodegen(schema, plugins=[TypeScriptPlugin(tmp_path)])
+
+    code = generator.run("query Price($order: Order!) { price(order: $order) }")
+
+    assert "level: number" in code.to_string()
+    assert "Level" not in schema.schema_converter.type_map
+
+
+def test_enum_default_of_a_str_field_before_the_enum(tmp_path):
+    @strawberry.enum
+    class Flavour(StrEnum):
+        VANILLA = "vanilla"
+
+    @strawberry.input
+    class Order:
+        label: str = Flavour.VANILLA
+        flavour: Flavour = Flavour.VANILLA
+
+    @strawberry.type
+    class Query:
+        @strawberry.field
+        def price(self, order: Order) -> int:
+            return 1
+
+    schema = strawberry.Schema(
+        Query, config=StrawberryConfig(enum_graphql_name_from="value")
+    )
+    generator = QueryCodegen(schema, plugins=[PythonPlugin(tmp_path)])
+
+    code = generator.run("query Price($order: Order!) { price(order: $order) }")
+    module: dict[str, Any] = {}
+    exec(code.to_string(), module)  # noqa: S102
+
+    order = module["Order"]
+    assert order.label is module["Flavour"].vanilla
+    assert order.flavour is module["Flavour"].vanilla
+
+
+def test_enum_names_use_the_name_converter(tmp_path):
+    @strawberry.enum
+    class Flavour(Enum):
+        VANILLA = 1
+
+    @strawberry.input
+    class Order:
+        flavour: Flavour = Flavour.VANILLA
+
+    @strawberry.type
+    class Query:
+        @strawberry.field
+        def price(self, order: Order) -> int:
+            return 1
+
+    schema = strawberry.Schema(
+        Query, config=StrawberryConfig(name_converter=LowerCaseEnums())
+    )
+    generator = QueryCodegen(schema, plugins=[PythonPlugin(tmp_path)])
+
+    code = generator.run("query Price($order: Order!) { price(order: $order) }")
+
+    assert 'vanilla = "vanilla"' in code.to_string()
+    assert "flavour: Flavour = Flavour.vanilla" in code.to_string()
 
 
 def test_invalid_operation_error_without_location():

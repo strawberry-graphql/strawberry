@@ -137,7 +137,10 @@ Here is result of executed query:
 GraphQL types are not a map of name: value, like in python enums. Strawberry
 defaults to using the name of the members of the enum to create the GraphQL
 type. You can use their values instead with
-`@strawberry.enum(graphql_name_from="value")`
+`@strawberry.enum(graphql_name_from="value")`, or for all the enums in a schema
+with the
+[`enum_graphql_name_from`](./schema-configurations.md#enum_graphql_name_from)
+configuration.
 
 </Note>
 
