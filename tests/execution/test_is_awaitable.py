@@ -94,7 +94,7 @@ async def test_future_and_task() -> None:
 @pytest.mark.parametrize("attribute", ["__class__", "__await__"])
 @pytest.mark.parametrize("error", [None, AttributeError, RuntimeError])
 @pytest.mark.parametrize("spoof", [None, types.CoroutineType, types.GeneratorType])
-def test_attribute_order_and_exceptions(attribute: str, error: Any, spoof: Any) -> None:
+def test_unusual_attribute_access(attribute: str, error: Any, spoof: Any) -> None:
     class Unusual:
         def __getattribute__(self, name: str) -> Any:
             events.append(name)
@@ -103,19 +103,21 @@ def test_attribute_order_and_exceptions(attribute: str, error: Any, spoof: Any) 
             if name == "__class__" and spoof:
                 return spoof
             if name == "__await__":
-                return None  # graphql-core checks presence, not callability
+                return None  # only the presence is checked, not callability
             return object.__getattribute__(self, name)
 
-    def observe(detector: Any) -> tuple[Any, list[str]]:
-        events.clear()
-        try:
-            result = detector(Unusual())
-        except (AttributeError, RuntimeError) as exc:
-            result = (type(exc), str(exc))
-        return result, events.copy()
-
     events: list[str] = []
-    assert observe(optimized_is_awaitable) == observe(is_awaitable)
+    value = Unusual()
+
+    # This is not compared with graphql-core's is_awaitable, because versions before
+    # 3.3.3 also look at __class__ and give other results for unusual objects.
+    if attribute == "__await__" and error is RuntimeError:
+        with pytest.raises(RuntimeError, match="descriptor failed"):
+            optimized_is_awaitable(value)
+    else:
+        missing = attribute == "__await__" and error is AttributeError
+        assert optimized_is_awaitable(value) is not missing
+    assert events == ["__await__"]
 
 
 @pytest.mark.parametrize("error", [None, AttributeError, RuntimeError])

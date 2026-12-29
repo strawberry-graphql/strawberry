@@ -3,6 +3,7 @@ from textwrap import dedent
 from typing import Annotated
 
 import pytest
+from graphql import EnumValueNode, GraphQLEnumType, GraphQLError
 
 import strawberry
 from strawberry.types.lazy_type import lazy
@@ -516,3 +517,29 @@ def test_can_use_enum_with_custom_name_as_input():
     assert not result.errors
     assert result.data
     assert result.data["getFlavour"] == "CHOCOLATE_COOKIE"
+
+
+def test_enum_coercion_passes_on_hide_suggestions():
+    @strawberry.enum
+    class Color(Enum):
+        RED = "red"
+
+    @strawberry.type
+    class Query:
+        @strawberry.field
+        def color(self, color: Color) -> Color:
+            return color
+
+    enum_type = strawberry.Schema(query=Query)._schema.type_map["Color"]
+    assert isinstance(enum_type, GraphQLEnumType)
+
+    for coerce, value in (
+        (enum_type.coerce_input_value, "REDD"),
+        (enum_type.coerce_input_literal, EnumValueNode(value="REDD")),
+    ):
+        with pytest.raises(GraphQLError, match="Did you mean"):
+            coerce(value)
+        for args, kwargs in (((True,), {}), ((), {"hide_suggestions": True})):
+            with pytest.raises(GraphQLError) as exc_info:
+                coerce(value, *args, **kwargs)
+            assert "Did you mean" not in str(exc_info.value)

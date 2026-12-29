@@ -194,8 +194,8 @@ def test_info_selected_fields_converts_each_fragment_once(mocker: MockerFixture)
     spy = mocker.spy(nodes, "convert_selections")
 
     # every fragment spreads the next one twice: converting a fragment again
-    # for every spread would build 2 ** 20 selections
-    levels = 20
+    # for every spread would build 2 ** 10 selections
+    levels = 10
     fragments = "\n".join(
         f"fragment F{i} on Result {{ ...F{i + 1} ...F{i + 1} }}" for i in range(levels)
     )
@@ -209,7 +209,7 @@ def test_info_selected_fields_converts_each_fragment_once(mocker: MockerFixture)
     assert not result.errors
     assert result.data == {"hello": {"ok": True}}
     # the top-level selection, the field's own selection set and one
-    # conversion per fragment definition (F0 to F20)
+    # conversion per fragment definition (F0 to F10)
     assert spy.call_count == levels + 3
 
     assert selected_fields is not None

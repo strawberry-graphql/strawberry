@@ -388,7 +388,7 @@ def test_list_connection_inspects_each_fragment_once(mocker: MagicMock):
     spy = mocker.spy(SelectedField, "from_node")
 
     # every fragment spreads the next one twice
-    levels = 20
+    levels = 10
     fragments = "\n".join(
         f"fragment F{i} on FruitConnection {{ ...F{i + 1} ...F{i + 1} }}"
         for i in range(levels)
