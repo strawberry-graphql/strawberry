@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import asyncio
+import inspect
+import sys
 from datetime import timedelta
 from json.decoder import JSONDecodeError
 from typing import (
@@ -83,8 +85,9 @@ class GraphQLView(
     ]
 ):
     # Mark the view as coroutine so that AIOHTTP does not confuse it with a deprecated
-    # bare handler function.
-    _is_coroutine = asyncio.coroutines._is_coroutine  # type: ignore[attr-defined]
+    # bare handler function. Python 3.12+ uses `inspect.markcoroutinefunction` below.
+    if sys.version_info < (3, 12):
+        _is_coroutine = asyncio.coroutines._is_coroutine  # type: ignore[attr-defined]
 
     allow_queries_via_get = True
     request_adapter_class = AiohttpHTTPRequestAdapter
@@ -198,6 +201,10 @@ class GraphQLView(
         await response.write_eof()
 
         return response
+
+
+if sys.version_info >= (3, 12):
+    inspect.markcoroutinefunction(GraphQLView)
 
 
 __all__ = ["GraphQLView"]

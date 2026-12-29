@@ -1,5 +1,6 @@
 import contextlib
 import json
+import warnings
 from typing import Any
 from unittest.mock import patch
 
@@ -408,6 +409,22 @@ async def test_extension_no_yield(default_query_types_and_query):
     assert result.errors is None
 
     SyncExt.assert_expected()
+
+
+async def test_async_hook_without_yield_does_not_warn(default_query_types_and_query):
+    class AsyncExt(SchemaExtension):
+        async def on_parse(self):
+            pass
+
+    schema = strawberry.Schema(
+        query=default_query_types_and_query.query_type, extensions=[AsyncExt]
+    )
+
+    with warnings.catch_warnings():
+        warnings.filterwarnings("error", category=DeprecationWarning)
+        result = await schema.execute(default_query_types_and_query.query)
+
+    assert result.errors is None
 
 
 def test_warning_about_async_get_results_hooks_in_sync_context():
