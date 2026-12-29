@@ -327,11 +327,11 @@ class CustomGraphQLEnumType(GraphQLEnumType):
     def parse_value(self, input_value: str, hide_suggestions: bool = False) -> Any:
         return self.coerce_input_value(input_value, hide_suggestions)
 
-    def coerce_input_value(
-        self, input_value: str, hide_suggestions: bool = False
-    ) -> Any:
+    # The optional parameters of the coercion methods depend on the version of
+    # graphql-core, so they are passed on unchanged.
+    def coerce_input_value(self, input_value: str, *args: Any, **kwargs: Any) -> Any:
         return self.wrapped_cls(
-            super().coerce_input_value(input_value, hide_suggestions)
+            super().coerce_input_value(input_value, *args, **kwargs)
         )
 
     def parse_literal(
@@ -346,10 +346,10 @@ class CustomGraphQLEnumType(GraphQLEnumType):
         )
 
     def coerce_input_literal(
-        self, value_node: ConstValueNode, hide_suggestions: bool = False
+        self, value_node: ConstValueNode, *args: Any, **kwargs: Any
     ) -> Any:
         return self.wrapped_cls(
-            super().coerce_input_literal(value_node, hide_suggestions)
+            super().coerce_input_literal(value_node, *args, **kwargs)
         )
 
 
