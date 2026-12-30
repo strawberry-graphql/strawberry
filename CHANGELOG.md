@@ -1,6 +1,16 @@
 CHANGELOG
 =========
 
+0.350.2 - 2026-12-30
+--------------------
+
+This release fixes a bug in the Django Channels integration that kept SSE and
+multipart subscriptions running after the client disconnected.
+
+This release was contributed by [@patrick91](https://github.com/patrick91) in [#4939](https://github.com/strawberry-graphql/strawberry/pull/4939)
+
+Additional contributors: [@ampagent](https://github.com/ampagent)
+
 0.350.1 - 2026-12-29
 --------------------
 
