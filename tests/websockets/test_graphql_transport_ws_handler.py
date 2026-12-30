@@ -93,9 +93,11 @@ async def test_late_completion_preserves_reused_id():
         assert replacement.task.done()
 
 
-async def test_disconnect_waits_for_client_initiated_cleanup():
+@pytest.mark.parametrize("cancel_handler", [False, True])
+async def test_disconnect_waits_for_client_initiated_cleanup(cancel_handler: bool):
     started = asyncio.Event()
     cleaning = asyncio.Event()
+    disconnected = asyncio.Event()
     release = asyncio.Event()
     finished = asyncio.Event()
 
@@ -119,15 +121,23 @@ async def test_disconnect_waits_for_client_initiated_cleanup():
         yield {"type": "complete", "id": "a"}
         await cleaning.wait()
         yield subscribe("b")
-        # Disconnect now. Cleanup can only finish once shutdown yields control.
-        asyncio.get_running_loop().call_soon(release.set)
+        disconnected.set()
 
     handler = make_handler(Subscription, limit=1)
     handler.connection_acknowledged = False
     handler.view.on_ws_connect = AsyncMock(return_value=strawberry.UNSET)
     handler.websocket.iter_json = incoming
     async with asyncio.timeout(5):
-        await handler.handle()
+        connection = asyncio.create_task(handler.handle())
+        # The message loop has ended and shutdown is waiting for the resolver.
+        await disconnected.wait()
+        assert not connection.done()
+        if cancel_handler:
+            connection.cancel()
+            await asyncio.sleep(0)
+            assert not connection.done()
+        release.set()
+        await connection
         assert finished.is_set()
         handler.websocket.send_json.assert_awaited_with(
             {

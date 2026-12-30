@@ -108,11 +108,11 @@ class BaseGraphQLTransportWSHandler(Generic[Context, RootValue]):
         for task in tasks:
             if not task.cancelling():
                 task.cancel()
-        # Let cancelled tasks finish their finally blocks before shutdown returns.
-        # Per-task suppress survives parent cancellation; asyncio.gather would not.
-        for task in tasks:
-            with suppress(Exception, asyncio.CancelledError):
-                await task
+        # Unlike awaiting a task directly, wait() doesn't forward cancellation
+        # of the connection handler into the resolver's finally block.
+        while any(not task.done() for task in tasks):
+            with suppress(asyncio.CancelledError):
+                await asyncio.wait(tasks)
 
     def on_request_accepted(self) -> None:
         # handle_request should call this once it has sent the
