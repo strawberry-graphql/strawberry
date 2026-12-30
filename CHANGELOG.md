@@ -1,6 +1,18 @@
 CHANGELOG
 =========
 
+0.350.5 - 2026-12-30
+--------------------
+
+This release fixes how `QueryDepthLimiter` handles aliased fields. The
+`should_ignore` callback now receives the schema field name in `field_name`,
+even when the query uses an alias. You can still read the alias through
+`node.alias`.
+
+This release was contributed by [@patrick91](https://github.com/patrick91) in [#4942](https://github.com/strawberry-graphql/strawberry/pull/4942)
+
+Additional contributors: [@ampagent](https://github.com/ampagent)
+
 0.350.4 - 2026-12-30
 --------------------
 
