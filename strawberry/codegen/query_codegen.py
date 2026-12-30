@@ -3,7 +3,7 @@ from __future__ import annotations
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import MISSING, dataclass
 from enum import Enum
-from functools import cmp_to_key, partial
+from functools import partial
 from pathlib import Path
 from typing import (
     TYPE_CHECKING,
@@ -40,6 +40,7 @@ from graphql.validation import (
     KnownTypeNamesRule,
 )
 
+from strawberry.annotation import StrawberryAnnotation
 from strawberry.types.base import (
     StrawberryList,
     StrawberryObjectDefinition,
@@ -194,30 +195,40 @@ class ConsolePlugin:
         )
 
 
-def _get_deps(t: GraphQLType) -> Iterable[GraphQLType]:
-    """Get all the types that `t` depends on.
+def _get_deps(t: GraphQLType, seen: set[int] | None = None) -> Iterable[GraphQLType]:
+    """Get all the types that `t` depends on, each one after its own dependencies.
 
-    To keep things simple, `t` depends on itself.
+    To keep things simple, `t` depends on itself, and comes last. `seen` holds
+    the ids of the types already visited, so types that refer to themselves (like
+    recursive input types) don't recurse forever.
     """
-    yield t
+    if seen is None:
+        seen = set()
+
+    if id(t) in seen:
+        return
+
+    seen.add(id(t))
 
     if isinstance(t, GraphQLObjectType):
         for fld in t.fields:
-            yield from _get_deps(fld.type)
+            yield from _get_deps(fld.type, seen)
 
     elif isinstance(t, (GraphQLEnum, GraphQLScalar)):
         # enums and scalars have no dependent types
         pass
 
     elif isinstance(t, (GraphQLOptional, GraphQLList)):
-        yield from _get_deps(t.of_type)
+        yield from _get_deps(t.of_type, seen)
 
     elif isinstance(t, GraphQLUnion):
         for gql_type in t.types:
-            yield from _get_deps(gql_type)
+            yield from _get_deps(gql_type, seen)
     else:
         # Want to make sure that all types are covered.
         raise ValueError(f"Unknown GraphQLType: {t}")  # noqa: TRY004
+
+    yield t
 
 
 def _get_fragment_spread_names(selection_set: SelectionSetNode | None) -> Iterable[str]:
@@ -295,26 +306,20 @@ class QueryCodegenPluginManager:
         self.console_plugin = console_plugin
 
     def _sort_types(self, types: list[GraphQLType]) -> list[GraphQLType]:
-        """Sort the types.
+        """Sort the types so that each one comes after its dependencies.
 
-        t1 < t2 iff t2 has a dependency on t1.
-        t1 == t2 iff neither type has a dependency on the other.
+        Types that depend on each other can't all do that, so one of them comes
+        before its dependency.
         """
+        seen: set[int] = set()
+        sorted_types: list[GraphQLType] = []
 
-        def type_cmp(t1: GraphQLType, t2: GraphQLType) -> int:
-            """Compare the types."""
-            if t1 is t2:
-                retval = 0
-            elif t1 in _get_deps(t2):
-                retval = -1
-            elif t2 in _get_deps(t1):
-                retval = 1
-            else:
-                retval = 0
+        for type_ in types:
+            for dep in _get_deps(type_, seen):
+                if dep in types and dep not in sorted_types:
+                    sorted_types.append(dep)
 
-            return retval
-
-        return sorted(types, key=cmp_to_key(type_cmp))
+        return sorted_types
 
     def generate_code(
         self, types: list[GraphQLType], operation: GraphQLOperation
@@ -358,6 +363,9 @@ class QueryCodegen:
         self.schema = schema
         self.plugin_manager = QueryCodegenPluginManager(plugins, console_plugin)
         self.types: list[GraphQLType] = []
+        # Input types by schema name, so a type that refers to itself (directly or
+        # through other inputs) is built once instead of recursing forever.
+        self._input_types: dict[str, GraphQLObjectType] = {}
 
     def run(self, query: str) -> CodegenResult:
         self.plugin_manager.on_start()
@@ -643,14 +651,22 @@ class QueryCodegen:
                 self._collect_type_from_strawberry_type(strawberry_type.of_type)
             )
 
+        if isinstance(strawberry_type, LazyType):
+            strawberry_type = StrawberryAnnotation(
+                strawberry_type.resolve_type()
+            ).resolve()
+
         if has_object_definition(strawberry_type):
             strawberry_type = strawberry_type.__strawberry_definition__
 
         if isinstance(strawberry_type, StrawberryObjectDefinition):
-            type_ = GraphQLObjectType(
-                strawberry_type.name,
-                [],
-            )
+            name = self.schema.config.name_converter.from_type(strawberry_type)
+
+            if name in self._input_types:
+                return self._input_types[name]
+
+            type_ = GraphQLObjectType(name, [])
+            self._input_types[name] = type_
 
             for field in strawberry_type.fields:
                 field_type = self._collect_type_from_strawberry_type(field.type)

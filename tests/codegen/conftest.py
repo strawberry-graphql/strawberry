@@ -16,7 +16,7 @@ import pytest
 import strawberry
 
 if TYPE_CHECKING:
-    from .lazy_type import LaziestType
+    from .lazy_type import LaziestType, LazyFilter
 
 JSON = strawberry.scalar(NewType("JSON", str))
 
@@ -88,6 +88,33 @@ class ExampleInput:
     optional_people: list[PersonInput] | None
 
 
+@strawberry.input
+class PostFilter:
+    title: str | None = None
+    any_of: list["PostFilter"] | None = None
+    author: "AuthorFilter | None" = None
+
+
+@strawberry.input
+class AuthorFilter:
+    name: str | None = None
+    posts: PostFilter | None = None
+
+
+T = TypeVar("T")
+
+
+@strawberry.input
+class Comparator(Generic[T]):
+    eq: T | None = None
+
+
+@strawberry.input
+class PersonFilter:
+    name: Comparator[str] | None = None
+    age: Comparator[int] | None = None
+
+
 @strawberry.type
 class Query:
     id: strawberry.ID
@@ -116,6 +143,21 @@ class Query:
 
     @strawberry.field
     def with_inputs(self, id: strawberry.ID | None, input: ExampleInput) -> bool:
+        return True
+
+    @strawberry.field
+    def filter_posts(self, filter: PostFilter | None = None) -> bool:
+        return True
+
+    @strawberry.field
+    def filter_people(self, filter: PersonFilter | None = None) -> bool:
+        return True
+
+    @strawberry.field
+    def filter_lazy(
+        self,
+        filter: Annotated["LazyFilter", strawberry.lazy("tests.codegen.lazy_type")],
+    ) -> bool:
         return True
 
     @strawberry.field
