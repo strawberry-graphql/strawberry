@@ -75,7 +75,7 @@ class UserType:
 @strawberry.type
 class Query:
     @strawberry.field(graphql_type=UserType)
-    def user(self) -> User
+    def user(self) -> User:
         return User(id="ringo", name="Ringo")
 ```
 

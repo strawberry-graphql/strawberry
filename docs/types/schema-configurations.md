@@ -76,7 +76,7 @@ class User:
 @strawberry.type
 class Query:
     @strawberry.field
-    def user(self, info) -> User:  # this won't type check, but will work at runtime
+    def user(self) -> User:  # this won't type check, but will work at runtime
         return {"name": "Patrick"}
 
 

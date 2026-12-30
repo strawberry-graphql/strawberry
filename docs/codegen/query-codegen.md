@@ -42,7 +42,7 @@ class User:
 @strawberry.type
 class Query:
     @strawberry.field
-    def user(self, info) -> User:
+    def user(self) -> User:
         return User(id=strawberry.ID("1"), name="John", email="abc@bac.com")
 
     @strawberry.field

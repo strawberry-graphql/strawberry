@@ -19,6 +19,13 @@ from strawberry.extensions import PydanticErrorExtension
 
 
 @strawberry.type
+class Query:
+    @strawberry.field
+    def hello(self) -> str:
+        return "Hello, world!"
+
+
+@strawberry.type
 class Mutation:
     @strawberry.mutation
     def create_user(self, email: str) -> str:
@@ -26,6 +33,7 @@ class Mutation:
 
 
 schema = strawberry.Schema(
+    query=Query,
     mutation=Mutation,
     extensions=[
         PydanticErrorExtension(),

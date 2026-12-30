@@ -56,13 +56,13 @@ List of GraphQL validation rules.
 ```python
 import strawberry
 from strawberry.extensions import AddValidationRules
-from graphql import ValidationRule
+from graphql import GraphQLError, ValidationRule
 
 
 @strawberry.type
 class Query:
     @strawberry.field
-    def hello(self) -> str:
+    def example(self) -> str:
         return "Hello, world!"
 
 

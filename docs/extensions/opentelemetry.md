@@ -128,7 +128,7 @@ schema = strawberry.Schema(
 
 ```python
 import strawberry
-from opentelemetry.trace import TracerProvider
+from opentelemetry.sdk.trace import TracerProvider
 from strawberry.extensions.tracing import OpenTelemetryExtension
 
 
@@ -140,8 +140,8 @@ class Query:
 
 
 class MyTracerProvider(TracerProvider):
-    def get_tracer(self, name, version=None, schema_url=None):
-        return super().get_tracer(name, version, schema_url)
+    def get_tracer(self, name, version=None, schema_url=None, attributes=None):
+        return super().get_tracer(name, version, schema_url, attributes)
 
 
 schema = strawberry.Schema(
