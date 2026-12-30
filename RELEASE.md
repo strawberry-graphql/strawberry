@@ -21,3 +21,5 @@ Input types referenced with `strawberry.lazy` are now supported in operation
 variables too. Generic input types are now generated with their schema name, so
 `Comparator[str]` and `Comparator[int]` become `StrComparator` and
 `IntComparator` instead of two types called `Comparator`.
+
+Generated types now come out in the same order on every Python version.

@@ -1,10 +1,10 @@
+type OperationNameResult = {
+    filter_lazy: boolean
+}
+
 enum LazyStatus {
     ACTIVE = "ACTIVE",
     ARCHIVED = "ARCHIVED",
-}
-
-type OperationNameResult = {
-    filter_lazy: boolean
 }
 
 type LazyFilter = {

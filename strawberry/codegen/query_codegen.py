@@ -3,7 +3,7 @@ from __future__ import annotations
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import MISSING, dataclass
 from enum import Enum
-from functools import cmp_to_key, partial
+from functools import partial
 from pathlib import Path
 from typing import (
     TYPE_CHECKING,
@@ -196,11 +196,11 @@ class ConsolePlugin:
 
 
 def _get_deps(t: GraphQLType, seen: set[int] | None = None) -> Iterable[GraphQLType]:
-    """Get all the types that `t` depends on.
+    """Get all the types that `t` depends on, each one after its own dependencies.
 
-    To keep things simple, `t` depends on itself. `seen` holds the ids of the
-    types already visited, so types that refer to themselves (like recursive
-    input types) don't recurse forever.
+    To keep things simple, `t` depends on itself, and comes last. `seen` holds
+    the ids of the types already visited, so types that refer to themselves (like
+    recursive input types) don't recurse forever.
     """
     if seen is None:
         seen = set()
@@ -209,8 +209,6 @@ def _get_deps(t: GraphQLType, seen: set[int] | None = None) -> Iterable[GraphQLT
         return
 
     seen.add(id(t))
-
-    yield t
 
     if isinstance(t, GraphQLObjectType):
         for fld in t.fields:
@@ -229,6 +227,8 @@ def _get_deps(t: GraphQLType, seen: set[int] | None = None) -> Iterable[GraphQLT
     else:
         # Want to make sure that all types are covered.
         raise ValueError(f"Unknown GraphQLType: {t}")  # noqa: TRY004
+
+    yield t
 
 
 def _get_fragment_spread_names(selection_set: SelectionSetNode | None) -> Iterable[str]:
@@ -306,26 +306,20 @@ class QueryCodegenPluginManager:
         self.console_plugin = console_plugin
 
     def _sort_types(self, types: list[GraphQLType]) -> list[GraphQLType]:
-        """Sort the types.
+        """Sort the types so that each one comes after its dependencies.
 
-        t1 < t2 iff t2 has a dependency on t1.
-        t1 == t2 iff neither type has a dependency on the other.
+        Types that depend on each other can't all do that, so one of them comes
+        before its dependency.
         """
+        seen: set[int] = set()
+        sorted_types: list[GraphQLType] = []
 
-        def type_cmp(t1: GraphQLType, t2: GraphQLType) -> int:
-            """Compare the types."""
-            if t1 is t2:
-                retval = 0
-            elif t1 in _get_deps(t2):
-                retval = -1
-            elif t2 in _get_deps(t1):
-                retval = 1
-            else:
-                retval = 0
+        for type_ in types:
+            for dep in _get_deps(type_, seen):
+                if dep in types and dep not in sorted_types:
+                    sorted_types.append(dep)
 
-            return retval
-
-        return sorted(types, key=cmp_to_key(type_cmp))
+        return sorted_types
 
     def generate_code(
         self, types: list[GraphQLType], operation: GraphQLOperation
