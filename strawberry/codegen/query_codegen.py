@@ -40,6 +40,7 @@ from graphql.validation import (
     KnownTypeNamesRule,
 )
 
+from strawberry.annotation import StrawberryAnnotation
 from strawberry.types.base import (
     StrawberryList,
     StrawberryObjectDefinition,
@@ -368,7 +369,7 @@ class QueryCodegen:
         self.schema = schema
         self.plugin_manager = QueryCodegenPluginManager(plugins, console_plugin)
         self.types: list[GraphQLType] = []
-        # Input types by name, so a type that refers to itself (directly or
+        # Input types by schema name, so a type that refers to itself (directly or
         # through other inputs) is built once instead of recursing forever.
         self._input_types: dict[str, GraphQLObjectType] = {}
 
@@ -656,18 +657,22 @@ class QueryCodegen:
                 self._collect_type_from_strawberry_type(strawberry_type.of_type)
             )
 
+        if isinstance(strawberry_type, LazyType):
+            strawberry_type = StrawberryAnnotation(
+                strawberry_type.resolve_type()
+            ).resolve()
+
         if has_object_definition(strawberry_type):
             strawberry_type = strawberry_type.__strawberry_definition__
 
         if isinstance(strawberry_type, StrawberryObjectDefinition):
-            if strawberry_type.name in self._input_types:
-                return self._input_types[strawberry_type.name]
+            name = self.schema.config.name_converter.from_type(strawberry_type)
 
-            type_ = GraphQLObjectType(
-                strawberry_type.name,
-                [],
-            )
-            self._input_types[strawberry_type.name] = type_
+            if name in self._input_types:
+                return self._input_types[name]
+
+            type_ = GraphQLObjectType(name, [])
+            self._input_types[name] = type_
 
             for field in strawberry_type.fields:
                 field_type = self._collect_type_from_strawberry_type(field.type)
