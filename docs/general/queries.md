@@ -67,10 +67,12 @@ class User:
         self.id = id
         self.name = name
 
+
 @strawberry.type(name="User")
 class UserType:
     id: strawberry.ID
     name: str
+
 
 @strawberry.type
 class Query:
