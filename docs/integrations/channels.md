@@ -523,7 +523,9 @@ GraphQLWebsocketCommunicator(
 - `subscription_protocols`: optional, defaults to
   `(GRAPHQL_TRANSPORT_WS_PROTOCOL, GRAPHQL_WS_PROTOCOL)`, the enabled
   subscription protocols. Include `MULTIPART_SUBSCRIPTION_PROTOCOL` to enable
-  multipart subscriptions or `GRAPHQL_SSE_PROTOCOL` to enable SSE.
+  multipart subscriptions or `GRAPHQL_SSE_PROTOCOL` to enable SSE. For both
+  protocols, `GraphQLHTTPConsumer` stops the subscription when the ASGI server
+  reports that the client disconnected.
 - `multipart_uploads_enabled`: optional, defaults to `False`, controls whether
   to enable multipart uploads. Please make sure to consider the
   [security implications mentioned in the GraphQL Multipart Request Specification](https://github.com/jaydenseric/graphql-multipart-request-spec/blob/master/readme.md#security)

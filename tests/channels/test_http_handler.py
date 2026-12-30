@@ -1,9 +1,14 @@
+import asyncio
 import json
 
 import pytest
 
 from strawberry.schema.config import StrawberryConfig
-from tests.views.schema import Query
+from strawberry.subscriptions import (
+    GRAPHQL_SSE_PROTOCOL,
+    MULTIPART_SUBSCRIPTION_PROTOCOL,
+)
+from tests.views.schema import Query, Subscription, schema
 
 
 @pytest.mark.parametrize(
@@ -70,3 +75,44 @@ async def test_encode_json_override(consumer_name, return_bytes, batch, with_err
             assert "missingField" in result["errors"][0]["message"]
         else:
             assert result == {"data": {"teapot": "🫖", "setHeader": "Strawberry"}}
+
+
+@pytest.mark.parametrize(
+    ("protocol", "accept"),
+    [
+        (GRAPHQL_SSE_PROTOCOL, b"text/event-stream"),
+        (MULTIPART_SUBSCRIPTION_PROTOCOL, b"multipart/mixed;subscriptionSpec=1.0"),
+    ],
+)
+async def test_streaming_response_stops_when_client_disconnects(protocol, accept):
+    from channels.testing import HttpCommunicator
+
+    from strawberry.channels import GraphQLHTTPConsumer
+
+    query = 'subscription { yieldOnceAndWait(message: "Hi") }'
+    communicator = HttpCommunicator(
+        GraphQLHTTPConsumer.as_asgi(schema=schema, subscription_protocols=[protocol]),
+        "POST",
+        "/graphql",
+        headers=[(b"content-type", b"application/json"), (b"accept", accept)],
+    )
+
+    try:
+        await communicator.send_input(
+            {"type": "http.request", "body": json.dumps({"query": query}).encode()}
+        )
+        assert (await communicator.receive_output())["type"] == "http.response.start"
+        # Wait for data, not the initial multipart heartbeat.
+        while True:
+            chunk = await communicator.receive_output()
+            assert chunk["more_body"]
+            if b'"Hi"' in chunk["body"]:
+                break
+        assert Subscription.active_infinity_subscriptions == 1
+
+        await communicator.send_input({"type": "http.disconnect"})
+        # communicator.wait() cancels on timeout, which could hide a leak.
+        await asyncio.wait_for(asyncio.shield(communicator.future), timeout=1)
+        assert Subscription.active_infinity_subscriptions == 0
+    finally:
+        communicator.stop()
