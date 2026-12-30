@@ -35,11 +35,11 @@ from strawberry.tools import create_type
 
 
 @strawberry.field
-def hello(info) -> str:
+def hello() -> str:
     return "World"
 
 
-def get_name(info) -> str:
+def get_name(info: strawberry.Info) -> str:
     return info.context.user.name
 
 

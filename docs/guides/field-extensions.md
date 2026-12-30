@@ -112,7 +112,7 @@ class CachingExtension(FieldExtension):
 @strawberry.type
 class Client:
     @strawberry.field(extensions=[CachingExtensions(caching_time=200)])
-    def analyzed_hours(self, info) -> int:
+    def analyzed_hours(self) -> int:
         return do_expensive_computation()
 ```
 

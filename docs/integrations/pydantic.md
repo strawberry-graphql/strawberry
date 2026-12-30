@@ -1804,7 +1804,7 @@ import strawberry
 
 
 class Example(BaseModel):
-    friends: conlist(str, min_items=1)
+    friends: conlist(str, min_length=1)
 
 
 @strawberry.experimental.pydantic.input(model=Example, all_fields=True)
