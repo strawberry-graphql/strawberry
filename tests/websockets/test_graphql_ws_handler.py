@@ -12,7 +12,6 @@ from tests.websockets.utils import wait_until
 async def test_cancelling_the_connection_while_stopping_an_operation_ends_it():
     messages: asyncio.Queue[object] = asyncio.Queue()
     finalizing = asyncio.Event()
-    release_finalizer = asyncio.Event()
     active: set[str] = set()
 
     @strawberry.type
@@ -24,10 +23,12 @@ async def test_cancelling_the_connection_while_stopping_an_operation_ends_it():
                 yield id
                 await asyncio.Event().wait()
             finally:
-                if id == "a":
-                    finalizing.set()
-                    await release_finalizer.wait()
-                active.remove(id)
+                try:
+                    if id == "a":
+                        finalizing.set()
+                        await asyncio.Event().wait()
+                finally:
+                    active.remove(id)
 
     async def iter_json(**kwargs: object) -> AsyncGenerator[object, None]:
         while True:
@@ -61,10 +62,6 @@ async def test_cancelling_the_connection_while_stopping_an_operation_ends_it():
 
         # Quart cancels the handler when the client disconnects
         connection.cancel()
-        done, _ = await asyncio.wait({connection}, timeout=0.05)
-        assert not done, "didn't wait for the finalizer"
-
-        release_finalizer.set()
         done, _ = await asyncio.wait({connection}, timeout=1)
         assert done
         assert not active

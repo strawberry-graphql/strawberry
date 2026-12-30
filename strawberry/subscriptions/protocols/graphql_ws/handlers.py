@@ -69,6 +69,8 @@ class BaseGraphQLWSHandler(Generic[Context, RootValue]):
         self.connection_acknowledged: bool = False
 
     async def handle(self) -> None:
+        connection_task = asyncio.current_task()
+
         if self.connection_init_wait_timeout is not None:
             self.connection_init_timeout_task = asyncio.create_task(
                 self.handle_connection_init_timeout()
@@ -80,6 +82,11 @@ class BaseGraphQLWSHandler(Generic[Context, RootValue]):
                     ignore_parsing_errors=True
                 ):
                     await self.handle_message(cast("OperationMessage", message))
+
+                    # Stopping an operation suppresses the cancellation of the
+                    # connection too, which would wait for messages forever.
+                    if connection_task is not None and connection_task.cancelling():
+                        break
             except NonTextMessageReceived:
                 await self.websocket.close(
                     code=1002, reason="WebSocket message type must be text"
@@ -281,27 +288,18 @@ class BaseGraphQLWSHandler(Generic[Context, RootValue]):
             with suppress(RuntimeError):
                 await result_source.aclose()
 
-        task = self.tasks.get(operation_id)
+        task = self.tasks.pop(operation_id, None)
         if task is None:
             # Already finished (and released itself), or never existed
             return
 
-        if not task.cancelling():
-            task.cancel()
-        # Unlike awaiting the task, wait() only raises CancelledError when the
-        # connection itself is cancelled, which must not be suppressed. The task
-        # stays in self.tasks in that case, so that cleanup() waits for it.
-        await asyncio.wait({task})
-        self.tasks.pop(operation_id, None)
-        if not task.cancelled():
-            # Mark the exception as retrieved, so asyncio doesn't log it
-            task.exception()
+        task.cancel()
+        with suppress(BaseException):
+            await task
 
     async def cleanup(self) -> None:
         for operation_id in list(self.tasks.keys()):
-            # Clean up the other operations even if the connection is cancelled
-            with suppress(asyncio.CancelledError):
-                await self.cleanup_operation(operation_id)
+            await self.cleanup_operation(operation_id)
 
     async def send_data_message(
         self, execution_result: ExecutionResult, operation_id: str

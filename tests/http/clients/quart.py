@@ -87,7 +87,7 @@ class QuartAsgiAppAdapter:
         # Starlette's test client cancels the app right after disconnecting, which
         # servers don't do. If Quart is still waiting for the handler to finish, it
         # raises a CancelledError that anyio doesn't recognize as its own.
-        with anyio.CancelScope(shield=True):
+        with anyio.fail_after(30, shield=True):
             await self.app(scope, receive, send)  # type: ignore
 
 

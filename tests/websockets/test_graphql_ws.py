@@ -788,8 +788,8 @@ async def test_resolving_enums(ws: WebSocketClient):
 
 
 async def test_task_cancellation_separation(http_client: HttpClient):
-    # Only aiohttp runs the server in the event loop of the test, where the
-    # tasks of the server are visible.
+    # The tasks of the server are only visible when it runs in the event loop of
+    # the test, as it does with aiohttp.
     try:
         from tests.http.clients.aiohttp import AioHttpClient
 
