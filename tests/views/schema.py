@@ -315,17 +315,6 @@ class Subscription:
     ) -> AsyncGenerator[strawberry.scalars.JSON, None]:
         yield info.context["connection_params"]
 
-    @strawberry.subscription
-    async def long_finalizer(
-        self, info: strawberry.Info, delay: float = 0
-    ) -> AsyncGenerator[str, None]:
-        try:
-            for _i in range(100):
-                yield "hello"
-                await asyncio.sleep(0.01)
-        finally:
-            await asyncio.sleep(delay)
-
 
 class Schema(strawberry.Schema):
     def process_errors(

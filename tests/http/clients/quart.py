@@ -6,6 +6,7 @@ from datetime import timedelta
 from io import BytesIO
 from typing import Any, Literal
 
+import anyio
 from quart import Quart
 from quart import Request as QuartRequest
 from quart import Response as QuartResponse
@@ -83,7 +84,11 @@ class QuartAsgiAppAdapter:
         # https://github.com/pallets/quart/blob/b5593ca4c8c657564cdf2d35c9f0298fce63636b/src/quart/asgi.py#L347-L348
         scope["asgi"]["spec_version"] = "2.3"
 
-        await self.app(scope, receive, send)  # type: ignore
+        # Starlette's test client cancels the app right after disconnecting, which
+        # servers don't do. If Quart is still waiting for the handler to finish, it
+        # raises a CancelledError that anyio doesn't recognize as its own.
+        with anyio.CancelScope(shield=True):
+            await self.app(scope, receive, send)  # type: ignore
 
 
 class QuartHttpClient(HttpClient):

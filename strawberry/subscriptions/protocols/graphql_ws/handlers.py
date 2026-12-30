@@ -281,18 +281,27 @@ class BaseGraphQLWSHandler(Generic[Context, RootValue]):
             with suppress(RuntimeError):
                 await result_source.aclose()
 
-        task = self.tasks.pop(operation_id, None)
+        task = self.tasks.get(operation_id)
         if task is None:
             # Already finished (and released itself), or never existed
             return
 
-        task.cancel()
-        with suppress(BaseException):
-            await task
+        if not task.cancelling():
+            task.cancel()
+        # Unlike awaiting the task, wait() only raises CancelledError when the
+        # connection itself is cancelled, which must not be suppressed. The task
+        # stays in self.tasks in that case, so that cleanup() waits for it.
+        await asyncio.wait({task})
+        self.tasks.pop(operation_id, None)
+        if not task.cancelled():
+            # Mark the exception as retrieved, so asyncio doesn't log it
+            task.exception()
 
     async def cleanup(self) -> None:
         for operation_id in list(self.tasks.keys()):
-            await self.cleanup_operation(operation_id)
+            # Clean up the other operations even if the connection is cancelled
+            with suppress(asyncio.CancelledError):
+                await self.cleanup_operation(operation_id)
 
     async def send_data_message(
         self, execution_result: ExecutionResult, operation_id: str
