@@ -1,6 +1,35 @@
 CHANGELOG
 =========
 
+0.350.4 - 2026-12-30
+--------------------
+
+This release fixes `strawberry codegen` crashing with a `RecursionError` when an
+operation variable uses an input type that refers to itself, directly or through
+other input types, like
+`input IssueFilter { title: String, anyOf: [IssueFilter!] }`.
+
+The input type is now generated once. In the Python output, references to a class
+that is defined further down (or to the class itself) are quoted, so the generated
+module can be imported:
+
+```python
+class IssueFilter:
+    title: Optional[str] = None
+    any_of: Optional[list["IssueFilter"]] = None
+```
+
+Input types referenced with `strawberry.lazy` are now supported in operation
+variables too. Generic input types are now generated with their schema name, so
+`Comparator[str]` and `Comparator[int]` become `StrComparator` and
+`IntComparator` instead of two types called `Comparator`.
+
+Generated types now come out in the same order on every Python version.
+
+This release was contributed by [@RagedPanda](https://github.com/RagedPanda) in [#4758](https://github.com/strawberry-graphql/strawberry/pull/4758)
+
+Additional contributors: [@bellini666](https://github.com/bellini666)
+
 0.350.3 - 2026-12-30
 --------------------
 
