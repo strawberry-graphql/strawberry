@@ -641,6 +641,13 @@ integrations supporting subscriptions can be configured with a list of
 `subscription_protocols` to accept. By default, the websocket protocols are
 accepted. Multipart subscriptions and SSE are opt-in.
 
+On `graphql-transport-ws`, `max_subscriptions_per_connection` counts all running
+operations, including queries and mutations. A client can reuse an ID after
+sending `complete`, but the old operation still counts until cleanup finishes.
+An operation sending its final message also counts. At the limit, Strawberry
+waits up to 200 ms for an ending operation to free a slot before returning
+`Subscription limit reached`.
+
 ### AIOHTTP
 
 ```python

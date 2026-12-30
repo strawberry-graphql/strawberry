@@ -1,0 +1,179 @@
+import asyncio
+from collections.abc import AsyncGenerator
+from datetime import timedelta
+from unittest.mock import AsyncMock, Mock
+
+import pytest
+
+import strawberry
+from strawberry.subscriptions.protocols.graphql_transport_ws.handlers import (
+    BaseGraphQLTransportWSHandler,
+)
+from strawberry.subscriptions.protocols.graphql_transport_ws.types import (
+    SubscribeMessage,
+)
+from tests.views.schema import Query
+
+
+def make_handler(
+    subscription: type | None, limit: int
+) -> BaseGraphQLTransportWSHandler:
+    handler = BaseGraphQLTransportWSHandler(
+        view=Mock(),
+        websocket=AsyncMock(),
+        context={},
+        root_value=None,
+        schema=strawberry.Schema(query=Query, subscription=subscription),
+        connection_init_wait_timeout=timedelta(seconds=5),
+        max_subscriptions_per_connection=limit,
+    )
+    handler.connection_acknowledged = True
+    return handler
+
+
+def subscribe(id: str) -> SubscribeMessage:
+    return {
+        "type": "subscribe",
+        "id": id,
+        "payload": {"query": "subscription { value }"},
+    }
+
+
+async def test_late_completion_preserves_reused_id():
+    started = asyncio.Event()
+    cleaning = asyncio.Event()
+    release = asyncio.Event()
+    stopped = asyncio.Event()
+
+    @strawberry.type
+    class Subscription:
+        @strawberry.subscription
+        async def value(self) -> AsyncGenerator[int, None]:
+            started.set()
+            try:
+                await asyncio.Event().wait()
+            except asyncio.CancelledError:
+                if cleaning.is_set():
+                    stopped.set()
+                    raise
+                cleaning.set()
+                await release.wait()
+                yield 1
+
+    handler = make_handler(Subscription, limit=2)
+    async with asyncio.timeout(5):
+        await handler.handle_message(subscribe("a"))
+        await started.wait()
+        old = handler.operations["a"].task
+        assert old is not None
+        await handler.handle_message({"type": "complete", "id": "a"})
+        await cleaning.wait()
+        started.clear()
+        await handler.handle_message(subscribe("a"))
+        await started.wait()
+        replacement = handler.operations["a"]
+        try:
+            release.set()
+            await old
+            assert handler.operations["a"] is replacement
+            handler.websocket.send_json.assert_not_awaited()
+
+            await handler.handle_message(subscribe("b"))
+            await handler.handle_message(subscribe("c"))
+            handler.websocket.send_json.assert_awaited_once_with(
+                {
+                    "type": "error",
+                    "id": "c",
+                    "payload": [{"message": "Subscription limit reached"}],
+                }
+            )
+        finally:
+            await handler.shutdown()
+        assert stopped.is_set()
+        assert replacement.task.done()
+
+
+async def test_disconnect_waits_for_client_initiated_cleanup():
+    started = asyncio.Event()
+    cleaning = asyncio.Event()
+    release = asyncio.Event()
+    finished = asyncio.Event()
+
+    @strawberry.type
+    class Subscription:
+        @strawberry.subscription
+        async def value(self) -> AsyncGenerator[int, None]:
+            started.set()
+            try:
+                await asyncio.Event().wait()
+                yield 1
+            finally:
+                cleaning.set()
+                await release.wait()
+                finished.set()
+
+    async def incoming():
+        yield {"type": "connection_init"}
+        yield subscribe("a")
+        await started.wait()
+        yield {"type": "complete", "id": "a"}
+        await cleaning.wait()
+        yield subscribe("b")
+        # Disconnect now. Cleanup can only finish once shutdown yields control.
+        asyncio.get_running_loop().call_soon(release.set)
+
+    handler = make_handler(Subscription, limit=1)
+    handler.connection_acknowledged = False
+    handler.view.on_ws_connect = AsyncMock(return_value=strawberry.UNSET)
+    handler.websocket.iter_json = incoming
+    async with asyncio.timeout(5):
+        await handler.handle()
+        assert finished.is_set()
+        handler.websocket.send_json.assert_awaited_with(
+            {
+                "type": "error",
+                "id": "b",
+                "payload": [{"message": "Subscription limit reached"}],
+            }
+        )
+
+
+@pytest.mark.parametrize("finish_during_grace", [True, False])
+async def test_final_send_holds_slot_until_done(finish_during_grace: bool):
+    sending = asyncio.Event()
+    release = asyncio.Event()
+    stopped = asyncio.Event()
+
+    async def send(message):
+        if message["type"] == "complete":
+            sending.set()
+            try:
+                await release.wait()
+            finally:
+                stopped.set()
+
+    handler = make_handler(None, limit=1)
+    handler.websocket.send_json.side_effect = send
+    async with asyncio.timeout(5):
+        await handler.handle_message(
+            {"type": "subscribe", "id": "a", "payload": {"query": "{ __typename }"}}
+        )
+        await sending.wait()
+        if finish_during_grace:
+            asyncio.get_running_loop().call_soon(release.set)
+        await handler.handle_message(
+            {"type": "subscribe", "id": "b", "payload": {"query": "{ __typename }"}}
+        )
+        if finish_during_grace:
+            assert stopped.is_set()
+            assert "b" in handler.operations
+        else:
+            handler.websocket.send_json.assert_awaited_with(
+                {
+                    "type": "error",
+                    "id": "b",
+                    "payload": [{"message": "Subscription limit reached"}],
+                }
+            )
+        await handler.shutdown()
+        assert stopped.is_set()
