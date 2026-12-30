@@ -6,6 +6,7 @@ from unittest.mock import AsyncMock, Mock
 import pytest
 
 import strawberry
+from strawberry.subscriptions.protocols.graphql_transport_ws import handlers
 from strawberry.subscriptions.protocols.graphql_transport_ws.handlers import (
     BaseGraphQLTransportWSHandler,
 )
@@ -146,6 +147,76 @@ async def test_disconnect_waits_for_client_initiated_cleanup(cancel_handler: boo
                 "payload": [{"message": "Subscription limit reached"}],
             }
         )
+
+
+@pytest.mark.parametrize("cancel_before_shutdown", [False, True])
+@pytest.mark.parametrize("ignore_cancellation", [False, True])
+async def test_forced_shutdown_bounds_blocked_cleanup(
+    cancel_before_shutdown: bool,
+    ignore_cancellation: bool,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+):
+    monkeypatch.setattr(handlers, "_FORCED_SHUTDOWN_TIMEOUT", 0.05)
+    started = asyncio.Event()
+    cleaning = asyncio.Event()
+    interrupted = asyncio.Event()
+    release = asyncio.Event()
+
+    @strawberry.type
+    class Subscription:
+        @strawberry.subscription
+        async def value(self) -> AsyncGenerator[int, None]:
+            started.set()
+            try:
+                await asyncio.Event().wait()
+                yield 1
+            finally:
+                cleaning.set()
+                try:
+                    await release.wait()
+                except asyncio.CancelledError:
+                    interrupted.set()
+                    if not ignore_cancellation:
+                        raise
+                    await release.wait()
+
+    handler = make_handler(Subscription, limit=1)
+
+    async def incoming():
+        yield subscribe("a")
+        await started.wait()
+        if cancel_before_shutdown:
+            await asyncio.Event().wait()
+
+    handler.websocket.iter_json = incoming
+    async with asyncio.timeout(5):
+        shutdown = asyncio.create_task(handler.handle())
+        await started.wait()
+        (operation,) = handler.operation_tasks
+        try:
+            if cancel_before_shutdown:
+                shutdown.cancel()
+            await cleaning.wait()
+            if not cancel_before_shutdown:
+                # Normal shutdown has no deadline, even for slow cleanup.
+                done, _ = await asyncio.wait({shutdown}, timeout=0.15)
+                assert not done
+                assert not interrupted.is_set()
+                shutdown.cancel()
+            done, _ = await asyncio.wait({shutdown}, timeout=1)
+            assert done == {shutdown}
+            assert shutdown.cancelled() is cancel_before_shutdown
+            if not shutdown.cancelled():
+                shutdown.result()
+            assert interrupted.is_set()
+            assert operation.done() is not ignore_cancellation
+            assert (
+                "still running after forced shutdown" in caplog.text
+            ) is ignore_cancellation
+        finally:
+            release.set()
+            await asyncio.gather(shutdown, operation, return_exceptions=True)
 
 
 @pytest.mark.parametrize("finish_during_grace", [True, False])

@@ -648,6 +648,12 @@ An operation sending its final message also counts. At the limit, Strawberry
 waits up to 200 ms for an ending operation to free a slot before returning
 `Subscription limit reached`.
 
+On a normal disconnect, `graphql-transport-ws` waits for resolver cleanup to
+finish. If the server cancels the connection handler, Strawberry gives cleanup
+one second to finish, cancels remaining tasks and waits up to one more second.
+It logs a warning if any tasks are still running. Resolvers should let
+`asyncio.CancelledError` propagate after releasing resources.
+
 ### AIOHTTP
 
 ```python

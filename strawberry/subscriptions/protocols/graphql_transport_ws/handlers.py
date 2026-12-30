@@ -46,6 +46,7 @@ class _OperationStreamClosed(Exception):
 
 
 _OPERATION_CLEANUP_GRACE_PERIOD = 0.2
+_FORCED_SHUTDOWN_TIMEOUT = 1.0
 
 
 class BaseGraphQLTransportWSHandler(Generic[Context, RootValue]):
@@ -95,12 +96,10 @@ class BaseGraphQLTransportWSHandler(Generic[Context, RootValue]):
             await self.shutdown()
 
     async def shutdown(self) -> None:
+        tasks = set(self.operation_tasks)
         if self.connection_init_timeout_task:
-            self.connection_init_timeout_task.cancel()
-            with suppress(asyncio.CancelledError):
-                await self.connection_init_timeout_task
+            tasks.add(self.connection_init_timeout_task)
 
-        tasks = list(self.operation_tasks)
         for operation_id in list(self.operations):
             await self.cleanup_operation(operation_id)
         # Cancel outstanding final sends, but don't interrupt cleanup started
@@ -108,11 +107,41 @@ class BaseGraphQLTransportWSHandler(Generic[Context, RootValue]):
         for task in tasks:
             if not task.cancelling():
                 task.cancel()
-        # Unlike awaiting a task directly, wait() doesn't forward cancellation
-        # of the connection handler into the resolver's finally block.
-        while any(not task.done() for task in tasks):
+        if not tasks:
+            return
+
+        # The server can cancel handle() before or during shutdown. A normal
+        # disconnect waits indefinitely; wait() keeps cancellation out of the
+        # resolver's finally block until its grace period expires.
+        current = asyncio.current_task()
+        if current is None or not current.cancelling():
             with suppress(asyncio.CancelledError):
                 await asyncio.wait(tasks)
+                return
+
+        pending = await self._wait_for_cleanup(tasks)
+        if pending:
+            for task in pending:
+                task.cancel()
+            pending = await self._wait_for_cleanup(pending)
+            if pending:
+                self.task_logger.warning(
+                    "%d WebSocket task(s) still running after forced shutdown",
+                    len(pending),
+                )
+
+    @staticmethod
+    async def _wait_for_cleanup(
+        tasks: set[asyncio.Task[None]],
+    ) -> set[asyncio.Task[None]]:
+        # Repeated cancellation must not restart the timeout.
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + _FORCED_SHUTDOWN_TIMEOUT
+        while (remaining := deadline - loop.time()) > 0:
+            with suppress(asyncio.CancelledError):
+                _, pending = await asyncio.wait(tasks, timeout=remaining)
+                return pending
+        return {task for task in tasks if not task.done()}
 
     def on_request_accepted(self) -> None:
         # handle_request should call this once it has sent the
