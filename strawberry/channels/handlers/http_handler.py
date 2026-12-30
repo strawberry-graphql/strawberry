@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import dataclasses
 from functools import cached_property
 from io import BytesIO
@@ -25,11 +26,14 @@ from strawberry.http.temporal_response import TemporalResponse
 from strawberry.http.typevars import Context, RootValue
 from strawberry.subscriptions import GRAPHQL_TRANSPORT_WS_PROTOCOL, GRAPHQL_WS_PROTOCOL
 from strawberry.types.unset import UNSET
+from strawberry.utils.aio import aclosing
 
 from .base import ChannelsConsumer
 
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator, Callable, Mapping, Sequence
+
+    from asgiref.typing import ASGIReceiveCallable, ASGISendCallable, Scope
 
     from strawberry.http import GraphQLHTTPResponse
     from strawberry.http.ides import GraphQL_IDE
@@ -223,6 +227,14 @@ class BaseGraphQLHTTPConsumer(
 
         super().__init__(**kwargs)
 
+    async def __call__(
+        self, scope: Scope, receive: ASGIReceiveCallable, send: ASGISendCallable
+    ) -> None:
+        # Channels won't read again until handle() returns, so a streaming
+        # response needs the ASGI receive callable to detect disconnects.
+        self._asgi_receive = receive
+        await super().__call__(scope, receive, send)
+
     def create_response(
         self,
         response_data: GraphQLHTTPResponse | list[GraphQLHTTPResponse],
@@ -244,14 +256,7 @@ class BaseGraphQLHTTPConsumer(
                 response.headers[b"Content-Type"] = response.content_type.encode()
 
             if isinstance(response, MultipartChannelsResponse):
-                response.headers[b"Transfer-Encoding"] = b"chunked"
-                await self.send_headers(headers=response.headers)
-
-                async for chunk in response.stream():
-                    await self.send_body(chunk.encode("utf-8"), more_body=True)
-
-                await self.send_body(b"", more_body=False)
-
+                await self._send_stream(response)
             elif isinstance(response, ChannelsResponse):
                 await self.send_response(
                     response.status,
@@ -266,6 +271,37 @@ class BaseGraphQLHTTPConsumer(
                 e.reason.encode(),
                 headers=[(b"Content-Type", b"text/plain")],
             )
+
+    async def _send_stream(self, response: MultipartChannelsResponse) -> None:
+        async def send_chunks() -> None:
+            response.headers[b"Transfer-Encoding"] = b"chunked"
+            await self.send_headers(headers=response.headers)
+            async with aclosing(response.stream()) as chunks:
+                async for chunk in chunks:
+                    await self.send_body(chunk.encode("utf-8"), more_body=True)
+            await self.send_body(b"", more_body=False)
+
+        async def wait_for_disconnect() -> None:
+            # Channels has already read the entire request body.
+            message = await self._asgi_receive()
+            if message["type"] != "http.disconnect":
+                raise RuntimeError(f"Unexpected ASGI message: {message['type']}")
+
+        tasks = (
+            asyncio.create_task(send_chunks()),
+            asyncio.create_task(wait_for_disconnect()),
+        )
+        try:
+            done, _ = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+        finally:
+            for task in tasks:
+                task.cancel()
+            await asyncio.wait(tasks)
+
+        # Ignore only cancellations we requested, not errors from either task.
+        for task in tasks:
+            if task in done or not task.cancelled():
+                task.result()
 
 
 class GraphQLHTTPConsumer(
