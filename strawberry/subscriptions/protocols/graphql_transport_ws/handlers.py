@@ -45,6 +45,10 @@ class _OperationStreamClosed(Exception):
     """Raised when an operation closes the websocket instead of completing."""
 
 
+_OPERATION_CLEANUP_GRACE_PERIOD = 0.2
+_FORCED_SHUTDOWN_TIMEOUT = 1.0
+
+
 class BaseGraphQLTransportWSHandler(Generic[Context, RootValue]):
     task_logger: logging.Logger = logging.getLogger("strawberry.ws.task")
 
@@ -70,6 +74,8 @@ class BaseGraphQLTransportWSHandler(Generic[Context, RootValue]):
         self.connection_acknowledged = False
         self.connection_timed_out = False
         self.operations: dict[str, Operation[Context, RootValue]] = {}
+        # IDs can be reused while a task is cleaning up or sending its last frame.
+        self.operation_tasks: set[asyncio.Task[None]] = set()
 
     async def handle(self) -> None:
         self.on_request_accepted()
@@ -90,19 +96,52 @@ class BaseGraphQLTransportWSHandler(Generic[Context, RootValue]):
             await self.shutdown()
 
     async def shutdown(self) -> None:
+        tasks = set(self.operation_tasks)
         if self.connection_init_timeout_task:
-            self.connection_init_timeout_task.cancel()
-            with suppress(asyncio.CancelledError):
-                await self.connection_init_timeout_task
+            tasks.add(self.connection_init_timeout_task)
 
-        tasks = [op.task for op in self.operations.values() if op.task]
-        for operation_id in list(self.operations.keys()):
+        for operation_id in list(self.operations):
             await self.cleanup_operation(operation_id)
-        # Let cancelled tasks finish their finally blocks before shutdown returns.
-        # Per-task suppress survives parent cancellation; asyncio.gather would not.
+        # Cancel outstanding final sends, but don't interrupt cleanup started
+        # by a client complete with a second cancellation.
         for task in tasks:
-            with suppress(Exception, asyncio.CancelledError):
-                await task
+            if not task.cancelling():
+                task.cancel()
+        if not tasks:
+            return
+
+        # The server can cancel handle() before or during shutdown. A normal
+        # disconnect waits indefinitely; wait() keeps cancellation out of the
+        # resolver's finally block until its grace period expires.
+        current = asyncio.current_task()
+        if current is None or not current.cancelling():
+            with suppress(asyncio.CancelledError):
+                await asyncio.wait(tasks)
+                return
+
+        pending = await self._wait_for_cleanup(tasks)
+        if pending:
+            for task in pending:
+                task.cancel()
+            pending = await self._wait_for_cleanup(pending)
+            if pending:
+                self.task_logger.warning(
+                    "%d WebSocket task(s) still running after forced shutdown",
+                    len(pending),
+                )
+
+    @staticmethod
+    async def _wait_for_cleanup(
+        tasks: set[asyncio.Task[None]],
+    ) -> set[asyncio.Task[None]]:
+        # Repeated cancellation must not restart the timeout.
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + _FORCED_SHUTDOWN_TIMEOUT
+        while (remaining := deadline - loop.time()) > 0:
+            with suppress(asyncio.CancelledError):
+                _, pending = await asyncio.wait(tasks, timeout=remaining)
+                return pending
+        return {task for task in tasks if not task.done()}
 
     def on_request_accepted(self) -> None:
         # handle_request should call this once it has sent the
@@ -222,10 +261,7 @@ class BaseGraphQLTransportWSHandler(Generic[Context, RootValue]):
 
         # NOTE: this applies to all in-flight operations (queries and mutations
         # executed over WebSocket included), not only subscriptions.
-        if (
-            self.max_subscriptions_per_connection is not None
-            and len(self.operations) >= self.max_subscriptions_per_connection
-        ):
+        if await self._is_operation_limit_reached():
             error = GraphQLError("Subscription limit reached")
             await self.send_message(
                 {
@@ -244,9 +280,32 @@ class BaseGraphQLTransportWSHandler(Generic[Context, RootValue]):
             message["payload"].get("operationName"),
         )
 
+        self.operations[operation.id] = operation
         operation.task = asyncio.create_task(self.run_operation(operation))
+        self.operation_tasks.add(operation.task)
+        operation.task.add_done_callback(self.operation_tasks.discard)
         operation.task.add_done_callback(self._task_done)
-        self.operations[message["id"]] = operation
+
+    async def _is_operation_limit_reached(self) -> bool:
+        limit = self.max_subscriptions_per_connection
+        if limit is None or len(self.operation_tasks) < limit:
+            return False
+
+        # Done callbacks may not have run yet. Only wait for tasks whose IDs
+        # were released, so a queued complete can still stop an active operation.
+        running = {task for task in self.operation_tasks if not task.done()}
+        if len(running) < limit:
+            return False
+        finishing = running - {op.task for op in self.operations.values()}
+        if not finishing:
+            return True
+
+        await asyncio.wait(
+            finishing,
+            timeout=_OPERATION_CLEANUP_GRACE_PERIOD,
+            return_when=asyncio.FIRST_COMPLETED,
+        )
+        return sum(not task.done() for task in running) >= limit
 
     async def run_operation(self, operation: Operation[Context, RootValue]) -> None:
         """The operation task's top level method. Cleans-up and de-registers the operation once it is done."""
@@ -276,8 +335,6 @@ class BaseGraphQLTransportWSHandler(Generic[Context, RootValue]):
                     {"id": operation.id, "type": "complete"}
                 )
 
-            self.operations.pop(operation.id, None)
-
             raise
 
     async def _send_result_stream(
@@ -288,6 +345,8 @@ class BaseGraphQLTransportWSHandler(Generic[Context, RootValue]):
         is_first_result = True
 
         async for result in result_source:
+            if operation.completed:
+                return
             if is_first_result and isinstance(result, PreExecutionError):
                 await self._handle_pre_execution_error(operation, result)
                 return
@@ -307,7 +366,8 @@ class BaseGraphQLTransportWSHandler(Generic[Context, RootValue]):
         assert result.errors
         if close_reason := self._get_pre_execution_close_reason(result.errors[0]):
             await self.websocket.close(code=4400, reason=close_reason)
-            self.operations.pop(operation.id, None)
+            if self.operations.get(operation.id) is operation:
+                self.forget_id(operation.id)
             raise _OperationStreamClosed
 
         await operation.send_initial_errors(result.errors)
@@ -356,6 +416,8 @@ class BaseGraphQLTransportWSHandler(Generic[Context, RootValue]):
             return
         operation = self.operations.pop(operation_id)
         assert operation.task
+        # A resolver can suppress cancellation and produce another result.
+        operation.completed = True
         operation.task.cancel()
         # do not await the task here, lest we block the main
         # websocket handler Task.
