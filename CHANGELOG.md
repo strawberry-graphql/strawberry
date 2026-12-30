@@ -1,6 +1,20 @@
 CHANGELOG
 =========
 
+0.350.3 - 2026-12-30
+--------------------
+
+This release fixes operation tracking on `graphql-transport-ws` when a client
+reuses a subscription ID or disconnects during cleanup.
+
+Strawberry keeps replacement subscriptions active, counts operations toward
+`max_subscriptions_per_connection` until they finish, and waits for cleanup on
+disconnect.
+
+This release was contributed by [@patrick91](https://github.com/patrick91) in [#4940](https://github.com/strawberry-graphql/strawberry/pull/4940)
+
+Additional contributors: [@ampagent](https://github.com/ampagent)
+
 0.350.2 - 2026-12-30
 --------------------
 
