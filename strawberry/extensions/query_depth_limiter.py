@@ -77,7 +77,7 @@ FieldArgumentsType: TypeAlias = dict[str, FieldArgumentType]
 class IgnoreContext:
     field_name: str
     field_args: FieldArgumentsType
-    node: Node
+    node: FieldNode
     context: ValidationContext
 
 
@@ -201,7 +201,10 @@ def get_queries_and_mutations(
 def get_field_name(
     node: FieldNode,
 ) -> str:
-    return node.alias.value if node.alias else node.name.value
+    # Always the name of the field in the schema: the alias is chosen by the
+    # client, so it must not decide whether a field is ignored. It stays
+    # available to `should_ignore` through `IgnoreContext.node.alias`.
+    return node.name.value
 
 
 def resolve_field_value(

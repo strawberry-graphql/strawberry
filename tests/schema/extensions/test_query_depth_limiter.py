@@ -481,6 +481,61 @@ def test_should_ignore_field_by_name():
     assert result == expected
 
 
+def test_alias_does_not_make_a_field_ignored():
+    query = """
+    query read {
+      user1: user { address { city } }
+    }
+    """
+
+    def should_ignore(ignore: IgnoreContext) -> bool:
+        return ignore.field_name == "user1"
+
+    errors, result = run_query(query, 10, should_ignore=should_ignore)
+
+    assert not errors
+    assert result == {"read": 2}
+
+
+def test_aliased_ignored_field_is_still_ignored():
+    query = """
+    query read {
+      someone: user1 { address { city } }
+    }
+    """
+    seen: list[tuple[str, str | None]] = []
+
+    def should_ignore(ignore: IgnoreContext) -> bool:
+        # `node` is typed as a `FieldNode`, so the alias needs no narrowing
+        alias = ignore.node.alias.value if ignore.node.alias else None
+        seen.append((ignore.field_name, alias))
+        return ignore.field_name == "user1"
+
+    errors, result = run_query(query, 10, should_ignore=should_ignore)
+
+    assert not errors
+    assert result == {"read": 0}
+    # the alias stays available to the callback through the node
+    assert seen == [("user1", "someone")]
+
+
+def test_alias_cannot_bypass_depth_limit():
+    query = """
+    query read {
+      shopInfo: user { address { city } }
+    }
+    """
+
+    def should_ignore(ignore: IgnoreContext) -> bool:
+        return ignore.field_name == "shopInfo"
+
+    errors, _result = run_query(query, 1, should_ignore=should_ignore)
+
+    assert [error.message for error in errors] == [
+        "'read' exceeds maximum operation depth of 1"
+    ]
+
+
 def test_should_ignore_field_by_str_argument():
     query = """
     query read1 {
