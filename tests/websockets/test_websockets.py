@@ -13,11 +13,14 @@ from tests.views.schema import schema
 
 
 @pytest.mark.quart
-async def test_quart_cleanup_timeout_starts_on_disconnect():
+async def test_quart_disconnect_shields_cleanup_with_a_timeout():
     quart = pytest.importorskip("tests.http.clients.quart")
     anyio = pytest.importorskip("anyio")
+    cleanup_finished = False
 
     async def app(scope, receive, send):
+        nonlocal cleanup_finished
+
         await receive()  # connect
         assert anyio.current_effective_deadline() == math.inf
 
@@ -26,10 +29,20 @@ async def test_quart_cleanup_timeout_starts_on_disconnect():
         deadline = anyio.current_effective_deadline()
         assert before + 30 <= deadline <= anyio.current_time() + 30
 
+        # Starlette cancels the app immediately after sending the disconnect.
+        client.cancel()
+        await anyio.sleep(0)
+        cleanup_finished = True
+
     receive = AsyncMock(
         side_effect=[{"type": "websocket.connect"}, {"type": "websocket.disconnect"}]
     )
-    await quart.QuartAsgiAppAdapter(app)({"type": "websocket"}, receive, AsyncMock())
+    with anyio.CancelScope() as client:
+        await quart.QuartAsgiAppAdapter(app)(
+            {"type": "websocket"}, receive, AsyncMock()
+        )
+
+    assert cleanup_finished
 
 
 async def test_turning_off_graphql_ws(http_client_class: type[HttpClient]):
