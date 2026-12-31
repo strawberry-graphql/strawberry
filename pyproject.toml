@@ -107,6 +107,7 @@ dev = [
   "codeflash>=0.19.1; python_version < '3.15'",
   "pre-commit",
   "protobuf (>=7.34.1,<8.0.0)",
+  "ty>=1.5.0",
 ]
 integrations = [
   "aiohttp>=3.7.4.post0,<4.0.0",
@@ -148,7 +149,6 @@ markers = [
   "django_db",
   "django",
   "fastapi",
-  "flaky",
   "flask",
   "litestar",
   "pydantic",

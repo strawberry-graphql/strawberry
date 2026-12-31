@@ -286,13 +286,23 @@ class BaseGraphQLWSHandler(Generic[Context, RootValue]):
             # Already finished (and released itself), or never existed
             return
 
+        # Ignore the operation's cancellation while letting cancellation of
+        # the connection propagate to the message loop.
         task.cancel()
-        with suppress(BaseException):
-            await task
+        await asyncio.gather(task, return_exceptions=True)
 
     async def cleanup(self) -> None:
-        for operation_id in list(self.tasks.keys()):
-            await self.cleanup_operation(operation_id)
+        cancellation: asyncio.CancelledError | None = None
+
+        for operation_id in list(self.tasks):
+            try:
+                await self.cleanup_operation(operation_id)
+            except asyncio.CancelledError as exc:
+                # Finish stopping the remaining operations before propagating it.
+                cancellation = exc
+
+        if cancellation is not None:
+            raise cancellation
 
     async def send_data_message(
         self, execution_result: ExecutionResult, operation_id: str
