@@ -217,6 +217,8 @@ def _is_same_default(first: object, second: object) -> bool:
         return (
             not (first.__closure__ or second.__closure__)
             and first.__code__ == second.__code__
+            and _is_same_default(first.__defaults__, second.__defaults__)
+            and _is_same_default(first.__kwdefaults__, second.__kwdefaults__)
         )
 
     if isinstance(first, Enum):
@@ -324,9 +326,6 @@ def _is_same_guard(first: object, second: object) -> bool:
             and len(first) == len(second)
             and all(_is_same_guard(a, b) for a, b in zip(first, second, strict=True))
         )
-
-    if type(first) is object:
-        return type(second) is object
 
     if isinstance(first, FunctionType):
         return _is_same_function(first, second)

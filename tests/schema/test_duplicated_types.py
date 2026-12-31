@@ -519,12 +519,57 @@ def role_extension(role: str) -> FieldExtension:
     return CheckRole()
 
 
-class WithSentinel(FieldExtension):
-    def __init__(self) -> None:
-        self.missing = object()
+class TokenGuard(FieldExtension):
+    def __init__(self, token: object) -> None:
+        self.token = token
+
+    def resolve(
+        self,
+        next_: Callable[..., Any],
+        source: Any,
+        info: strawberry.Info,
+        **kwargs: Any,
+    ) -> Any:
+        if info.context["token"] is not self.token:
+            raise PermissionError
+        return next_(source, info, **kwargs)
+
+
+SHARED_TOKEN = object()
+
+
+def account_with_captured_default(role: str, *, keyword_only: bool) -> type:
+    if keyword_only:
+
+        def helper(*, role: str = role) -> str:
+            return role
+    else:
+
+        def helper(role: str = role) -> str:
+            return role
+
+    def wrapped() -> str:
+        return helper()
+
+    return make_account(resolver=wrapped)
 
 
 GUARDED_ACCOUNTS = [
+    pytest.param(
+        lambda: account_with_captured_default("viewer", keyword_only=False),
+        lambda: account_with_captured_default("admin", keyword_only=False),
+        id="captured-function-default",
+    ),
+    pytest.param(
+        lambda: account_with_captured_default("viewer", keyword_only=True),
+        lambda: account_with_captured_default("admin", keyword_only=True),
+        id="captured-function-keyword-default",
+    ),
+    pytest.param(
+        lambda: make_account(extensions=[TokenGuard(object())]),
+        lambda: make_account(extensions=[TokenGuard(object())]),
+        id="different-identity-tokens",
+    ),
     pytest.param(
         lambda: make_account(extensions=[role_extension("viewer")]),
         lambda: make_account(extensions=[role_extension("admin")]),
@@ -601,14 +646,14 @@ def test_same_named_classes_guarded_differently_are_duplicated_types(
         lambda: make_account(extensions=[PermissionExtension([HasRole("admin")])]),
         lambda: make_account(directives=[Sensitive(reason="pii")]),
         lambda: make_account_with_resolver("redacted"),
-        lambda: make_account(extensions=[WithSentinel()]),
+        lambda: make_account(extensions=[TokenGuard(SHARED_TOKEN)]),
     ],
     ids=[
         "permission-classes",
         "permission-extension",
         "directives",
         "resolver",
-        "sentinel",
+        "shared-token",
     ],
 )
 def test_same_named_classes_guarded_in_the_same_way_are_the_same_type(

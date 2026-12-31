@@ -296,9 +296,10 @@ a value cast to a generic class, it raises `AmbiguousSpecializationError`.
 
 Strawberry checks every item in a list or tuple. If `Draft` extends `Article`, a
 page containing a draft followed by a regular article matches `Page[Article]`.
-Strawberry leaves iterators untouched. If an iterator could match several list
-specializations, use an explicit specialization to avoid
-`AmbiguousSpecializationError`.
+Strawberry leaves iterators untouched. When matching candidates require
+different item types, use an explicit specialization to avoid
+`AmbiguousSpecializationError`. When they require the same item type, Strawberry
+can use the other fields to choose the specialization.
 
 An ORM row can stand in for an object type. Strawberry avoids inferring
 `strawberry.ID` or `JSON` from the row itself. If more than one object

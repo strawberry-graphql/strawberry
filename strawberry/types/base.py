@@ -11,7 +11,6 @@ from typing import (
     ClassVar,
     Generic,
     Literal,
-    NamedTuple,
     Self,
     TypeGuard,
     TypeVar,
@@ -330,13 +329,17 @@ def check_is_not_undecorated_subclass(type_: object) -> None:
     raise UndecoratedSubclassError(type_, definition.origin, definition)
 
 
-class _Match(NamedTuple):
+@dataclasses.dataclass(order=True, frozen=True)
+class _Match:
     """Prefer named specializations, then known values, then closer classes."""
 
     fallback: bool = False
     unmatched_aliases: int = 0
     undecided: int = 0
     distance: int = 0
+    unknown_fields: tuple[tuple[str, object], ...] = dataclasses.field(
+        default=(), compare=False
+    )
 
 
 _EXACT = _Match()
@@ -441,6 +444,14 @@ def _match_type_argument(
     return _Match(distance=mro.index(expected) if expected in mro else len(mro))
 
 
+def _type_argument_key(type_: object) -> object:
+    if isinstance(type_, StrawberryContainer):
+        return type(type_), _type_argument_key(type_.of_type)
+    if definition := get_object_definition(type_):
+        return definition._specialization or definition.origin
+    return type_
+
+
 def resolve_specialization(
     root: Any, candidates: Sequence[ConcreteType], info: GraphQLResolveInfo
 ) -> AwaitableOrValue[str | None]:
@@ -449,8 +460,9 @@ def resolve_specialization(
 
     definition = get_object_definition(root, strict=True)
     best: _Match | None = None
-    names: list[str] = []
+    best_name: str | None = None
     custom = []
+    uncertain: list[tuple[str, tuple[tuple[str, object], ...]]] = []
 
     for candidate in candidates:
         target = candidate.definition
@@ -468,15 +480,18 @@ def resolve_specialization(
             continue
         if match == _EXACT:
             return implementation.name
+        if match.fallback:
+            uncertain.append((implementation.name, match.unknown_fields))
         if best is None or match < best:
-            best, names = match, [implementation.name]
-        elif match == best:
-            names.append(implementation.name)
+            best, best_name = match, implementation.name
 
     if best is not None:
-        if best.fallback and len(names) > 1:
-            raise AmbiguousSpecializationError(info.field_name, type(root), names)
-        return names[0]
+        # Rank known fields only when every unresolved field has the same type.
+        if best.fallback and any(fields != uncertain[0][1] for _, fields in uncertain):
+            raise AmbiguousSpecializationError(
+                info.field_name, type(root), [name for name, _ in uncertain]
+            )
+        return best_name
 
     predicates = (
         (obj.name, obj.is_type_of(root, info)) for obj in custom if obj.is_type_of
@@ -720,25 +735,27 @@ class StrawberryObjectDefinition(StrawberryType):
 
         # Only stored generic fields tell us anything about the type arguments.
         matches = []
+        unknown_fields = []
         has_resolver = False
         for generic, field in zip(definition.fields, self.fields, strict=True):
             if not generic.is_graphql_generic:
                 continue
             if generic.base_resolver:
                 has_resolver = True
+                unknown_fields.append((generic.name, _type_argument_key(field.type)))
                 continue
 
             match = _match_type_argument(field.type, getattr(root, generic.name))
             if match is None:
                 return None
             matches.append(match)
-
-        if any(m.fallback for m in matches):
-            return _FALLBACK
-        if has_resolver and all(m.undecided for m in matches):
-            return _FALLBACK
+            if match.fallback:
+                unknown_fields.append((generic.name, _type_argument_key(field.type)))
 
         return _Match(
+            fallback=any(m.fallback for m in matches)
+            or (has_resolver and all(m.undecided for m in matches)),
+            unknown_fields=tuple(unknown_fields),
             unmatched_aliases=int(alias is not None)
             + sum(m.unmatched_aliases for m in matches),
             undecided=sum(m.undecided for m in matches),

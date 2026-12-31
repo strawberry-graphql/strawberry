@@ -1512,3 +1512,66 @@ async def test_generic_row_awaits_custom_predicates(field: str):
     )
     assert not result.errors
     assert result.data == {field: {"__typename": "Accepted"}}
+
+
+@pytest.mark.parametrize("field", ["union", "interface"])
+@pytest.mark.parametrize("reverse", [False, True])
+@pytest.mark.parametrize("same_subject", [False, True])
+@pytest.mark.parametrize("wrapper", ["list", "list_of_boxes", "box_of_list"])
+def test_iterator_with_known_fields_only_ranks_equal_iterator_types(
+    field: str, reverse: bool, same_subject: bool, wrapper: str
+):
+    @strawberry.type
+    class Change(Result, Generic[A, B]):
+        actor: A
+        subject: B
+
+    other = User if same_subject else Memo
+    if wrapper == "list_of_boxes":
+        subject, other_subject = list[Box[User]], list[Box[other]]
+        item = Box(value=User(name="Ada"))
+    else:
+        subject, other_subject = list[User], list[other]
+        item = User(name="Ada")
+
+    values = iter([item])
+    value = values
+    if wrapper == "box_of_list":
+        subject, other_subject = Box[subject], Box[other_subject]
+        value = Box(value=values)
+
+    first = Change[Draft, subject]
+    second = Change[Article, other_subject]
+    if reverse:
+        first, second = second, first
+
+    root = Change(actor=Draft(body="draft"), subject=value)
+
+    @strawberry.type
+    class Query:
+        @strawberry.field
+        def union(self) -> first | second:  # type: ignore[valid-type]
+            return root
+
+        @strawberry.field
+        def interface(self) -> Result:
+            return root
+
+    result = strawberry.Schema(query=Query, types=[first, second]).execute_sync(
+        f"{{ {field} {{ __typename }} }}"
+    )
+
+    if same_subject:
+        assert not result.errors
+        expected = {
+            "list": "DraftUserListChange",
+            "list_of_boxes": "DraftUserBoxListChange",
+            "box_of_list": "DraftUserListBoxChange",
+        }[wrapper]
+        assert result.data == {field: {"__typename": expected}}
+    else:
+        assert result.data is None
+        assert result.errors
+        assert "more than one is possible" in result.errors[0].message
+
+    assert next(values) is item
