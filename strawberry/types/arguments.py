@@ -11,11 +11,13 @@ from typing import (
     get_args,
     get_origin,
 )
+from weakref import WeakKeyDictionary
 
 from strawberry.annotation import StrawberryAnnotation
 from strawberry.exceptions import MultipleStrawberryArgumentsError, UnsupportedTypeError
 from strawberry.scalars import is_scalar
 from strawberry.types.base import (
+    StrawberryContainer,
     StrawberryList,
     StrawberryMaybe,
     StrawberryOptional,
@@ -30,6 +32,7 @@ from strawberry.types.unset import UNSET
 if TYPE_CHECKING:
     from collections.abc import Iterable, Mapping
 
+    from strawberry.directive import StrawberryDirective, StrawberryDirectiveResolver
     from strawberry.schema.config import StrawberryConfig
     from strawberry.types.info import Info
     from strawberry.types.scalar import ScalarDefinition, ScalarWrapper
@@ -462,6 +465,33 @@ def argument(  # noqa: PLR0917
         metadata=metadata,
         graphql_type=graphql_type,
     )
+
+
+# the answer never changes for a directive, and checking it on every use of the
+# directive would slow down queries that use many directives
+_input_object_arguments: WeakKeyDictionary[StrawberryDirectiveResolver[Any], bool] = (
+    WeakKeyDictionary()
+)
+
+
+def _has_input_object_arguments(directive: StrawberryDirective) -> bool:
+    if (cached := _input_object_arguments.get(directive.resolver)) is not None:
+        return cached
+
+    result = any(_is_input_object(argument.type) for argument in directive.arguments)
+    _input_object_arguments[directive.resolver] = result
+
+    return result
+
+
+def _is_input_object(type_: StrawberryType | type) -> bool:
+    while isinstance(type_, StrawberryContainer):
+        type_ = type_.of_type
+
+    if isinstance(type_, LazyType):
+        return _is_input_object(type_.resolve_type())
+
+    return has_object_definition(type_)
 
 
 __all__ = [

@@ -22,8 +22,7 @@ from graphql.language import ListValueNode as GQLListValueNode
 from graphql.language import ObjectValueNode as GQLObjectValueNode
 from graphql.language import VariableNode as GQLVariableNode
 
-from strawberry.extensions.directives import _has_input_object_arguments
-from strawberry.types.arguments import convert_argument
+from strawberry.types.arguments import _has_input_object_arguments, convert_argument
 
 if TYPE_CHECKING:
     from collections.abc import Collection, Iterable

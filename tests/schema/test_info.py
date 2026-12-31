@@ -1,5 +1,5 @@
 import dataclasses
-import datetime
+import datetime as dt
 import json
 from enum import Enum
 from typing import Annotated, Any, Optional
@@ -501,7 +501,7 @@ def test_selected_fields_directives_converts_strawberry_input_types():
     @strawberry.input
     class FilterDirectiveInput:
         a: str
-        b: datetime.datetime
+        b: dt.datetime
         mode: FilterMode
         nested: NestedFilterInput
 
@@ -537,7 +537,7 @@ def test_selected_fields_directives_converts_strawberry_input_types():
     schema = strawberry.Schema(query=Query, directives=[filters])
     expected_input = FilterDirectiveInput(
         a="1",
-        b=datetime.datetime(2023, 10, 12, 0, 0),
+        b=dt.datetime(2023, 10, 12, 0, 0),
         mode=FilterMode.EXACT,
         nested=NestedFilterInput(case_sensitive=True),
     )
