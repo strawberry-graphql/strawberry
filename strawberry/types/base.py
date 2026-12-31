@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import dataclasses
-import functools
 from abc import ABC, abstractmethod
 from collections.abc import AsyncIterable, AsyncIterator, Iterable, Iterator, Mapping
 from typing import (
@@ -281,12 +280,6 @@ def get_object_definition(
 def _check_type_argument_has_no_field(
     cls: type, generic: type, parameter: TypeVar, argument: object
 ) -> None:
-    """Fail when a type argument carries a `strawberry.field()`.
-
-    The options of a `strawberry.field()` in an `Annotated` alias given to a
-    type parameter, like `Setting[StaffOnlyStr]`, configure no field, so they
-    would silently be ignored.
-    """
     from strawberry.exceptions import InvalidStrawberryFieldAnnotationError
     from strawberry.types.field import _contains_strawberry_field
 
@@ -300,42 +293,14 @@ def copy_object_type_with(
     type_: type[WithStrawberryObjectDefinition],
     type_var_map: Mapping[str, StrawberryType | type],
 ) -> type[WithStrawberryObjectDefinition]:
-    """Return the specialization of the generic object type `type_` for `type_var_map`.
+    """Bind the variables of an alias such as Edge[U] in the enclosing type."""
+    definition = get_object_definition(type_, strict=True)
+    if get_origin(type_) is None:
+        return definition.copy_with(type_var_map)
 
-    `type_var_map` has the arguments of the type parameters of the generic
-    type using `type_` in one of its fields. When `type_` is an alias with
-    type parameters of that type, like `Edge[U]` in `edges: list[Edge[U]]`,
-    they're replaced with their arguments, which are then given to the type
-    parameters of `Edge`, as they can have other names, like `T`, or be in
-    another order.
-    """
-    from strawberry.annotation import StrawberryAnnotation
-
-    origin = get_origin(type_)
-
-    if origin is not None:
-        arguments: list[StrawberryType | type] = []
-
-        for argument in get_args(type_):
-            resolved = StrawberryAnnotation(argument).resolve()
-
-            if has_object_definition(resolved):
-                if resolved.__strawberry_definition__.is_graphql_generic:
-                    resolved = copy_object_type_with(resolved, type_var_map)
-            elif isinstance(resolved, StrawberryType) and resolved.is_graphql_generic:
-                resolved = resolved.copy_with(type_var_map)
-
-            arguments.append(resolved)
-
-        type_var_map = dict(
-            zip(
-                (parameter.__name__ for parameter in origin.__parameters__),
-                arguments,
-                strict=True,
-            )
-        )
-
-    return type_.__strawberry_definition__.copy_with(type_var_map)
+    alias: Any = type_
+    args = tuple(type_var_map[p.__name__] for p in alias.__parameters__)
+    return definition.resolve_generic(alias[args])
 
 
 def check_is_not_undecorated_subclass(type_: object) -> None:
@@ -364,13 +329,9 @@ def check_is_not_undecorated_subclass(type_: object) -> None:
 
 
 class _Match(NamedTuple):
-    """Prefer declared specializations, then known values, then closer classes.
+    """Prefer named specializations, then known values, then closer classes."""
 
-    Compare the same three counts at every level, including nested generics.
-    For example, an Item[Article] holding a Draft still names Article even
-    when it is inside a Box or a list. A smaller tuple wins.
-    """
-
+    fallback: bool = False
     unmatched_aliases: int = 0
     undecided: int = 0
     distance: int = 0
@@ -378,21 +339,7 @@ class _Match(NamedTuple):
 
 _EXACT = _Match()
 _UNKNOWN = _Match(undecided=1)
-_NOT_LISTS = (str, bytes, bytearray, memoryview, Mapping)
-
-
-def _match_class(cls: type, base: type) -> _Match:
-    """How far `base` is from `cls` in its MRO, 0 when they're the same class.
-
-    A virtual subclass, registered on an ABC, is further than any real base.
-    """
-    if cls is base:
-        return _EXACT
-
-    try:
-        return _Match(distance=cls.__mro__.index(base))
-    except ValueError:
-        return _Match(distance=len(cls.__mro__))
+_FALLBACK = _Match(fallback=True)
 
 
 def _is_untyped_object(value: object) -> bool:
@@ -413,290 +360,126 @@ def _holds_object(expected: StrawberryType | type, value: object) -> bool:
     if isinstance(value, (list, tuple)):
         return any(_holds_object(expected, item) for item in value)
 
-    # An ORM row has no Strawberry definition. ID would stringify it and
-    # JSON would pass it through unchanged. Neither is evidence for choosing
-    # the scalar over an object type. Leave iterators untouched.
+    # ID and JSON also accept untyped rows, which may have guarded fields.
     return (expected is ID or expected is JSON) and _is_untyped_object(value)
 
 
 def _match_type_argument(
-    expected: StrawberryType | type, value: object, *, allow_untyped: bool
+    expected: StrawberryType | type, value: object
 ) -> _Match | None:
-    """Return None for incompatible values and _UNKNOWN for inconclusive ones."""
-    # these modules import this one
+    """None rules out a type. An unknown value leaves it possible."""
     from strawberry.types.cast import get_strawberry_type_cast
-    from strawberry.types.enum import StrawberryEnumDefinition, has_enum_definition
+    from strawberry.types.enum import StrawberryEnumDefinition
     from strawberry.types.union import StrawberryUnion
 
     if isinstance(expected, LazyType):
         expected = expected.resolve_type()
 
     if isinstance(expected, StrawberryOptional):
-        if value is None:
-            return _UNKNOWN
-
-        return _match_type_argument(
-            expected.of_type, value, allow_untyped=allow_untyped
+        return (
+            _UNKNOWN if value is None else _match_type_argument(expected.of_type, value)
         )
 
     if isinstance(expected, StrawberryList):
+        if isinstance(value, (str, bytes, bytearray, memoryview, Mapping)):
+            return None
         if not isinstance(value, (list, tuple)):
-            # Don't consume iterators to inspect their items.
-            if isinstance(value, _NOT_LISTS) or not isinstance(
-                value, (Iterable, AsyncIterable)
-            ):
-                return None
-            return _UNKNOWN
+            # Don't consume iterators to choose a type.
+            return _UNKNOWN if isinstance(value, (Iterable, AsyncIterable)) else None
 
-        # Every item must fit. Use the weakest known match so that a longer
-        # list doesn't outweigh the other fields.
+        # All items must fit, regardless of their order.
         weakest = None
         for item in value:
-            match = _match_type_argument(
-                expected.of_type, item, allow_untyped=allow_untyped
-            )
+            match = _match_type_argument(expected.of_type, item)
             if match is None:
                 return None
-            if match != _UNKNOWN and (weakest is None or match > weakest):
-                weakest = match
-
+            if match != _UNKNOWN:
+                weakest = max(weakest or _EXACT, match)
         return weakest or _UNKNOWN
 
     if isinstance(expected, StrawberryUnion):
-        matches = (
-            _match_type_argument(member, value, allow_untyped=allow_untyped)
-            for member in expected.types
-        )
+        matches = (_match_type_argument(member, value) for member in expected.types)
         return min((match for match in matches if match is not None), default=None)
 
     if isinstance(expected, StrawberryEnumDefinition):
-        value_type = type(value)
-        if (
-            has_enum_definition(value_type)
-            and value_type.__strawberry_definition__ is expected
-        ):
-            return _EXACT
-        return None
+        return _EXACT if isinstance(value, expected.wrapped_cls) else None
 
-    if has_object_definition(expected):
-        definition = expected.__strawberry_definition__
-
-        # objects cast with `strawberry.cast` belong to the type they're cast
-        # to, or to a specialization of it when it's a generic type
-        if (type_cast := get_strawberry_type_cast(value)) is not None:
-            if type_cast is definition.origin:
-                return _EXACT
-
-            if definition.concrete_of is not None:
-                if type_cast is definition.concrete_of.origin:
-                    # A cast to the generic class names no specialization.
-                    # Let the fallback reject a tie between several of them.
-                    return _UNKNOWN if allow_untyped else None
-
-                if _is_declared_specialization(definition, type_cast):
-                    return _EXACT
-
-            # an object cast to a type implementing the interface is one of
-            # its values, like an instance of that type. Object types only
-            # accept the objects cast to them, as their `is_type_of` does
+    actual = type(value)
+    if definition := get_object_definition(expected):
+        if cast_type := get_strawberry_type_cast(value):
             if (
-                definition.is_interface
-                and isinstance(type_cast, type)
-                and issubclass(type_cast, definition.origin)
+                cast_type is definition.origin
+                or cast_type == definition._specialization
             ):
-                return _match_class(type_cast, definition.origin)
+                return _EXACT
+            if definition.concrete_of and cast_type is definition.concrete_of.origin:
+                return _FALLBACK
+            if not definition.is_interface:
+                return None
+            actual = cast_type
+        elif not has_object_definition(value):
+            return _FALLBACK if _is_untyped_object(value) else None
+        elif definition.concrete_of:
+            return definition._match(value)
 
-            return None
+        expected = definition.origin
 
-        # An ORM row can be served as an object, but can't decide between
-        # different object types. Only consider it in the fallback pass.
-        if not has_object_definition(value):
-            return _UNKNOWN if allow_untyped and _is_untyped_object(value) else None
+    if not isinstance(expected, type):
+        return None if value is None or _holds_object(expected, value) else _UNKNOWN
 
-        if definition.concrete_of is not None:
-            return definition._get_implementation_match(
-                value, allow_untyped=allow_untyped
-            )
-
-        if not isinstance(value, definition.origin):
-            return None
-
-        return _match_class(type(value), definition.origin)
-
-    if isinstance(expected, type):
-        # GraphQL Float accepts integers. Prefer an exact Int match if
-        # both specializations are available.
-        if expected is float and type(value) is int:
-            return _Match(distance=1)
-
-        if not isinstance(value, expected):
-            return None
-
-        return _match_class(type(value), expected)
-
-    # A custom scalar or NewType supplies no positive evidence for a match.
-    if value is None or _holds_object(expected, value):
+    if actual is expected:
+        return _EXACT
+    if expected is float and actual is int:
+        return _Match(distance=1)
+    if not issubclass(actual, expected):
         return None
 
-    return _UNKNOWN
-
-
-def _is_same_type_argument(
-    first: StrawberryType | type, second: StrawberryType | type
-) -> bool:
-    """Whether two resolved type arguments are the same type.
-
-    Resolving an alias like `Edge[Article]` creates a new class every time, so
-    specializations are the same when they have the same type arguments.
-    """
-    from strawberry.types.union import StrawberryUnion
-
-    if isinstance(first, LazyType):
-        first = first.resolve_type()
-
-    if isinstance(second, LazyType):
-        second = second.resolve_type()
-
-    if first is second:
-        return True
-
-    if isinstance(first, StrawberryContainer):
-        return type(first) is type(second) and _is_same_type_argument(
-            first.of_type,
-            second.of_type,
-        )
-
-    if isinstance(first, StrawberryUnion):
-        return (
-            isinstance(second, StrawberryUnion)
-            and len(first.types) == len(second.types)
-            and all(
-                _is_same_type_argument(first_member, second_member)
-                for first_member, second_member in zip(
-                    first.types, second.types, strict=True
-                )
-            )
-        )
-
-    first_definition = get_object_definition(first)
-    second_definition = get_object_definition(second)
-
-    return (
-        first_definition is not None
-        and second_definition is not None
-        and first_definition.concrete_of is not None
-        and first_definition.concrete_of is second_definition.concrete_of
-        and _have_same_type_arguments(
-            first_definition.type_var_map, second_definition.type_var_map
-        )
-    )
-
-
-def _have_same_type_arguments(
-    first: Mapping[str, StrawberryType | type],
-    second: Mapping[str, StrawberryType | type],
-) -> bool:
-    return first.keys() == second.keys() and all(
-        _is_same_type_argument(argument, second[name])
-        for name, argument in first.items()
-    )
-
-
-def _is_declared_specialization(
-    definition: StrawberryObjectDefinition, alias: Any
-) -> bool:
-    """Whether `alias`, like `Page[Article]`, is the specialization `definition`.
-
-    Python keeps the alias an instance of a generic class is created from, as
-    in `Page[Article](items=[])`, in its `__orig_class__` attribute.
-    """
-    from strawberry.annotation import StrawberryAnnotation
-
-    origin = get_origin(alias)
-
-    if definition.concrete_of is None or origin is not definition.concrete_of.origin:
-        return False
-
-    try:
-        declared = {
-            parameter.__name__: StrawberryAnnotation(argument).resolve()
-            for parameter, argument in zip(
-                origin.__parameters__, get_args(alias), strict=True
-            )
-        }
-    except Exception:  # noqa: BLE001
-        # e.g. a forward reference that can't be evaluated from here, so the
-        # values of the object are compared instead
-        return False
-
-    return _have_same_type_arguments(declared, definition.type_var_map)
+    # Virtual subclasses of an ABC have no entry in the MRO.
+    mro = actual.__mro__
+    return _Match(distance=mro.index(expected) if expected in mro else len(mro))
 
 
 def resolve_specialization(
     root: Any, candidates: Sequence[ConcreteType], info: GraphQLResolveInfo
 ) -> str | None:
-    """Resolve a generic value within the current union or interface."""
+    """Pick the best match, requiring a unique candidate for untyped rows."""
     from strawberry.exceptions import AmbiguousSpecializationError
 
-    if best := get_implemented_type(root, candidates):
-        return cast("GraphQLObjectType", best.implementation).name
-
-    # An untyped row can fit several specializations. Only accept it when
-    # every other specialization has been ruled out.
     definition = get_object_definition(root, strict=True)
-    possible = []
+    best: _Match | None = None
+    names: list[str] = []
     custom = []
+
     for candidate in candidates:
         target = candidate.definition
         if not isinstance(target, StrawberryObjectDefinition):
             continue
 
         implementation = cast("GraphQLObjectType", candidate.implementation)
-        if target.concrete_of is definition:
-            if target._get_implementation_match(root, allow_untyped=True) is not None:
-                possible.append(implementation)
-        elif target.is_type_of is not None:
-            custom.append(implementation)
-
-    if len(possible) > 1:
-        raise AmbiguousSpecializationError(
-            info.field_name, type(root), [candidate.name for candidate in possible]
-        )
-
-    # Only an explicit predicate can accept an unrelated type. The default
-    # predicate also accepts every object implementing the same interface.
-    for candidate_type in possible or custom:
-        if candidate_type.is_type_of is None or candidate_type.is_type_of(root, info):
-            return candidate_type.name
-
-    return None
-
-
-def get_implemented_type(
-    root: Any, candidates: Iterable[ConcreteType]
-) -> ConcreteType | None:
-    """Return the closest matching type, keeping the first in case of a tie."""
-    best: ConcreteType | None = None
-    best_match: _Match | None = None
-
-    for candidate in candidates:
-        definition = candidate.definition
-
-        if not isinstance(definition, StrawberryObjectDefinition):
+        if target.concrete_of is not definition:
+            if target.is_type_of is not None:
+                custom.append(implementation)
             continue
 
-        match = definition._get_implementation_match(root)
-
+        match = target._match(root)
         if match is None:
             continue
-
         if match == _EXACT:
-            return candidate
+            return implementation.name
+        if best is None or match < best:
+            best, names = match, [implementation.name]
+        elif match == best:
+            names.append(implementation.name)
 
-        if best_match is None or match < best_match:
-            best, best_match = candidate, match
+    if best is not None:
+        if best.fallback and len(names) > 1:
+            raise AmbiguousSpecializationError(info.field_name, type(root), names)
+        return names[0]
 
-    return best
+    for obj in custom:
+        if obj.is_type_of and obj.is_type_of(root, info):
+            return obj.name
+    return None
 
 
 @dataclasses.dataclass(eq=False)
@@ -773,6 +556,9 @@ class StrawberryObjectDefinition(StrawberryType):
     """Whether the type is printed in the SDL. It stays part of the schema,
     available to introspection and execution, when it is False."""
 
+    # Keep the original alias to compare against the instance's __orig_class__.
+    _specialization: type | None = dataclasses.field(default=None, init=False)
+
     def __post_init__(self) -> None:
         # resolve `Self` annotation with the origin type
         for index, field in enumerate(self.fields):
@@ -782,23 +568,16 @@ class StrawberryObjectDefinition(StrawberryType):
     def resolve_generic(self, wrapped_cls: type) -> type:
         from strawberry.annotation import StrawberryAnnotation
 
-        passed_types = wrapped_cls.__args__  # type: ignore
-        params = wrapped_cls.__origin__.__parameters__  # type: ignore
+        arguments = {}
+        for param, arg in zip(
+            self.origin.__parameters__, get_args(wrapped_cls), strict=True
+        ):
+            _check_type_argument_has_no_field(self.origin, self.origin, param, arg)
+            arguments[param.__name__] = StrawberryAnnotation(arg).resolve()
 
-        # Make sure all passed_types are turned into StrawberryTypes
-        resolved_types = []
-        for param, passed_type in zip(params, passed_types, strict=True):
-            _check_type_argument_has_no_field(
-                self.origin, self.origin, param, passed_type
-            )
-            resolved_type = StrawberryAnnotation(passed_type).resolve()
-            resolved_types.append(resolved_type)
-
-        type_var_map = dict(
-            zip((param.__name__ for param in params), resolved_types, strict=True)
-        )
-
-        return self.copy_with(type_var_map)
+        result = self.copy_with(arguments)
+        get_object_definition(result, strict=True)._specialization = wrapped_cls
+        return result
 
     def copy_with(
         self, type_var_map: Mapping[str, StrawberryType | type]
@@ -902,109 +681,53 @@ class StrawberryObjectDefinition(StrawberryType):
         return type_params
 
     def is_implemented_by(self, root: type[WithStrawberryObjectDefinition]) -> bool:
-        """Whether `root`, an instance of a Strawberry type, is of this type.
+        match = self._match(root)
+        return match is not None and not match.fallback
 
-        For a specialization of a generic type, like `Edge[User]`, the values
-        of the generic fields of `root` are compared with the type arguments.
-        The object is rejected only when one of them definitely belongs to
-        another type: a field holding `None`, an empty list, or a value of a
-        type the comparison can't check, like a custom scalar, says nothing.
-        Fields with a resolver aren't looked at, as they hold no value, so an
-        object whose other generic fields say nothing can't be told to be of
-        this type, as the resolvers can return values of any type argument.
-        An object created from the specialization, like `Edge[User](...)`,
-        is of this type whatever its values say.
-        """
-        return self._get_implementation_match(root) is not None
-
-    def _get_implementation_match(
-        self, root: type[WithStrawberryObjectDefinition], *, allow_untyped: bool = False
-    ) -> _Match | None:
-        """How close `root` is to this type, `None` when it isn't of this type."""
-        # TODO: Support dicts
-        if isinstance(root, dict):
-            raise NotImplementedError
-
-        type_definition = root.__strawberry_definition__
-
-        if type_definition is self:
-            # No generics involved. Exact type match
+    def _match(self, root: type[WithStrawberryObjectDefinition]) -> _Match | None:
+        definition = get_object_definition(root, strict=True)
+        if definition is self:
             return _EXACT
-
-        if type_definition is not self.concrete_of:
-            # Either completely different type, or concrete type of a different generic
+        if definition is not self.concrete_of:
             return None
 
-        # an object created from this specialization, like `Page[Article](...)`,
-        # names it, whatever its values say, e.g. when its lists are empty
-        if self._is_declared_by(root):
-            return _EXACT
+        alias = getattr(root, "__orig_class__", None)
+        if alias is not None:
+            from strawberry.annotation import StrawberryAnnotation
 
-        # A different alias can still match by value when the declared
-        # specialization isn't in the schema.
-        unmatched_aliases = int(hasattr(root, "__orig_class__"))
-        distance = undecided = 0
-        decided = False
-        has_resolver_fields = False
+            # Evaluate lazy references the same way as the field annotation.
+            if (
+                alias == self._specialization
+                or StrawberryAnnotation(alias).annotation == self._specialization
+            ):
+                return _EXACT
 
-        # the fields of this specialization have the type arguments in place of
-        # the type parameters, in the same order as the fields of the generic type
-        for generic_field, field in zip(
-            type_definition.fields, self.fields, strict=True
-        ):
-            if not generic_field.is_graphql_generic:
+        # Only stored generic fields tell us anything about the type arguments.
+        matches = []
+        has_resolver = False
+        for generic, field in zip(definition.fields, self.fields, strict=True):
+            if not generic.is_graphql_generic:
+                continue
+            if generic.base_resolver:
+                has_resolver = True
                 continue
 
-            # a resolver holds no value to look at
-            if generic_field.base_resolver is not None:
-                has_resolver_fields = True
-                continue
-
-            value = getattr(root, generic_field.python_name)
-            match = _match_type_argument(field.type, value, allow_untyped=allow_untyped)
+            match = _match_type_argument(field.type, getattr(root, generic.name))
             if match is None:
                 return None
+            matches.append(match)
 
-            unmatched_aliases += match.unmatched_aliases
-            undecided += match.undecided
-            distance += match.distance
-            if not match.undecided:
-                decided = True
+        if any(m.fallback for m in matches):
+            return _FALLBACK
+        if has_resolver and all(m.undecided for m in matches):
+            return _FALLBACK
 
-        # the resolvers can return values of any type argument, and no stored
-        # value tells which one, so the object can't be told to be of this type
-        if has_resolver_fields and not decided and not allow_untyped:
-            return None
-
-        # No field holds a value of another type. This is a match
-        return _Match(unmatched_aliases, undecided, distance)
-
-    @functools.cached_property
-    def _declared_aliases(self) -> dict[Any, bool]:
-        """Whether each alias seen by `_is_declared_by` is this specialization."""
-        return {}
-
-    def _is_declared_by(self, root: object) -> bool:
-        """Whether `root` was created from this specialization of a generic type."""
-        alias = getattr(root, "__orig_class__", None)
-
-        if alias is None:
-            return False
-
-        # the alias is the same for every instance created from it, so the
-        # comparison is done once. The definition remembers it, so that
-        # nothing outlives the schema
-        try:
-            declared = self._declared_aliases.get(alias)
-        except TypeError:
-            # an alias with unhashable arguments can't be remembered
-            return False
-
-        if declared is None:
-            declared = _is_declared_specialization(self, alias)
-            self._declared_aliases[alias] = declared
-
-        return declared
+        return _Match(
+            unmatched_aliases=int(alias is not None)
+            + sum(m.unmatched_aliases for m in matches),
+            undecided=sum(m.undecided for m in matches),
+            distance=sum(m.distance for m in matches),
+        )
 
     @property
     def is_one_of(self) -> bool:
@@ -1026,7 +749,6 @@ __all__ = [
     "WithStrawberryObjectDefinition",
     "check_is_not_undecorated_subclass",
     "copy_object_type_with",
-    "get_implemented_type",
     "get_object_definition",
     "has_object_definition",
     "resolve_specialization",

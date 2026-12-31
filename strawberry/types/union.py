@@ -12,7 +12,7 @@ from typing import (
     get_origin,
 )
 
-from graphql import GraphQLNamedType, GraphQLUnionType
+from graphql import GraphQLUnionType
 
 from strawberry.annotation import StrawberryAnnotation
 from strawberry.exceptions import (
@@ -25,7 +25,6 @@ from strawberry.types.base import (
     StrawberryOptional,
     StrawberryType,
     copy_object_type_with,
-    get_implemented_type,
     get_object_definition,
     has_object_definition,
     resolve_specialization,
@@ -202,22 +201,17 @@ class StrawberryUnion(StrawberryType):
                 if name is not None:
                     return name
             else:
-                concrete = None
-                if definition is not None:
-                    members = (type_map[t.name] for t in type_.types)
-                    concrete = get_implemented_type(
-                        root, itertools.chain(members, type_map.values())
-                    )
+                for member in type_.types:
+                    if type_map[member.name].definition is definition:
+                        return member.name
 
-                if concrete is None:
+                if definition is None or not any(
+                    candidate.definition is definition
+                    for candidate in type_map.values()
+                ):
                     for member in type_.types:
-                        if member.is_type_of is not None and member.is_type_of(
-                            root, info
-                        ):
+                        if member.is_type_of and member.is_type_of(root, info):
                             return member.name
-                elif concrete.implementation in type_.types:
-                    assert isinstance(concrete.implementation, GraphQLNamedType)
-                    return concrete.implementation.name
 
             if definition is None:
                 raise WrongReturnTypeForUnion(info.field_name, str(type(root)))
