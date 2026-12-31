@@ -1,6 +1,16 @@
 CHANGELOG
 =========
 
+0.350.7 - 2026-12-31
+--------------------
+
+This release fixes Apollo Federation inline traces exposing error messages that
+`MaskErrors` masked in the GraphQL response.
+
+This release was contributed by [@patrick91](https://github.com/patrick91) in [#4947](https://github.com/strawberry-graphql/strawberry/pull/4947)
+
+Additional contributors: [@ampagent](https://github.com/ampagent)
+
 0.350.6 - 2026-12-31
 --------------------
 
