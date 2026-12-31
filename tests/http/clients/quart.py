@@ -13,7 +13,7 @@ from quart import Response as QuartResponse
 from quart import Websocket as QuartWebsocket
 from quart.datastructures import FileStorage
 from starlette.testclient import TestClient, WebSocketDenialResponse
-from starlette.types import Receive, Scope, Send
+from starlette.types import Message, Receive, Scope, Send
 from starlette.websockets import WebSocketDisconnect
 
 from strawberry.http import GraphQLHTTPResponse
@@ -84,11 +84,16 @@ class QuartAsgiAppAdapter:
         # https://github.com/pallets/quart/blob/b5593ca4c8c657564cdf2d35c9f0298fce63636b/src/quart/asgi.py#L347-L348
         scope["asgi"]["spec_version"] = "2.3"
 
-        # Starlette's test client cancels the app right after disconnecting, which
-        # servers don't do. If Quart is still waiting for the handler to finish, it
-        # raises a CancelledError that anyio doesn't recognize as its own.
-        with anyio.fail_after(30, shield=True):
-            await self.app(scope, receive, send)  # type: ignore
+        async def receive_message() -> Message:
+            message = await receive()
+            if message["type"] == "websocket.disconnect":
+                cleanup.deadline = anyio.current_time() + 30
+            return message
+
+        # Starlette cancels the app as soon as it sends the disconnect. Shield
+        # Quart until it finishes cleanup, without limiting the connection lifetime.
+        with anyio.fail_after(None, shield=True) as cleanup:
+            await self.app(scope, receive_message, send)  # type: ignore
 
 
 class QuartHttpClient(HttpClient):

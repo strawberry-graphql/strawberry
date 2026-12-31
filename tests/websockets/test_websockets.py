@@ -1,3 +1,8 @@
+import math
+from unittest.mock import AsyncMock
+
+import pytest
+
 from strawberry.http.async_base_view import AsyncBaseHTTPView
 from strawberry.subscriptions import GRAPHQL_TRANSPORT_WS_PROTOCOL, GRAPHQL_WS_PROTOCOL
 from strawberry.subscriptions.protocols.graphql_transport_ws.types import (
@@ -5,6 +10,26 @@ from strawberry.subscriptions.protocols.graphql_transport_ws.types import (
 )
 from tests.http.clients.base import HttpClient
 from tests.views.schema import schema
+
+
+@pytest.mark.quart
+async def test_quart_cleanup_timeout_starts_on_disconnect():
+    quart = pytest.importorskip("tests.http.clients.quart")
+    anyio = pytest.importorskip("anyio")
+
+    async def app(scope, receive, send):
+        await receive()  # connect
+        assert anyio.current_effective_deadline() == math.inf
+
+        before = anyio.current_time()
+        await receive()  # disconnect
+        deadline = anyio.current_effective_deadline()
+        assert before + 30 <= deadline <= anyio.current_time() + 30
+
+    receive = AsyncMock(
+        side_effect=[{"type": "websocket.connect"}, {"type": "websocket.disconnect"}]
+    )
+    await quart.QuartAsgiAppAdapter(app)({"type": "websocket"}, receive, AsyncMock())
 
 
 async def test_turning_off_graphql_ws(http_client_class: type[HttpClient]):
