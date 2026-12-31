@@ -1,0 +1,12 @@
+extend = "../../pyproject.toml"
+
+[lint.flake8-tidy-imports.banned-api]
+"strawberry.aiohttp".msg = "Integrations must share code through strawberry.http or strawberry.subscriptions"
+"strawberry.chalice".msg = "Integrations must share code through strawberry.http or strawberry.subscriptions"
+"strawberry.channels".msg = "Integrations must share code through strawberry.http or strawberry.subscriptions"
+"strawberry.django".msg = "Integrations must share code through strawberry.http or strawberry.subscriptions"
+"strawberry.fastapi".msg = "Integrations must share code through strawberry.http or strawberry.subscriptions"
+"strawberry.flask".msg = "Integrations must share code through strawberry.http or strawberry.subscriptions"
+"strawberry.litestar".msg = "Integrations must share code through strawberry.http or strawberry.subscriptions"
+"strawberry.quart".msg = "Integrations must share code through strawberry.http or strawberry.subscriptions"
+"strawberry.sanic".msg = "Integrations must share code through strawberry.http or strawberry.subscriptions"

@@ -6,29 +6,12 @@ import pytest
 
 from tests.views.schema import schema
 
+from .clients import HTTP_CLIENTS
 from .clients.base import HttpClient
 
 
 def _get_http_client_classes() -> Generator[Any, None, None]:
-    for client, module, marks in [
-        ("AioHttpClient", "aiohttp", [pytest.mark.aiohttp]),
-        ("AsgiHttpClient", "asgi", [pytest.mark.asgi]),
-        ("AsyncDjangoHttpClient", "async_django", [pytest.mark.django]),
-        ("AsyncFlaskHttpClient", "async_flask", [pytest.mark.flask]),
-        ("ChannelsHttpClient", "channels", [pytest.mark.channels]),
-        ("ChaliceHttpClient", "chalice", [pytest.mark.chalice]),
-        ("DjangoHttpClient", "django", [pytest.mark.django]),
-        ("FastAPIHttpClient", "fastapi", [pytest.mark.fastapi]),
-        ("FlaskHttpClient", "flask", [pytest.mark.flask]),
-        ("QuartHttpClient", "quart", [pytest.mark.quart]),
-        ("SanicHttpClient", "sanic", [pytest.mark.sanic]),
-        ("LitestarHttpClient", "litestar", [pytest.mark.litestar]),
-        (
-            "SyncChannelsHttpClient",
-            "channels",
-            [pytest.mark.channels, pytest.mark.django_db],
-        ),
-    ]:
+    for client, module, marks in HTTP_CLIENTS:
         try:
             client_class = getattr(
                 importlib.import_module(f".{module}", package="tests.http.clients"),

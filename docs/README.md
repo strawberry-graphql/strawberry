@@ -28,6 +28,8 @@ title: Strawberry docs
 - [Object types](./types/object-types.md)
 - [Interfaces](./types/interfaces.md)
 - [Input types](./types/input-types.md)
+- [Maybe](./types/maybe.md)
+- [UNSET](./types/unset.md)
 - [Enums](./types/enums.md)
 - [Generics](./types/generics.md)
 - [Resolvers](./types/resolvers.md)
@@ -41,6 +43,10 @@ title: Strawberry docs
 
 - [Schema codegen](./codegen/schema-codegen.md)
 - [Query codegen](./codegen/query-codegen.md)
+
+## CLI
+
+- [Locate definition](./cli/locate-definition.md)
 
 ## Guides
 

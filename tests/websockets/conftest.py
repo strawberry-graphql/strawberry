@@ -4,19 +4,13 @@ from typing import Any
 
 import pytest
 
+from tests.http.clients import WEBSOCKET_CLIENTS
 from tests.http.clients.base import HttpClient
 from tests.views.schema import schema
 
 
 def _get_http_client_classes() -> Generator[Any, None, None]:
-    for client, module, marks in [
-        ("AioHttpClient", "aiohttp", [pytest.mark.aiohttp]),
-        ("AsgiHttpClient", "asgi", [pytest.mark.asgi]),
-        ("ChannelsHttpClient", "channels", [pytest.mark.channels]),
-        ("FastAPIHttpClient", "fastapi", [pytest.mark.fastapi]),
-        ("LitestarHttpClient", "litestar", [pytest.mark.litestar]),
-        ("QuartHttpClient", "quart", [pytest.mark.quart]),
-    ]:
+    for client, module, marks in WEBSOCKET_CLIENTS:
         try:
             client_class = getattr(
                 importlib.import_module(f"tests.http.clients.{module}"), client

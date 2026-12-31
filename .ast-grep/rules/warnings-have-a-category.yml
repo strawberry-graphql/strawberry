@@ -1,0 +1,27 @@
+id: warnings-have-a-category
+language: python
+severity: error
+message: Pass a category to warnings.warn
+note: See AGENTS.md
+files:
+  - "strawberry/**/*.py"
+rule:
+  kind: call
+  all:
+    - has: {field: function, regex: '^(warnings\.)?warn$'}
+    - not:
+        has:
+          field: arguments
+          any:
+            - has: {kind: call, has: {field: function, regex: 'Warning$'}}
+            - has:
+                kind: keyword_argument
+                has: {field: value, kind: call, has: {field: function, regex: 'Warning$'}}
+            - has:
+                kind: keyword_argument
+                all:
+                  - has: {field: name, regex: '^category$'}
+                  - not: {has: {field: value, kind: none}}
+            - has:
+                not: {kind: none}
+                nthChild: {position: 2, ofRule: {not: {kind: keyword_argument}}}
