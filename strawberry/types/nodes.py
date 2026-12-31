@@ -14,12 +14,16 @@ from __future__ import annotations
 import dataclasses
 from typing import TYPE_CHECKING, Any, Union
 
+from graphql import get_argument_values
 from graphql.language import FieldNode as GQLFieldNode
 from graphql.language import FragmentSpreadNode as GQLFragmentSpreadNode
 from graphql.language import InlineFragmentNode as GQLInlineFragmentNode
 from graphql.language import ListValueNode as GQLListValueNode
 from graphql.language import ObjectValueNode as GQLObjectValueNode
 from graphql.language import VariableNode as GQLVariableNode
+
+from strawberry.extensions.directives import _has_input_object_arguments
+from strawberry.types.arguments import convert_argument
 
 if TYPE_CHECKING:
     from collections.abc import Collection, Iterable
@@ -28,6 +32,8 @@ if TYPE_CHECKING:
     from graphql.language import ArgumentNode as GQLArgumentNode
     from graphql.language import DirectiveNode as GQLDirectiveNode
     from graphql.language import ValueNode as GQLValueNode
+
+    from strawberry.schema.schema import Schema
 Arguments = dict[str, Any]
 Directives = dict[str, Arguments]
 Selection = Union["SelectedField", "FragmentSpread", "InlineFragment"]
@@ -66,12 +72,77 @@ def convert_arguments(
     return {node.name.value: convert_value(info, node.value) for node in nodes or ()}
 
 
+def _convert_directive_arguments(
+    info: GraphQLResolveInfo, node: GQLDirectiveNode
+) -> Arguments:
+    directive_name = node.name.value
+    schema: Schema | None = getattr(info.schema, "_strawberry_schema", None)
+
+    if schema is not None:
+        strawberry_directive = schema.get_directive_by_name(directive_name)
+        if strawberry_directive is not None:
+            directive_definition = info.schema.get_directive(directive_name)
+            if directive_definition is not None:
+                if not strawberry_directive.arguments:
+                    return {}
+
+                variable_values: Any = info.variable_values
+                if not hasattr(variable_values, "coerced"):
+                    from graphql.execution import values as execution_values
+
+                    variable_values_type = vars(execution_values).get("VariableValues")
+                    if variable_values_type is not None:
+                        variable_values = variable_values_type(
+                            {}, variable_values or {}
+                        )
+
+                coerced_arguments = get_argument_values(
+                    directive_definition, node, variable_values
+                )
+
+                strawberry_info = None
+                if (
+                    coerced_arguments
+                    and info.parent_type is not None
+                    and _has_input_object_arguments(strawberry_directive)
+                ):
+                    field = schema.get_field_for_type(
+                        field_name=info.field_name,
+                        type_name=info.parent_type.name,
+                    )
+                    if field is not None:
+                        strawberry_info = schema.config.info_class(
+                            _raw_info=info, _field=field
+                        )
+
+                return {
+                    graphql_name: convert_argument(
+                        value=coerced_arguments[graphql_name],
+                        type_=argument.type,
+                        scalar_registry=schema.schema_converter.scalar_registry,
+                        config=schema.config,
+                        info=strawberry_info,
+                        path=(graphql_name,),
+                    )
+                    for argument in strawberry_directive.arguments
+                    if (
+                        graphql_name := schema.config.name_converter.from_argument(
+                            argument
+                        )
+                    )
+                    in coerced_arguments
+                }
+
+    return convert_arguments(info, node.arguments)
+
+
 def convert_directives(
     info: GraphQLResolveInfo, nodes: Iterable[GQLDirectiveNode] | None
 ) -> Directives:
     """Return mapping of directives."""
     return {
-        node.name.value: convert_arguments(info, node.arguments) for node in nodes or ()
+        node.name.value: _convert_directive_arguments(info, node)
+        for node in nodes or ()
     }
 
 
