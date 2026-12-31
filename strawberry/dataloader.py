@@ -6,7 +6,6 @@ import dataclasses
 from abc import ABC, abstractmethod
 from asyncio import create_task, gather, get_event_loop
 from asyncio.futures import Future
-from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import (
     TYPE_CHECKING,
@@ -25,6 +24,7 @@ if TYPE_CHECKING:
         Callable,
         Hashable,
         Iterable,
+        Mapping,
         Sequence,
     )
 
@@ -271,7 +271,8 @@ def _freeze_cache_key(value: Any) -> Hashable:
     else:
         return value
 
-    if isinstance(value, Mapping):
+    value_type = type(value)
+    if value_type is dict:
         return (
             _MAPPING_KEY_TAG,
             frozenset(
@@ -279,13 +280,13 @@ def _freeze_cache_key(value: Any) -> Hashable:
                 for key, item in value.items()
             ),
         )
-    if isinstance(value, list):
+    if value_type is list:
         return (_LIST_KEY_TAG, tuple(_freeze_cache_key(item) for item in value))
-    if isinstance(value, tuple):
+    if value_type is tuple:
         return (_TUPLE_KEY_TAG, tuple(_freeze_cache_key(item) for item in value))
-    if isinstance(value, set):
+    if value_type is set:
         return (_SET_KEY_TAG, frozenset(_freeze_cache_key(item) for item in value))
-    if isinstance(value, frozenset):
+    if value_type is frozenset:
         return (
             _FROZENSET_KEY_TAG,
             frozenset(_freeze_cache_key(item) for item in value),
@@ -346,13 +347,9 @@ class _ValueCacheAdapter(AbstractCache[K, T]):
         value.add_done_callback(_on_done)
 
     def _store_result(self, key: K, future: Future[T]) -> None:
-        if future.cancelled():
+        if future.cancelled() or future.exception() is not None:
             return
-        try:
-            result = future.result()
-        except BaseException:  # noqa: BLE001
-            return
-        self.cache_map.set(key, result)
+        self.cache_map.set(key, future.result())
 
     def delete(self, key: K) -> None:
         pending_key = self._pending_key(key)

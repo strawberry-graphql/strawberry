@@ -884,6 +884,70 @@ async def test_value_cache_delete_missing_key_after_failed_load():
 
 
 @pytest.mark.asyncio
+async def test_value_cache_preserves_custom_container_subclass_identity():
+    class TaggedTuple(tuple):  # noqa: SLOT001
+        def __new__(cls, ns: str, value: int):
+            obj = super().__new__(cls, (value,))
+            obj.ns = ns
+            return obj
+
+        def __hash__(self) -> int:
+            return hash((self.ns, tuple.__getitem__(self, 0)))
+
+        def __eq__(self, other: object) -> bool:
+            return (
+                isinstance(other, TaggedTuple)
+                and self.ns == other.ns
+                and tuple.__eq__(self, other)
+            )
+
+    class TaggedList(list):
+        __hash__ = None
+        def __init__(self, ns: str, value: int):
+            super().__init__([value])
+            self.ns = ns
+
+        def __eq__(self, other: object) -> bool:
+            return (
+                isinstance(other, TaggedList)
+                and self.ns == other.ns
+                and list.__eq__(self, other)
+            )
+
+    class EqualityValueCache(AbstractValueCache[object, str]):
+        def __init__(self):
+            self.entries: list[tuple[object, str]] = []
+
+        def get(self, key: object) -> str | None:
+            for stored, val in self.entries:
+                if stored == key:
+                    return val
+            return None
+
+        def set(self, key: object, value: str) -> None:
+            self.entries.append((key, value))
+
+        def delete(self, key: object) -> None:
+            self.entries = [(k, v) for k, v in self.entries if k != key]
+
+        def clear(self) -> None:
+            self.entries.clear()
+
+    async def load(keys: list[object]) -> list[str]:
+        return [key.ns for key in keys]
+
+    loader = DataLoader(load_fn=load, cache_map=EqualityValueCache())
+    assert await loader.load_many([TaggedTuple("A", 1), TaggedTuple("B", 1)]) == [
+        "A",
+        "B",
+    ]
+    assert await loader.load_many([TaggedList("A", 1), TaggedList("B", 1)]) == [
+        "A",
+        "B",
+    ]
+
+
+@pytest.mark.asyncio
 async def test_custom_cache_key_fn():
     def custom_cache_key(key: list[int]) -> str:
         return ",".join(str(k) for k in key)
