@@ -484,7 +484,39 @@ def make_account_with_resolver(secret: str) -> type:
     return Account
 
 
+def permission_for_role(role: str) -> type[BasePermission]:
+    class CheckRole(BasePermission):
+        def has_permission(
+            self, source: Any, info: strawberry.Info, **kwargs: Any
+        ) -> bool:
+            return info.context["role"] == role
+
+    return CheckRole
+
+
+class PredicatePermission(BasePermission):
+    def __init__(self, allowed: bool) -> None:
+        self.check = lambda: allowed
+
+    def has_permission(self, source: Any, info: strawberry.Info, **kwargs: Any) -> bool:
+        return self.check()
+
+
 GUARDED_ACCOUNTS = [
+    pytest.param(
+        lambda: make_account(permission_classes=[permission_for_role("viewer")]),
+        lambda: make_account(permission_classes=[permission_for_role("admin")]),
+        id="permission-method-closure",
+    ),
+    pytest.param(
+        lambda: make_account(
+            extensions=[PermissionExtension([PredicatePermission(True)])]
+        ),
+        lambda: make_account(
+            extensions=[PermissionExtension([PredicatePermission(False)])]
+        ),
+        id="permission-predicate-closure",
+    ),
     pytest.param(
         make_account,
         lambda: make_account(permission_classes=[Deny]),

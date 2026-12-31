@@ -1416,3 +1416,52 @@ def test_generic_row_can_be_accepted_by_an_explicit_predicate(field: str):
     )
     assert not result.errors
     assert result.data == {field: {"__typename": "View", "name": "Ada"}}
+
+
+def test_nested_cast_to_a_specialization_implementing_an_interface():
+    @strawberry.type
+    class Entry(Result, Generic[T]):
+        node: T
+
+    @dataclasses.dataclass
+    class Row:
+        node: Article
+
+    value = strawberry.cast(Entry[Article], Row(node=Article(body="public")))
+    result = _resolve_box(
+        value,
+        Result,
+        Entry[Article],
+        "union",
+        selection="... on ArticleEntryBox { value { node { body } } }",
+    )
+    assert not result.errors
+    assert result.data == {
+        "union": {
+            "__typename": "ArticleEntryBox",
+            "value": {"node": {"body": "public"}},
+        }
+    }
+
+
+def test_nested_list_and_optional_are_distinct_specializations():
+    @strawberry.type
+    class Holder(Generic[A, B]):
+        box: Box[A] | Box[B]
+
+    @strawberry.type
+    class Query:
+        @strawberry.field
+        def holder(self) -> Holder[Article | None, list[Article]]:
+            return Holder(box=Box[list[Article]](value=[Article(body="hello")]))
+
+    schema = strawberry.Schema(query=Query)
+    result = schema.execute_sync(
+        "{ holder { box { __typename ... on ArticleListBox { value { body } } } } }"
+    )
+    assert not result.errors
+    assert result.data == {
+        "holder": {
+            "box": {"__typename": "ArticleListBox", "value": [{"body": "hello"}]}
+        }
+    }

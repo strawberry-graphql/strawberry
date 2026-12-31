@@ -110,7 +110,7 @@ class StrawberryContainer(StrawberryType):
     def __eq__(self, other: object) -> bool:
         if isinstance(other, StrawberryType):
             if isinstance(other, StrawberryContainer):
-                return self.of_type == other.of_type
+                return type(self) is type(other) and self.of_type == other.of_type
             return False
 
         return super().__eq__(other)
@@ -416,7 +416,7 @@ def _match_type_argument(
                 return _FALLBACK
             if not definition.is_interface:
                 return None
-            actual = cast_type
+            actual = get_origin(cast_type) or cast_type
         elif not has_object_definition(value):
             return _FALLBACK if _is_untyped_object(value) else None
         elif definition.concrete_of:

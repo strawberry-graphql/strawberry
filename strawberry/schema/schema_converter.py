@@ -318,8 +318,18 @@ def _is_same_guard(first: object, second: object) -> bool:
             and all(_is_same_guard(a, b) for a, b in zip(first, second, strict=True))
         )
 
+    if isinstance(first, FunctionType):
+        return _is_same_function(first, second)
+
     if not isinstance(first, (BasePermission, FieldExtension)):
         return _is_same_default(first, second)
+
+    if (
+        isinstance(first, BasePermission)
+        and isinstance(second, BasePermission)
+        and not _is_same_function(first.has_permission, second.has_permission)
+    ):
+        return False
 
     if _get_type_signature(type(first)) != _get_type_signature(type(second)):
         return False
@@ -1338,7 +1348,11 @@ class GraphQLCoreConverter:
             # objects can be cast to a generic type, like `strawberry.cast(Edge, row)`,
             # to return them as one of its specializations
             possible_cast_types = (
-                (object_type.origin, object_type.concrete_of.origin)
+                (
+                    object_type.origin,
+                    object_type.concrete_of.origin,
+                    object_type._specialization,
+                )
                 if object_type.concrete_of
                 else (object_type.origin,)
             )
