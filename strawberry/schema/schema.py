@@ -786,8 +786,9 @@ class Schema(BaseSchema):
                 self._process_errors(result.errors, context)
         if isinstance(result, GraphQLExecutionResult):
             result = ExecutionResult(data=result.data, errors=result.errors)
-        result.extensions = await extensions_runner.get_extensions_results(context)
+        # A failing operation hook may have replaced the resolver result.
         context.result = result
+        result.extensions = await extensions_runner.get_extensions_results(context)
         # The initial result of incremental delivery (only passed by `stream`) is
         # returned unconverted so transports keep its `has_next`/`pending`.
         return result  # type: ignore[return-value]
@@ -1028,11 +1029,7 @@ class Schema(BaseSchema):
             errors = [_coerce_error(exc)]
             execution_context.pre_execution_errors = errors
             self._process_errors(errors, execution_context)
-            return ExecutionResult(
-                data=None,
-                errors=errors,
-                extensions=extensions_runner.get_extensions_results_sync(),
-            )
+            execution_context.result = ExecutionResult(data=None, errors=errors)
         return ExecutionResult(
             data=execution_context.result.data,
             errors=execution_context.result.errors,
