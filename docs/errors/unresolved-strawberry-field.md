@@ -23,6 +23,12 @@ from __future__ import annotations
 from typing import Annotated
 
 import strawberry
+from strawberry.permission import BasePermission
+
+
+class IsAdmin(BasePermission):
+    def has_permission(self, source, info, **kwargs) -> bool:
+        return info.context["is_admin"]
 
 
 @strawberry.type
@@ -45,6 +51,37 @@ The same applies to a shared field, like `Annotated[Account, ADMIN_ONLY_FIELD]`,
 and to an `Annotated` alias with `strawberry.field()`, like
 `AdminOnly[Account]`.
 
+If the alias itself is defined later, Strawberry can only detect the field
+options when it resolves the alias, usually while building the schema.
+
+```python
+from typing import Annotated
+
+import strawberry
+from strawberry.permission import BasePermission
+
+
+class IsAdmin(BasePermission):
+    def has_permission(self, source, info, **kwargs) -> bool:
+        return info.context["is_admin"]
+
+
+@strawberry.type
+class User:
+    phone: "AdminOnlyPhone"
+
+
+AdminOnlyPhone = Annotated[str, strawberry.field(permission_classes=[IsAdmin])]
+
+
+@strawberry.type
+class Query:
+    user: User
+
+
+schema = strawberry.Schema(query=Query)  # raises UnresolvedStrawberryFieldError
+```
+
 ## How to fix this error
 
 Pass the options as the field's default instead of in `Annotated`. This works
@@ -54,6 +91,12 @@ for any type, including types that reference themselves:
 from __future__ import annotations
 
 import strawberry
+from strawberry.permission import BasePermission
+
+
+class IsAdmin(BasePermission):
+    def has_permission(self, source, info, **kwargs) -> bool:
+        return info.context["is_admin"]
 
 
 @strawberry.type
@@ -74,6 +117,12 @@ from __future__ import annotations
 from typing import Annotated
 
 import strawberry
+from strawberry.permission import BasePermission
+
+
+class IsAdmin(BasePermission):
+    def has_permission(self, source, info, **kwargs) -> bool:
+        return info.context["is_admin"]
 
 
 @strawberry.type
@@ -95,9 +144,15 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Annotated
 
 import strawberry
+from strawberry.permission import BasePermission
 
 if TYPE_CHECKING:
     from .accounts import Account
+
+
+class IsAdmin(BasePermission):
+    def has_permission(self, source, info, **kwargs) -> bool:
+        return info.context["is_admin"]
 
 
 @strawberry.type
@@ -111,25 +166,29 @@ class User:
 
 Python 3.14 and newer read the options of these annotations without any change.
 
-The names used by the options themselves, like a permission class, a directive
-or a default value, have to be defined before the type on every Python version,
-as the options are evaluated when the type is created:
+On every Python version, define permission classes and other names used in field
+options before the class that uses them. The same applies to `Annotated` aliases
+that carry field options.
+
+Define the alias first so Strawberry can read the permissions when it processes
+the class.
 
 ```python
-from __future__ import annotations
-
 from typing import Annotated
 
 import strawberry
+from strawberry.permission import BasePermission
 
 
-class IsAdmin(BasePermission): ...  # defined before `User`
+class IsAdmin(BasePermission):
+    def has_permission(self, source, info, **kwargs) -> bool:
+        return info.context["is_admin"]
+
+
+AdminOnly = Annotated[str, strawberry.field(permission_classes=[IsAdmin])]
 
 
 @strawberry.type
 class User:
-    account: Annotated[Account, strawberry.field(permission_classes=[IsAdmin])]
+    phone: AdminOnly
 ```
-
-An `Annotated` alias with `strawberry.field()`, like `AdminOnly[Account]`, has
-to be defined before the types that use it, on every Python version.

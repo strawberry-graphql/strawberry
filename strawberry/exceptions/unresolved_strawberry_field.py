@@ -31,7 +31,7 @@ class UnresolvedStrawberryFieldError(StrawberryException):
         elif undefined_names:
             reason = f"{names} aren't defined yet"
         else:
-            reason = "its annotation can't be evaluated yet"
+            reason = "its annotation couldn't be evaluated when the type was created"
 
         self.message = (
             f"The `strawberry.field()` options of field `{field_name}` on type "
@@ -42,7 +42,12 @@ class UnresolvedStrawberryFieldError(StrawberryException):
             f"on type `[underline]{cls.__name__}[/]` can't be read, because {reason}"
         )
         self.annotation_message = "annotation using names that aren't defined yet"
-        if in_options:
+        if not undefined_names and not in_options:
+            self.suggestion = (
+                f"Define the `Annotated` alias before `{cls.__name__}` or pass "
+                f"the options directly to `{field_name}: ... = strawberry.field(...)`."
+            )
+        elif in_options:
             # e.g. a permission class defined after the type
             self.suggestion = (
                 "The options are evaluated when the type is created, so define "

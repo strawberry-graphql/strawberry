@@ -12,8 +12,9 @@ import pytest
 
 import strawberry
 from strawberry.exceptions import (
-    IgnoredStrawberryFieldError,
     InvalidStrawberryFieldAnnotationError,
+    MultipleStrawberryFieldsError,
+    UnresolvedStrawberryFieldError,
 )
 from strawberry.permission import BasePermission
 
@@ -28,6 +29,24 @@ class IsAdmin(BasePermission):
 
 
 AdminOnly = Annotated[T, strawberry.field(permission_classes=[IsAdmin])]
+
+
+def test_duplicate_field_points_to_resolver_return_annotation():
+    pytest.importorskip("libcst")
+
+    with pytest.raises(MultipleStrawberryFieldsError) as error:
+
+        @strawberry.type
+        class User:
+            @strawberry.field
+            async def iban(self) -> AdminOnly[str]:
+                return "GB33BUKB20201555555555"
+
+    source = error.value.exception_source
+    assert source is not None
+    line = source.code.splitlines()[source.error_line - 1]
+    assert line[source.error_column : source.error_column_end] == "AdminOnly[str]"
+    assert "@strawberry.field" in source.code.splitlines()[source.start_line - 1]
 
 
 def test_class_attributes_keep_the_options_of_an_alias():
@@ -51,10 +70,10 @@ def test_class_attributes_keep_the_options_of_an_alias():
 
 
 @pytest.mark.raises_strawberry_exception(
-    IgnoredStrawberryFieldError,
+    MultipleStrawberryFieldsError,
     match=(
-        "`strawberry.field\\(\\)` in the annotation of field `iban` on type `User` "
-        "configures no field, so its options would be ignored"
+        "Field `iban` on type `User` is defined both by the resolver and by "
+        r"`strawberry.field\(\)` in its return annotation"
     ),
 )
 def test_resolver_return_annotations_cannot_carry_a_field():
@@ -66,11 +85,8 @@ def test_resolver_return_annotations_cannot_carry_a_field():
 
 
 @pytest.mark.raises_strawberry_exception(
-    IgnoredStrawberryFieldError,
-    match=(
-        "`strawberry.field\\(\\)` in the annotation of field `delete_user` on type "
-        "`Mutation` configures no field, so its options would be ignored"
-    ),
+    MultipleStrawberryFieldsError,
+    match=r"Field `delete_user` on type `Mutation` is defined both by the resolver and by",
 )
 def test_mutation_return_annotations_cannot_carry_a_field():
     @strawberry.type
@@ -81,8 +97,8 @@ def test_mutation_return_annotations_cannot_carry_a_field():
 
 
 @pytest.mark.raises_strawberry_exception(
-    IgnoredStrawberryFieldError,
-    match="`strawberry.field\\(\\)` in the annotation of field `iban` on type `User`",
+    MultipleStrawberryFieldsError,
+    match=r"Field `iban` on type `User` is defined both by the resolver and by",
 )
 def test_resolvers_passed_to_fields_cannot_carry_a_field():
     def get_iban() -> AdminOnly[str]:
@@ -94,8 +110,8 @@ def test_resolvers_passed_to_fields_cannot_carry_a_field():
 
 
 @pytest.mark.raises_strawberry_exception(
-    IgnoredStrawberryFieldError,
-    match="`strawberry.field\\(\\)` in the annotation of field `iban` on type `User`",
+    MultipleStrawberryFieldsError,
+    match=r"Annotation for field `iban` on type `User` cannot have multiple",
 )
 def test_graphql_type_cannot_carry_a_field():
     @strawberry.type
@@ -113,8 +129,8 @@ AdminOnlyPhone = Annotated[str, strawberry.field(permission_classes=[IsAdmin])]
 
 
 @pytest.mark.raises_strawberry_exception(
-    IgnoredStrawberryFieldError,
-    match="`strawberry.field\\(\\)` in the annotation of field `phone` on type `LateUser`",
+    UnresolvedStrawberryFieldError,
+    match=r"The `strawberry.field\(\)` options of field `phone` on type `LateUser`",
 )
 def test_aliases_defined_after_the_type_cannot_carry_a_field():
     @strawberry.type
@@ -143,10 +159,10 @@ class Setting(Generic[T]):
 
 
 @pytest.mark.raises_strawberry_exception(
-    IgnoredStrawberryFieldError,
+    InvalidStrawberryFieldAnnotationError,
     match=(
-        "`strawberry.field\\(\\)` in the argument `SecretSetting` gives to the type parameter `T` of "
-        "`Setting` configures no field"
+        "Type argument `T` of `Setting` in `SecretSetting` "
+        r"cannot contain `strawberry.field\(\)`"
     ),
 )
 def test_generic_base_arguments_cannot_carry_a_field():
@@ -162,11 +178,8 @@ def test_generic_base_arguments_cannot_carry_a_field():
 
 
 @pytest.mark.raises_strawberry_exception(
-    IgnoredStrawberryFieldError,
-    match=(
-        "`strawberry.field\\(\\)` in the argument given to the type parameter `T` of `Setting` "
-        "configures no field"
-    ),
+    InvalidStrawberryFieldAnnotationError,
+    match=r"Type argument `T` of `Setting` cannot contain `strawberry.field\(\)`",
 )
 def test_generic_aliases_cannot_carry_a_field():
     @strawberry.type
@@ -233,8 +246,8 @@ LateSecret = AdminOnly[str]
 
 
 @pytest.mark.raises_strawberry_exception(
-    IgnoredStrawberryFieldError,
-    match=r"`strawberry.field\(\)` in the annotation of field `secret` on type `LateResolverQuery`",
+    MultipleStrawberryFieldsError,
+    match=r"Field `secret` on type `LateResolverQuery` is defined both by the resolver and by",
 )
 def test_overridden_resolver_annotation_is_checked_after_the_alias_is_defined():
     strawberry.Schema(query=LateResolverQuery)

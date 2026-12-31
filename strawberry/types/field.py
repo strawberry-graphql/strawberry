@@ -21,11 +21,11 @@ from typing import (
 
 from strawberry.annotation import StrawberryAnnotation
 from strawberry.exceptions import (
-    IgnoredStrawberryFieldError,
     InvalidArgumentTypeError,
     InvalidDefaultFactoryError,
     InvalidStrawberryFieldAnnotationError,
     MultipleStrawberryFieldsError,
+    UnresolvedStrawberryFieldError,
 )
 from strawberry.types.base import (
     StrawberryType,
@@ -458,13 +458,17 @@ class StrawberryField(dataclasses.Field):
         if self.python_name is None or not isinstance(self.origin, type):
             return False
 
-        self._check_annotation_has_no_field(annotation)
+        resolver = self.base_resolver
+        resolver_annotation = resolver.type_annotation if resolver else None
+        self._check_annotation_has_no_field(
+            annotation,
+            resolver=resolver if resolver_annotation is self.type_annotation else None,
+        )
 
         # the return annotation of the resolver, when the annotation of the
         # attribute replaces it, like `a: str = strawberry.field(resolver=fn)`
         if (
-            self.base_resolver is not None
-            and (resolver_annotation := self.base_resolver.type_annotation) is not None
+            resolver_annotation is not None
             and resolver_annotation is not self.type_annotation
         ):
             # this annotation isn't the type of the field, so one that can't be
@@ -476,11 +480,13 @@ class StrawberryField(dataclasses.Field):
                 # A forward reference may resolve when the schema is built.
                 return False
 
-            self._check_annotation_has_no_field(evaluated)
+            self._check_annotation_has_no_field(evaluated, resolver=resolver)
 
         return True
 
-    def _check_annotation_has_no_field(self, annotation: object) -> None:
+    def _check_annotation_has_no_field(
+        self, annotation: object, *, resolver: StrawberryResolver | None
+    ) -> None:
         if not _contains_strawberry_field(annotation, at_field_annotation_root=False):
             return
 
@@ -494,8 +500,23 @@ class StrawberryField(dataclasses.Field):
                 cls=self.origin,
             )
 
-        raise IgnoredStrawberryFieldError(
-            self.origin, field_name=self.python_name, resolver=self.base_resolver
+        # A resolver or an explicit field (e.g. graphql_type=...) already
+        # defines this field. A plain attribute only gets a StrawberryField
+        # later, when the class is processed.
+        if resolver is not None or (
+            dataclasses.is_dataclass(self.origin)
+            and isinstance(
+                self.origin.__dataclass_fields__.get(self.python_name), StrawberryField
+            )
+        ):
+            raise MultipleStrawberryFieldsError(
+                self.python_name, self.origin, resolver=resolver
+            )
+
+        # A plain attribute can still contain field options if the alias
+        # wasn't defined when the class was processed.
+        raise UnresolvedStrawberryFieldError(
+            self.python_name, self.origin, undefined_names=()
         )
 
     def copy_with(

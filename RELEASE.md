@@ -30,9 +30,10 @@ type the arguments written in the alias. `Thread[Article, Memo]` publishes
 `node: Memo!` where it used to publish `node: Article!`, and the inner type is
 named after its own arguments: `IntEdge` instead of `IntStrEdge`.
 
-A `strawberry.field()` in an annotation where it configures no field, like the
-return annotation of a resolver, now raises `IgnoredStrawberryFieldError`
-instead of silently dropping its options.
+A resolver with `strawberry.field()` in its return annotation now raises
+`MultipleStrawberryFieldsError`. Put permissions and other field options on
+the resolver decorator. Strawberry also reports field options in aliases
+defined too late or passed as generic type arguments.
 
 Re-declaring an inherited field as `strawberry.Private` now removes it from the
 schema, on object and input types. If the input constructor requires a private

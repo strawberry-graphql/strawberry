@@ -12,7 +12,6 @@ from .duplicated_type_name import DuplicatedTypeName
 from .exception import StrawberryException, UnableToFindExceptionSource
 from .guarded_field_override import GuardedFieldOverrideError
 from .handler import setup_exception_handler
-from .ignored_strawberry_field import IgnoredStrawberryFieldError
 from .invalid_argument_type import InvalidArgumentTypeError
 from .invalid_one_of_input_field import InvalidOneOfInputFieldError
 from .invalid_strawberry_field_annotation import InvalidStrawberryFieldAnnotationError
@@ -301,7 +300,6 @@ __all__ = [
     "FieldWithResolverAndDefaultFactoryError",
     "FieldWithResolverAndDefaultValueError",
     "GuardedFieldOverrideError",
-    "IgnoredStrawberryFieldError",
     "InvalidArgumentTypeError",
     "InvalidCustomContext",
     "InvalidDefaultFactoryError",

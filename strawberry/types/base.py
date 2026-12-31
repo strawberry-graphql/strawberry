@@ -288,12 +288,12 @@ def _check_type_argument_has_no_field(
     type parameter, like `Setting[StaffOnlyStr]`, configure no field, so they
     would silently be ignored.
     """
-    from strawberry.exceptions import IgnoredStrawberryFieldError
+    from strawberry.exceptions import InvalidStrawberryFieldAnnotationError
     from strawberry.types.field import _contains_strawberry_field
 
     if _contains_strawberry_field(argument, at_field_annotation_root=False):
-        raise IgnoredStrawberryFieldError(
-            cls, type_parameter=parameter.__name__, generic=generic
+        raise InvalidStrawberryFieldAnnotationError(
+            parameter.__name__, cls, generic=generic
         )
 
 

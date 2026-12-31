@@ -215,13 +215,14 @@ names: list[Annotated[str, strawberry.field(description="A name")]]
 names: Annotated[list[str], strawberry.field(description="The names")]
 ```
 
-Strawberry only reads `strawberry.field()` from the annotation of a class
-attribute. In the return annotation of a resolver, in an `Annotated` alias
-defined after the type using it, or in a type argument of a generic type, like
-`Setting[AdminOnly[str]]`, it configures no field, so Strawberry raises an
-[`IgnoredStrawberryFieldError`](https://errors.strawberry.rocks/ignored-strawberry-field)
-instead of ignoring its options. Pass the options to the `@strawberry.field()`
-decorator of a resolver instead.
+Define `Annotated` aliases that carry field options before the classes that use
+them. Use them on class attributes. For a generic class, put the options on the
+field itself. Passing them in a type argument such as `Setting[AdminOnly[str]]`
+is invalid.
+
+For a resolver, put the options on the `@strawberry.field()` decorator. Adding
+`strawberry.field()` to its return annotation defines the field twice and raises
+[`MultipleStrawberryFieldsError`](https://errors.strawberry.rocks/multiple-strawberry-fields).
 
 ## API
 
