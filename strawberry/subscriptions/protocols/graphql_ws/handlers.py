@@ -191,10 +191,8 @@ class BaseGraphQLWSHandler(Generic[Context, RootValue]):
         await self.websocket.close(code=1000, reason="")
 
     async def handle_start(self, message: StartMessage) -> None:
-        if not self.connection_acknowledged:
-            await self.websocket.close(code=4401, reason="Unauthorized")
-            return
-
+        # Validate before the acknowledgement gate, so a malformed start is
+        # ignored (as promised for this protocol) instead of closing with 4401.
         operation_id = message.get("id")
         payload = message.get("payload")
         if (
@@ -207,6 +205,10 @@ class BaseGraphQLWSHandler(Generic[Context, RootValue]):
             or not isinstance(payload.get("operationName"), (str, type(None)))
             or not isinstance(payload.get("variables"), (dict, type(None)))
         ):
+            return
+
+        if not self.connection_acknowledged:
+            await self.websocket.close(code=4401, reason="Unauthorized")
             return
 
         # Clean up existing operation with same ID to prevent task leaks

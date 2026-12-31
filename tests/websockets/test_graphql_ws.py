@@ -164,6 +164,27 @@ async def test_malformed_messages_are_ignored(ws: WebSocketClient, message):
 
 
 @pytest.mark.parametrize(
+    "message",
+    [
+        {"type": "start", "id": "1"},
+        {"type": "start", "id": ["1"], "payload": {"query": "{ hello }"}},
+        {"type": "start", "id": "1", "payload": "{ hello }"},
+    ],
+)
+async def test_malformed_start_before_connection_init_is_ignored(
+    ws_raw: WebSocketClient, message
+):
+    await ws_raw.send_legacy_message(message)
+
+    # The malformed start is ignored, so the socket stays open and the
+    # normal handshake still works.
+    await ws_raw.send_legacy_message({"type": "connection_init"})
+    ack = await ws_raw.receive_json()
+    assert ack["type"] == "connection_ack"
+    assert not ws_raw.closed
+
+
+@pytest.mark.parametrize(
     ("extra_payload", "expected_message"),
     [
         ({}, "Hi1"),
