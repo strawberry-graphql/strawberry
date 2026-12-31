@@ -346,6 +346,8 @@ class AsyncBaseHTTPView(
         request_data: GraphQLRequestData,
     ) -> ExecutionResult:
         allowed_operation_types = OperationType.from_http(request_adapter.method)
+        # Subscriptions need a streaming transport, which execute_single does not use.
+        allowed_operation_types = allowed_operation_types - {OperationType.SUBSCRIPTION}
 
         if not self.allow_queries_via_get and request_adapter.method == "GET":
             allowed_operation_types = allowed_operation_types - {OperationType.QUERY}
