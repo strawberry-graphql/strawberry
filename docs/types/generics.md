@@ -262,9 +262,10 @@ class Query:
 
 Some values don't tell the type: `None`, an empty list, a field with a resolver,
 or a value of a scalar Strawberry can't check, like `strawberry.ID` or a custom
-scalar. When no value tells which specialization the object is, and more than
-one is possible, Strawberry raises an `AmbiguousSpecializationError` instead of
-picking one. Create the object from the specialization to say which one it is:
+scalar. If several specializations match equally well, Strawberry picks the
+first. If none matches and several are possible, Strawberry raises an
+`AmbiguousSpecializationError`. Create the object from the specialization to
+say which one it is:
 
 ```python
 @strawberry.field

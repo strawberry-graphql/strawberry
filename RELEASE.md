@@ -5,12 +5,12 @@ release type: minor
 This release fixes several cases where a field was served without the permission
 classes it was declared with, or a field hidden with `strawberry.Private` was
 still published. Some schemas that built before now fail to build, see the
-[breaking changes](https://strawberry.rocks/docs/breaking-changes/0.349.0).
+[breaking changes](https://strawberry.rocks/docs/breaking-changes/0.351.0).
 
 When a union or interface field returns an instance of a generic type, every
 generic field is now compared with the type arguments of each specialization,
-and the closest match wins whatever the order of the types: an exact type
-argument over a subclass of it. Before, one matching field was enough, so a
+and an exact type match takes precedence over a subclass match. Before, one
+matching field was enough, so a
 `Change(author=user, target=memo)` returned for
 `Change[User, Article] | Change[User, Memo]` was served as `UserArticleChange`,
 without the permission classes of `Memo`'s fields. An object whose values match
