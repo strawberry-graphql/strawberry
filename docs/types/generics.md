@@ -264,8 +264,8 @@ Some values don't tell the type: `None`, an empty list, a field with a resolver,
 or a value of a scalar Strawberry can't check, like `strawberry.ID` or a custom
 scalar. If several specializations match equally well, Strawberry picks the
 first. If none matches and several are possible, Strawberry raises an
-`AmbiguousSpecializationError`. Create the object from the specialization to
-say which one it is:
+`AmbiguousSpecializationError`. Create the object from the specialization to say
+which one it is:
 
 ```python
 @strawberry.field
