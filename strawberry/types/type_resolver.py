@@ -266,7 +266,7 @@ def _get_fields(
     inherited, declared_on = _get_inherited_declarations(cls)
 
     # then we can proceed with finding the fields for the current class
-    for field in dataclasses.fields(cls):  # type: ignore
+    for field in dataclasses.fields(cls):
         declarations = inherited.get(field.name, [])
 
         if (
@@ -370,8 +370,8 @@ def _get_fields(
         else:
             # A Private override is absent from the parent's GraphQL fields,
             # but its dataclass field still identifies the declaring module.
-            origin = declared_on.get(id(field), cls)
-            module = sys.modules[origin.__module__]
+            declaring_class = declared_on.get(id(field), cls)
+            module = sys.modules[declaring_class.__module__]
             annotation = field.type
 
             if isinstance(annotation, str) and declarations:
@@ -391,7 +391,10 @@ def _get_fields(
                     annotation=field.type,
                     namespace=module.__dict__,
                 ),
-                origin=origin,
+                # A plain dataclass supplies the annotation, not a GraphQL type.
+                origin=declaring_class
+                if has_object_definition(declaring_class)
+                else cls,
                 default=getattr(cls, field.name, dataclasses.MISSING),
             )
 
