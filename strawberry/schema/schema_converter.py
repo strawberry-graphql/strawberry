@@ -134,66 +134,66 @@ def resolve_lazy_type(type_: object) -> object:
 
 
 def is_same_type(left: object, right: object) -> bool:
+    """Compare field type references, including types from reimported modules."""
     left = resolve_lazy_type(left)
     right = resolve_lazy_type(right)
-
     if left is right:
         return True
 
-    left_definition = get_object_definition(left)
-    right_definition = get_object_definition(right)
+    if isinstance(left, ScalarWrapper):
+        left = left._scalar_definition
+    if isinstance(right, ScalarWrapper):
+        right = right._scalar_definition
 
-    if left_definition is None or right_definition is None:
+    if type(left) is not type(right):
         return False
 
-    return is_same_type_definition(left_definition, right_definition)
+    if isinstance(left, StrawberryContainer):
+        assert isinstance(right, StrawberryContainer)
+        return is_same_type(left.of_type, right.of_type)
 
-
-def _get_type_signature(type_: object) -> object:
-    """A representation of a field's type that survives reimports.
-
-    Types are described by their names rather than compared as objects, as
-    a reimported module creates new class objects for the same types.
-    """
-    type_ = resolve_lazy_type(type_)
-
-    if isinstance(type_, LazyType):
-        type_ = type_.resolve_type()
-
-    if isinstance(type_, StrawberryContainer):
-        return (type(type_).__name__, _get_type_signature(type_.of_type))
-
-    if isinstance(type_, StrawberryUnion):
+    if isinstance(left, StrawberryUnion):
+        assert isinstance(right, StrawberryUnion)
         return (
-            "union",
-            type_.graphql_name,
-            tuple(_get_type_signature(member) for member in type_.types),
+            left.graphql_name == right.graphql_name
+            and len(left.types) == len(right.types)
+            and all(
+                is_same_type(a, b) for a, b in zip(left.types, right.types, strict=True)
+            )
         )
 
-    if isinstance(type_, StrawberryEnumDefinition):
-        return ("enum", type_.name, tuple(value.name for value in type_.values))
+    if isinstance(left, StrawberryEnumDefinition):
+        assert isinstance(right, StrawberryEnumDefinition)
+        return left.name == right.name and [v.name for v in left.values] == [
+            v.name for v in right.values
+        ]
 
-    if isinstance(type_, ScalarWrapper):
-        type_ = type_._scalar_definition
+    if isinstance(left, ScalarDefinition):
+        assert isinstance(right, ScalarDefinition)
+        return left.name == right.name
 
-    if isinstance(type_, ScalarDefinition):
-        return ("scalar", type_.name)
+    left_definition = get_object_definition(left)
+    right_definition = get_object_definition(right)
+    if left_definition is not None or right_definition is not None:
+        if left_definition is None or right_definition is None:
+            return False
+        if left_definition.type_var_map.keys() != right_definition.type_var_map.keys():
+            return False
+        if not all(
+            is_same_type(argument, right_definition.type_var_map[name])
+            for name, argument in left_definition.type_var_map.items()
+        ):
+            return False
+        left, right = left_definition.origin, right_definition.origin
 
-    if (definition := get_object_definition(type_)) is not None:
+    if isinstance(left, type):
+        assert isinstance(right, type)
         return (
-            "object",
-            definition.origin.__module__,
-            definition.origin.__qualname__,
-            tuple(
-                _get_type_signature(argument)
-                for argument in definition.type_var_map.values()
-            ),
+            left.__module__ == right.__module__
+            and left.__qualname__ == right.__qualname__
         )
 
-    return (
-        getattr(type_, "__module__", None),
-        getattr(type_, "__qualname__", None) or repr(type_),
-    )
+    return left == right
 
 
 def _is_same_default(first: object, second: object) -> bool:
@@ -205,11 +205,11 @@ def _is_same_default(first: object, second: object) -> bool:
     if first is second:
         return True
 
-    if _get_type_signature(type(first)) != _get_type_signature(type(second)):
+    if not is_same_type(type(first), type(second)):
         return False
 
     if isinstance(first, type):
-        return _get_type_signature(first) == _get_type_signature(second)
+        return is_same_type(first, second)
 
     if isinstance(first, FunctionType):
         assert isinstance(second, FunctionType)
@@ -338,7 +338,7 @@ def _is_same_guard(first: object, second: object) -> bool:
     if type(first) is not type(second) and "<locals>" in type(first).__qualname__:
         return False
 
-    if _get_type_signature(type(first)) != _get_type_signature(type(second)):
+    if not is_same_type(type(first), type(second)):
         return False
 
     first_state = getattr(first, "__dict__", None)
@@ -382,8 +382,13 @@ def _have_same_guards(first: StrawberryField, second: StrawberryField) -> bool:
     resolver, so that serving one as the other changes nothing.
     """
     if (
-        [_get_type_signature(permission) for permission in first.permission_classes]
-        != [_get_type_signature(permission) for permission in second.permission_classes]
+        len(first.permission_classes) != len(second.permission_classes)
+        or not all(
+            is_same_type(a, b)
+            for a, b in zip(
+                first.permission_classes, second.permission_classes, strict=True
+            )
+        )
         or not _is_same_guard(first.extensions, second.extensions)
         or not _is_same_default(
             _get_declared_directives(first), _get_declared_directives(second)
@@ -423,7 +428,7 @@ def _have_same_fields(
         return all(
             first.python_name == second.python_name
             and first.graphql_name == second.graphql_name
-            and _get_type_signature(first.type) == _get_type_signature(second.type)
+            and is_same_type(first.type, second.type)
             and (
                 _is_same_default(first.default_value, second.default_value)
                 # Factories like uuid4 produce a new value for each field.
@@ -534,7 +539,13 @@ def field_contains_type(field: StrawberryField, type_: Any) -> bool:
     if typing.get_origin(target_type) is not None:
         target_type = StrawberryAnnotation(target_type).resolve()
 
-    return any(is_same_type(union_type, target_type) for union_type in field_type.types)
+    target_definition = get_object_definition(target_type)
+    return target_definition is not None and any(
+        is_same_type_definition(definition, target_definition)
+        for union_type in field_type.types
+        if (definition := get_object_definition(resolve_lazy_type(union_type)))
+        is not None
+    )
 
 
 FieldType = TypeVar(
