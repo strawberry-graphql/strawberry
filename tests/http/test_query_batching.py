@@ -202,3 +202,27 @@ async def test_returns_error_when_trying_too_many_operations(
 
     assert response.status_code == 400
     assert "Too many operations" in response.text
+
+
+async def test_batching_reports_subscription_error_without_failing_other_operations(
+    batching_http_client: HttpClient,
+):
+    response = await batching_http_client.post(
+        url="/graphql",
+        json=[
+            {"query": "{ hello }"},
+            {"query": 'subscription { echo(message: "Hello world") }'},
+        ],
+        headers={"content-type": "application/json"},
+    )
+
+    assert response.status_code == 200
+    assert response.json[0] == {
+        "data": {"hello": "Hello world"},
+        "extensions": {"example": "example"},
+    }
+    assert response.json[1]["data"] is None
+    assert (
+        response.json[1]["errors"][0]["message"]
+        == "subscriptions are not allowed when using POST"
+    )

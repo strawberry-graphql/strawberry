@@ -94,6 +94,7 @@ class SyncBaseHTTPView(
                     context=context,
                     root_value=root_value,
                     request_data=data,
+                    is_batch=True,
                 )
                 for data in request_data
             ]
@@ -115,6 +116,7 @@ class SyncBaseHTTPView(
         context: Context,
         root_value: RootValue | None,
         request_data: GraphQLRequestData,
+        is_batch: bool = False,
     ) -> ExecutionResult:
         allowed_operation_types = OperationType.from_http(request_adapter.method)
         # Sync views cannot stream subscription results.
@@ -136,9 +138,10 @@ class SyncBaseHTTPView(
         except CannotGetOperationTypeError as e:
             raise HTTPException(400, e.as_http_error_reason()) from e
         except InvalidOperationTypeError as e:
-            raise HTTPException(
-                400, e.as_http_error_reason(request_adapter.method)
-            ) from e
+            reason = e.as_http_error_reason(request_adapter.method)
+            if is_batch and e.operation_type == OperationType.SUBSCRIPTION:
+                return ExecutionResult(data=None, errors=[GraphQLError(reason)])
+            raise HTTPException(400, reason) from e
         except MissingQueryError as e:
             raise HTTPException(400, "No GraphQL query found in the request") from e
 
