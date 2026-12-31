@@ -1291,3 +1291,68 @@ def test_a_later_object_rules_out_both_scalar_and_incompatible_list(field: str):
     assert result.data is None
     assert result.errors is not None
     assert result.errors[0].path == [field]
+
+
+def test_an_undecided_union_member_is_still_possible():
+    @strawberry.type
+    class Collection(Generic[T]):
+        items: list[T]
+
+    result = _resolve_box(
+        Collection(items=[]), Collection[Article] | User, Draft, "union"
+    )
+
+    assert not result.errors
+    assert result.data == {"union": {"__typename": "ArticleCollectionUserBox"}}
+
+
+@pytest.mark.parametrize("field", ["union", "interface"])
+def test_a_nested_cast_to_a_generic_type_cannot_choose_a_specialization(field: str):
+    @dataclasses.dataclass
+    class Row:
+        node: Memo
+
+    row = strawberry.cast(Item, Row(node=Memo(body="secret")))
+    result = _resolve_box(
+        row,
+        Item[Article],
+        Item[Memo],
+        field,
+        selection="... on ArticleItemBox { value { node { body } } }",
+    )
+
+    assert result.data is None
+    assert result.errors is not None
+    assert (
+        "more than one is possible: ArticleItemBox, MemoItemBox"
+        in result.errors[0].message
+    )
+    assert "secret" not in str(result)
+
+
+def test_a_nested_cast_to_a_specialization_names_the_exact_type():
+    row = strawberry.cast(Item[Memo], MemoRow(body="secret"))
+    result = _resolve_box(row, Item[Article], Item[Memo], "union")
+
+    assert not result.errors
+    assert result.data == {"union": {"__typename": "MemoItemBox"}}
+
+
+def test_integers_can_be_returned_for_a_float_specialization():
+    @strawberry.type
+    class Change(Generic[A, B]):
+        actor: A
+        subject: B
+
+    @strawberry.type
+    class Query:
+        @strawberry.field
+        def change(self) -> Change[User, float] | Article:
+            return Change(actor=User(name="Ada"), subject=1)
+
+    result = strawberry.Schema(query=Query).execute_sync(
+        "{ change { ... on UserFloatChange { subject } } }"
+    )
+
+    assert not result.errors
+    assert result.data == {"change": {"subject": 1.0}}

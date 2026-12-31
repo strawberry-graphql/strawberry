@@ -240,3 +240,31 @@ def test_all_fields_subclasses_can_expose_a_private_field_again():
     schema = strawberry.Schema(query=Query, types=[Admin])
 
     assert "passwordHash: String!" in str(schema)
+
+
+def test_all_fields_uses_the_nearest_declaration_in_a_diamond():
+    @strawberry.type
+    class Base:
+        name: strawberry.Private[str]
+        password_hash: str
+
+    @strawberry.type
+    class Unchanged(Base):
+        pass
+
+    @strawberry.type
+    class Override(Base):
+        name: str
+        password_hash: strawberry.Private[str]
+
+    @strawberry.experimental.pydantic.type(model=UserModel, all_fields=True)
+    class Leaf(Unchanged, Override):
+        pass
+
+    schema = strawberry.Schema(query=Leaf)
+    root = Leaf(id=1, name="Ada", password_hash="value")
+    assert schema.execute_sync("{ name }", root_value=root).data == {"name": "Ada"}
+
+    result = schema.execute_sync("{ passwordHash }", root_value=root)
+    assert result.errors
+    assert "Cannot query field 'passwordHash'" in result.errors[0].message

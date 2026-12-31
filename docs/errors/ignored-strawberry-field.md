@@ -17,36 +17,75 @@ class attribute when the type is created. They are not read from:
   to `strawberry.field(resolver=...)` or a `graphql_type` argument:
 
   ```python
-  from typing import Annotated, TypeVar
+  from typing import Annotated
 
   import strawberry
-
-  T = TypeVar("T")
-
-  AdminOnly = Annotated[T, strawberry.field(permission_classes=[IsAdmin])]
+  from strawberry.permission import BasePermission
 
 
-  @strawberry.type
+  class IsAdmin(BasePermission):
+      def has_permission(self, source, info, **kwargs) -> bool:
+          return info.context["is_admin"]
+
+
+  AdminOnly = Annotated[str, strawberry.field(permission_classes=[IsAdmin])]
+
+
+  @strawberry.type  # raises IgnoredStrawberryFieldError
   class User:
       @strawberry.field
-      def iban(self) -> AdminOnly[str]:  # raises IgnoredStrawberryFieldError
+      def iban(self) -> AdminOnly:
           return "GB33BUKB20201555555555"
   ```
 
 - an `Annotated` alias defined after the type that uses it:
 
   ```python
+  from typing import Annotated
+
+  import strawberry
+  from strawberry.permission import BasePermission
+
+
+  class IsAdmin(BasePermission):
+      def has_permission(self, source, info, **kwargs) -> bool:
+          return info.context["is_admin"]
+
+
   @strawberry.type
   class User:
-      phone: "AdminOnlyPhone"  # raises IgnoredStrawberryFieldError
+      phone: "AdminOnlyPhone"
 
 
   AdminOnlyPhone = Annotated[str, strawberry.field(permission_classes=[IsAdmin])]
+
+
+  @strawberry.type
+  class Query:
+      user: User
+
+
+  schema = strawberry.Schema(query=Query)  # raises IgnoredStrawberryFieldError
   ```
 
 - a type argument given to a generic type, in a base class or in an annotation:
 
   ```python
+  from typing import Annotated, Generic, TypeVar
+
+  import strawberry
+  from strawberry.permission import BasePermission
+
+
+  class IsAdmin(BasePermission):
+      def has_permission(self, source, info, **kwargs) -> bool:
+          return info.context["is_admin"]
+
+
+  T = TypeVar("T")
+  AdminOnly = Annotated[str, strawberry.field(permission_classes=[IsAdmin])]
+
+
   @strawberry.type
   class Setting(Generic[T]):
       name: str
@@ -54,8 +93,16 @@ class attribute when the type is created. They are not read from:
 
 
   @strawberry.type
-  class SecretSetting(Setting[AdminOnly[str]]):  # raises IgnoredStrawberryFieldError
+  class SecretSetting(Setting[AdminOnly]):
       pass
+
+
+  @strawberry.type
+  class Query:
+      setting: SecretSetting
+
+
+  schema = strawberry.Schema(query=Query)  # raises IgnoredStrawberryFieldError
   ```
 
 ## How to fix this error
@@ -65,9 +112,23 @@ assigned to the attribute, or to the `@strawberry.field()` decorator of the
 resolver, and define `Annotated` aliases before the types that use them.
 
 ```python
+from typing import Annotated
+
+import strawberry
+from strawberry.permission import BasePermission
+
+
+class IsAdmin(BasePermission):
+    def has_permission(self, source, info, **kwargs) -> bool:
+        return info.context["is_admin"]
+
+
+AdminOnly = Annotated[str, strawberry.field(permission_classes=[IsAdmin])]
+
+
 @strawberry.type
 class User:
-    email: AdminOnly[str]
+    email: AdminOnly
     phone: str = strawberry.field(permission_classes=[IsAdmin])
 
     @strawberry.field(permission_classes=[IsAdmin])
@@ -79,6 +140,21 @@ For a generic type, declare the options on the field of the generic type, or
 re-declare the field on the type extending it:
 
 ```python
+from typing import Annotated, Generic, TypeVar
+
+import strawberry
+from strawberry.permission import BasePermission
+
+
+class IsAdmin(BasePermission):
+    def has_permission(self, source, info, **kwargs) -> bool:
+        return info.context["is_admin"]
+
+
+T = TypeVar("T")
+AdminOnly = Annotated[str, strawberry.field(permission_classes=[IsAdmin])]
+
+
 @strawberry.type
 class Setting(Generic[T]):
     name: str
@@ -87,5 +163,13 @@ class Setting(Generic[T]):
 
 @strawberry.type
 class SecretSetting(Setting[str]):
-    value: AdminOnly[str]
+    value: AdminOnly
+
+
+@strawberry.type
+class Query:
+    setting: SecretSetting
+
+
+schema = strawberry.Schema(query=Query)
 ```

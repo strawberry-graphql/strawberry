@@ -20,7 +20,9 @@ cast to an interface with `strawberry.cast` is no longer accepted by every type
 implementing it.
 
 When comparing specializations, Strawberry checks every item in a list or
-tuple and avoids inferring `strawberry.ID` or `JSON` from an ORM row.
+tuple and avoids inferring `strawberry.ID` or `JSON` from an ORM row. A nested
+value cast to a generic class raises `AmbiguousSpecializationError` when
+several specializations are possible.
 
 A generic type using another generic type with its own type parameters, like
 `attachments: list[Edge[U]]` in `Thread(Generic[T, U])`, now gives the inner
@@ -40,6 +42,8 @@ when building the schema.
 With `strawberry.experimental.pydantic.type(..., all_fields=True)`, fields a
 parent type hides with `strawberry.Private` stay hidden, including private
 annotations written as strings or under `from __future__ import annotations`.
+In diamond inheritance, Strawberry uses the nearest declaration to decide
+whether a field is private.
 
 A `PermissionExtension(fail_silently=True)` shared by several fields now returns
 `[]` or `None` based on the field being resolved, so a denied nullable object
@@ -52,4 +56,6 @@ interfaces, even if another schema registers a different type for that model.
 
 Same-named types from one module, like the inputs `InputMutationExtension`
 generates for two mutations with the same name, are only merged when their
-fields are the same, and raise `DuplicatedTypeName` otherwise.
+fields are the same, and raise `DuplicatedTypeName` otherwise. Copies of the
+same field can share a default factory such as `uuid.uuid4` even when it
+produces a different value each time.

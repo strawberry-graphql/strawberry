@@ -240,11 +240,29 @@ input IntPoint2D {
 
 ## Returning specializations from unions and interfaces
 
-An instance of a generic type doesn't know which specialization it is, so when a
-union or an interface can be more than one of them, Strawberry compares the
-values of the generic fields of the object with their type arguments:
+When a union or interface can return several specializations, Strawberry
+compares the values of the generic fields with their type arguments. For
+example, `search` returns a page whose items identify the specialization. For an
+empty page, `empty_page` makes the choice explicit.
 
 ```python
+from typing import Generic, TypeVar
+
+import strawberry
+
+T = TypeVar("T")
+
+
+@strawberry.type
+class Article:
+    title: str
+
+
+@strawberry.type
+class Draft:
+    title: str
+
+
 @strawberry.type
 class Page(Generic[T]):
     items: list[T]
@@ -258,23 +276,23 @@ class Query:
             return Page(items=[Draft(title="WIP")])  # a `DraftPage`
 
         return Page(items=[Article(title="Hello")])  # an `ArticlePage`
+
+    @strawberry.field
+    def empty_page(self, drafts: bool) -> Page[Article] | Page[Draft]:
+        if drafts:
+            return Page[Draft](items=[])
+
+        return Page[Article](items=[])
+
+
+schema = strawberry.Schema(query=Query)
 ```
 
-Some values don't tell the type: `None`, an empty list, a field with a resolver,
-or a value of a scalar Strawberry can't check, like `strawberry.ID` or a custom
-scalar. If several specializations match equally well, Strawberry picks the
-first. If none matches and several are possible, Strawberry raises an
-`AmbiguousSpecializationError`. Create the object from the specialization to say
-which one it is:
-
-```python
-@strawberry.field
-def search(self, drafts: bool) -> Page[Article] | Page[Draft]:
-    if drafts:
-        return Page[Draft](items=[])
-
-    return Page[Article](items=[])
-```
+Some values give no information about the type. These include `None`, an empty
+list, a field with a resolver, and values of unchecked scalars. If several
+specializations match equally well, Strawberry picks the first. If Strawberry
+cannot distinguish between several possible specializations of an untyped row or
+a value cast to a generic class, it raises `AmbiguousSpecializationError`.
 
 Strawberry checks every item in a list or tuple. If `Draft` extends `Article`, a
 page containing a draft followed by a regular article matches `Page[Article]`.

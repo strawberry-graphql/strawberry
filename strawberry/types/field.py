@@ -473,7 +473,8 @@ class StrawberryField(dataclasses.Field):
             try:
                 evaluated = resolver_annotation._evaluated_annotation
             except Exception:  # noqa: BLE001
-                return True
+                # A forward reference may resolve when the schema is built.
+                return False
 
             self._check_annotation_has_no_field(evaluated)
 

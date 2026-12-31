@@ -703,3 +703,36 @@ def test_nested_generic_fields_keep_the_permissions_of_their_type_arguments():
     assert result.errors is not None
     assert result.errors[0].message == "Not authorized"
     assert "secret" not in str(result)
+
+
+def test_union_members_use_the_type_parameters_of_their_alias():
+    T = TypeVar("T")
+    U = TypeVar("U")
+
+    @strawberry.type
+    class Edge(Generic[T]):
+        node: T
+
+    @strawberry.type
+    class Failure:
+        message: str
+
+    @strawberry.type
+    class Thread(Generic[T, U]):
+        head: T
+        direct: Edge[U]
+        either: Edge[U] | Failure
+
+    @strawberry.type
+    class Query:
+        @strawberry.field
+        def thread(self) -> Thread[str, int]:
+            return Thread(head="post", direct=Edge(node=1), either=Edge(node=2))
+
+    schema = strawberry.Schema(query=Query)
+    result = schema.execute_sync(
+        "{ thread { direct { node } either { ... on IntEdge { node } } } }"
+    )
+
+    assert not result.errors
+    assert result.data == {"thread": {"direct": {"node": 1}, "either": {"node": 2}}}

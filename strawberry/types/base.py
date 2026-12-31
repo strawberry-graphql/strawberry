@@ -487,10 +487,16 @@ def _type_argument_distance(
             for type_ in expected.types
         ]
 
-        if all(distance is None for distance in distances):
-            return None
-
-        return min(distance for distance in distances if distance is not None)
+        # A member with inconclusive values (e.g. an empty page) is still
+        # possible when the other members are ruled out.
+        return min(
+            (
+                distance
+                for distance in distances
+                if distance is not None and distance != NO_MATCH
+            ),
+            default=None if None in distances else NO_MATCH,
+        )
 
     if isinstance(expected, StrawberryEnumDefinition):
         value_type = type(value)
@@ -506,11 +512,17 @@ def _type_argument_distance(
         # objects cast with `strawberry.cast` belong to the type they're cast
         # to, or to a specialization of it when it's a generic type
         if (type_cast := get_strawberry_type_cast(value)) is not None:
-            if type_cast is definition.origin or (
-                definition.concrete_of is not None
-                and type_cast is definition.concrete_of.origin
-            ):
+            if type_cast is definition.origin:
                 return 0
+
+            if definition.concrete_of is not None:
+                if type_cast is definition.concrete_of.origin:
+                    # A cast to the generic class names no specialization.
+                    # Let the fallback reject a tie between several of them.
+                    return None if allow_untyped else NO_MATCH
+
+                if _is_declared_specialization(definition, type_cast):
+                    return 0
 
             # an object cast to a type implementing the interface is one of
             # its values, like an instance of that type. Object types only
@@ -546,6 +558,11 @@ def _type_argument_distance(
         return _subclass_distance(type(value), definition.origin)
 
     if isinstance(expected, type):
+        # GraphQL Float accepts integers. Prefer an exact Int match if
+        # both specializations are available.
+        if expected is float and type(value) is int:
+            return 1
+
         if not isinstance(value, expected):
             return NO_MATCH
 

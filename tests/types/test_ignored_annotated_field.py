@@ -80,29 +80,27 @@ def test_mutation_return_annotations_cannot_carry_a_field():
             return True
 
 
+@pytest.mark.raises_strawberry_exception(
+    IgnoredStrawberryFieldError,
+    match="`strawberry.field\\(\\)` in the annotation of field `iban` on type `User`",
+)
 def test_resolvers_passed_to_fields_cannot_carry_a_field():
     def get_iban() -> AdminOnly[str]:
         return "GB33BUKB20201555555555"
 
-    with pytest.raises(
-        IgnoredStrawberryFieldError,
-        match="in the annotation of field `iban` on type `User`",
-    ):
-
-        @strawberry.type
-        class User:
-            iban: str = strawberry.field(resolver=get_iban)
+    @strawberry.type
+    class User:
+        iban: str = strawberry.field(resolver=get_iban)
 
 
+@pytest.mark.raises_strawberry_exception(
+    IgnoredStrawberryFieldError,
+    match="`strawberry.field\\(\\)` in the annotation of field `iban` on type `User`",
+)
 def test_graphql_type_cannot_carry_a_field():
-    with pytest.raises(
-        IgnoredStrawberryFieldError,
-        match="in the annotation of field `iban` on type `User`",
-    ):
-
-        @strawberry.type
-        class User:
-            iban: str = strawberry.field(graphql_type=AdminOnly[str])
+    @strawberry.type
+    class User:
+        iban: str = strawberry.field(graphql_type=AdminOnly[str])
 
 
 @strawberry.type
@@ -114,26 +112,28 @@ class LateUser:
 AdminOnlyPhone = Annotated[str, strawberry.field(permission_classes=[IsAdmin])]
 
 
+@pytest.mark.raises_strawberry_exception(
+    IgnoredStrawberryFieldError,
+    match="`strawberry.field\\(\\)` in the annotation of field `phone` on type `LateUser`",
+)
 def test_aliases_defined_after_the_type_cannot_carry_a_field():
     @strawberry.type
     class Query:
         user: LateUser
 
-    with pytest.raises(
-        IgnoredStrawberryFieldError,
-        match="in the annotation of field `phone` on type `LateUser`",
-    ):
-        strawberry.Schema(query=Query)
+    strawberry.Schema(query=Query)
 
 
+@pytest.mark.raises_strawberry_exception(
+    InvalidStrawberryFieldAnnotationError,
+    match=r"`strawberry.field\(\)` for field `names` on type `User`",
+)
 def test_nested_fields_in_resolver_return_annotations_are_still_invalid():
-    with pytest.raises(InvalidStrawberryFieldAnnotationError):
-
-        @strawberry.type
-        class User:
-            @strawberry.field
-            def names(self) -> list[Annotated[str, strawberry.field()]]:
-                return []
+    @strawberry.type
+    class User:
+        @strawberry.field
+        def names(self) -> list[Annotated[str, strawberry.field()]]:
+            return []
 
 
 @strawberry.type
@@ -142,6 +142,13 @@ class Setting(Generic[T]):
     value: T
 
 
+@pytest.mark.raises_strawberry_exception(
+    IgnoredStrawberryFieldError,
+    match=(
+        "`strawberry.field\\(\\)` in the argument `SecretSetting` gives to the type parameter `T` of "
+        "`Setting` configures no field"
+    ),
+)
 def test_generic_base_arguments_cannot_carry_a_field():
     @strawberry.type
     class SecretSetting(Setting[AdminOnly[str]]):
@@ -151,30 +158,22 @@ def test_generic_base_arguments_cannot_carry_a_field():
     class Query:
         setting: SecretSetting
 
-    with pytest.raises(
-        IgnoredStrawberryFieldError,
-        match=(
-            "in the argument `SecretSetting` gives to the type parameter `T` of "
-            "`Setting` configures no field"
-        ),
-    ):
-        strawberry.Schema(query=Query)
+    strawberry.Schema(query=Query)
 
 
+@pytest.mark.raises_strawberry_exception(
+    IgnoredStrawberryFieldError,
+    match=(
+        "`strawberry.field\\(\\)` in the argument given to the type parameter `T` of `Setting` "
+        "configures no field"
+    ),
+)
 def test_generic_aliases_cannot_carry_a_field():
-    with pytest.raises(
-        IgnoredStrawberryFieldError,
-        match=(
-            "in the argument given to the type parameter `T` of `Setting` "
-            "configures no field"
-        ),
-    ):
-
-        @strawberry.type
-        class Query:
-            @strawberry.field
-            def setting(self) -> Setting[AdminOnly[str]]:
-                return Setting(name="smtp", value="hunter2")
+    @strawberry.type
+    class Query:
+        @strawberry.field
+        def setting(self) -> Setting[AdminOnly[str]]:
+            return Setting(name="smtp", value="hunter2")
 
 
 def test_generic_base_arguments_without_a_field_still_work():
@@ -219,3 +218,23 @@ def test_resolver_return_annotations_that_cannot_be_evaluated_are_left_alone(
 
     assert not result.errors
     assert result.data == {"iban": "IT60X0542811101000000123456"}
+
+
+def get_secret() -> "LateSecret":
+    return "secret"
+
+
+@strawberry.type
+class LateResolverQuery:
+    secret: str = strawberry.field(resolver=get_secret)
+
+
+LateSecret = AdminOnly[str]
+
+
+@pytest.mark.raises_strawberry_exception(
+    IgnoredStrawberryFieldError,
+    match=r"`strawberry.field\(\)` in the annotation of field `secret` on type `LateResolverQuery`",
+)
+def test_overridden_resolver_annotation_is_checked_after_the_alias_is_defined():
+    strawberry.Schema(query=LateResolverQuery)

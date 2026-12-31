@@ -154,12 +154,22 @@ def test_input_types_can_override_guarded_fields():
 
 def test_private_annotations_can_hide_guarded_fields():
     @strawberry.type
-    class Company(Account):
+    class Business:
+        name: str
+        email: str = strawberry.field(permission_classes=[IsStaff])
+
+    @strawberry.type
+    class Company(Business):
         email: strawberry.Private[str]
 
-    assert [field.name for field in Company.__strawberry_definition__.fields] == [
-        "name"
-    ]
+    schema = strawberry.Schema(query=Company)
+    company = Company(name="Acme", email="a@acme.example")
+    result = schema.execute_sync("{ name }", root_value=company)
+    assert result.data == {"name": "Acme"}
+
+    result = schema.execute_sync("{ email }", root_value=company)
+    assert result.errors
+    assert "Cannot query field 'email'" in result.errors[0].message
 
 
 def test_strawberry_field_can_override_guarded_fields():
@@ -985,3 +995,31 @@ def test_interface_fields_cannot_be_hidden_with_private():
         ValueError, match=r"Interface field Node\.secret expected but Impl"
     ):
         strawberry.Schema(query=Query)
+
+
+def test_a_diamond_uses_the_nearest_private_or_public_declaration():
+    @strawberry.type
+    class Base:
+        name: strawberry.Private[str]
+        secret: str
+
+    @strawberry.type
+    class Unchanged(Base):
+        pass
+
+    @strawberry.type
+    class Override(Base):
+        name: str
+        secret: strawberry.Private[str]
+
+    @strawberry.type
+    class Leaf(Unchanged, Override):
+        pass
+
+    schema = strawberry.Schema(query=Leaf)
+    root = Leaf(name="Ada", secret="value")
+    assert schema.execute_sync("{ name }", root_value=root).data == {"name": "Ada"}
+
+    result = schema.execute_sync("{ secret }", root_value=root)
+    assert result.errors
+    assert "Cannot query field 'secret'" in result.errors[0].message

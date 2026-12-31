@@ -19,7 +19,7 @@ from strawberry.types.private import is_private
 from strawberry.types.unset import UNSET
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable, Sequence
+    from collections.abc import Iterable, Iterator, Sequence
 
 FieldT = TypeVar("FieldT", bound=dataclasses.Field)
 
@@ -97,6 +97,31 @@ def _get_inherited_declarations(
         name: _get_nearest_declarations(declared, cls.__mro__)
         for name, declared in declarations.items()
     }, declared_on
+
+
+def _get_field_declarations(
+    cls: type,
+) -> Iterator[tuple[type, dataclasses.Field, list[tuple[type, dataclasses.Field]]]]:
+    """Yield the declaring class, effective field and inherited declarations.
+
+    Dataclasses copy entire field tables in reverse MRO order. In a diamond
+    the first base can therefore supply a grandparent's field even though
+    the second base overrides it. Use the nearest declaration for the
+    schema, and keep both declarations for the guard conflict check.
+    """
+    inherited, declared_on = _get_inherited_declarations(cls)
+
+    for field in dataclasses.fields(cls):
+        declarations = inherited.get(field.name, [])
+        if id(field) not in declared_on:
+            yield cls, field, declarations
+            continue
+
+        origin, effective = declarations[0]
+        if all(declaration is not field for _, declaration in declarations):
+            declarations = [(declared_on[id(field)], field), *declarations]
+
+        yield origin, effective, declarations
 
 
 def _check_guards_agree(
@@ -263,12 +288,7 @@ def _get_fields(
             # Add base's fields to cls' fields
             fields = {**fields, **base_fields}
 
-    inherited, declared_on = _get_inherited_declarations(cls)
-
-    # then we can proceed with finding the fields for the current class
-    for field in dataclasses.fields(cls):
-        declarations = inherited.get(field.name, [])
-
+    for declaring_class, field, declarations in _get_field_declarations(cls):
         if (
             isinstance(field, StrawberryField)
             and field.type_annotation is None
@@ -285,7 +305,7 @@ def _get_fields(
         # so input types can override fields that have them
         if is_input:
             pass
-        elif id(field) not in declared_on:
+        elif declaring_class is cls:
             # a field the type declares, which can override inherited ones. A
             # `strawberry.Private` annotation hides the inherited field instead,
             # see below
@@ -303,17 +323,6 @@ def _get_fields(
                     declarations,
                 )
         else:
-            # Dataclasses copy the whole field table of each base, in reverse
-            # MRO order, so with `class Contract(Versioned, Restricted)`, where
-            # both extend `Document`, the `body` that `Versioned` only inherits
-            # from `Document` is written last and wins over the one
-            # `Restricted` declares, which is the one Python gives the class.
-            # When they, or the fields of unrelated parents, guard the field
-            # differently, which guards the type gets would depend on the
-            # order of its bases
-            if all(declaration is not field for _, declaration in declarations):
-                declarations = [(declared_on[id(field)], field), *declarations]
-
             _check_guards_agree(field.name, cls, declarations)
 
         if isinstance(field, StrawberryField):
@@ -370,7 +379,6 @@ def _get_fields(
         else:
             # A Private override is absent from the parent's GraphQL fields,
             # but its dataclass field still identifies the declaring module.
-            declaring_class = declared_on.get(id(field), cls)
             module = sys.modules[declaring_class.__module__]
             annotation = field.type
 

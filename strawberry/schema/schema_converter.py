@@ -405,7 +405,15 @@ def _have_same_fields(
             first.python_name == second.python_name
             and first.graphql_name == second.graphql_name
             and _get_type_signature(first.type) == _get_type_signature(second.type)
-            and _is_same_default(first.default_value, second.default_value)
+            and (
+                _is_same_default(first.default_value, second.default_value)
+                # Factories like uuid4 produce a new value for each field.
+                or (
+                    callable(first.default_factory)
+                    and callable(second.default_factory)
+                    and _is_same_function(first.default_factory, second.default_factory)
+                )
+            )
             and _have_same_guards(first, second)
             for first, second in zip(
                 first_type_definition.fields,

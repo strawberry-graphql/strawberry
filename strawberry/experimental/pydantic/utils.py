@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import copy
 import dataclasses
-import inspect
 import sys
 from typing import (
     TYPE_CHECKING,
@@ -23,7 +22,7 @@ from strawberry.experimental.pydantic.exceptions import (
     UnregisteredTypeException,
 )
 from strawberry.types.private import is_private
-from strawberry.types.type_resolver import _evaluate_annotation
+from strawberry.types.type_resolver import _evaluate_annotation, _get_field_declarations
 from strawberry.types.unset import UNSET
 from strawberry.utils.typing import (
     get_list_annotation,
@@ -56,7 +55,7 @@ def get_strawberry_type_from_model(type_: Any) -> Any:
 def get_private_fields(cls: type) -> list[dataclasses.Field]:
     private_fields = []
 
-    for field in dataclasses.fields(cls):
+    for origin, field, _ in _get_field_declarations(cls):
         annotation = field.type
 
         # a string annotation, as written with `from __future__ import
@@ -65,11 +64,6 @@ def get_private_fields(cls: type) -> list[dataclasses.Field]:
         # evaluated annotation, as the class built from it can be in another
         # module
         if isinstance(annotation, str):
-            origin = next(
-                base
-                for base in cls.__mro__
-                if field.name in inspect.get_annotations(base)
-            )
             annotation = _evaluate_annotation(
                 annotation, sys.modules[origin.__module__].__dict__
             )

@@ -49,6 +49,9 @@ again as `strawberry.Private`. The field is then removed from the type, and from
 the types extending it, on object types as well as input types:
 
 ```python
+import strawberry
+
+
 @strawberry.type
 class Account:
     name: str

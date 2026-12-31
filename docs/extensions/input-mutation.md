@@ -81,10 +81,21 @@ built, instead of validating one mutation's input against the other's. Pass a
 `name` to one of the mutations to give it its own input type:
 
 ```python
+import strawberry
+from strawberry.field_extensions import InputMutationExtension
+
+
 @strawberry.type
 class UserMutations:
+    users: strawberry.Private[set[int]]
+
     @strawberry.mutation(name="deleteUser", extensions=[InputMutationExtension()])
-    def delete(self, id: int) -> bool: ...
+    def delete(self, id: int) -> bool:
+        if id not in self.users:
+            return False
+
+        self.users.remove(id)
+        return True
 ```
 
 ## API reference:

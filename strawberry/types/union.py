@@ -24,6 +24,7 @@ from strawberry.exceptions.handler import should_use_rich_exceptions
 from strawberry.types.base import (
     StrawberryOptional,
     StrawberryType,
+    copy_object_type_with,
     get_implemented_type,
     get_object_definition,
     has_object_definition,
@@ -154,7 +155,7 @@ class StrawberryUnion(StrawberryType):
                 type_definition = type_.__strawberry_definition__
 
                 if type_definition.is_graphql_generic:
-                    new_type = type_definition.copy_with(type_var_map)
+                    new_type = copy_object_type_with(type_, type_var_map)
             elif isinstance(type_, StrawberryType) and type_.is_graphql_generic:
                 new_type = type_.copy_with(type_var_map)
 

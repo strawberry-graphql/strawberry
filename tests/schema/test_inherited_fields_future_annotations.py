@@ -10,6 +10,7 @@ import pytest
 import strawberry
 from strawberry.exceptions import GuardedFieldOverrideError
 from strawberry.permission import BasePermission
+from strawberry.types.base import get_object_definition
 from tests.schema.inherited_account import BaseAccount
 
 
@@ -67,7 +68,7 @@ class Query:
 
 
 def test_inherited_fields_re_declared_as_private_are_hidden():
-    fields = PublicAccount.__strawberry_definition__.fields
+    fields = get_object_definition(PublicAccount, strict=True).fields
 
     assert [field.python_name for field in fields] == ["name"]
 
@@ -117,12 +118,14 @@ def test_inherited_aliases_use_the_declaring_module():
     assert "Cannot query field 'secret' on type 'Leaf'" in result.errors[0].message
 
 
+@pytest.mark.raises_strawberry_exception(
+    GuardedFieldOverrideError, match="Field `email` on type"
+)
 def test_plain_annotations_cannot_override_guarded_fields():
-    with pytest.raises(GuardedFieldOverrideError, match="Field `email` on type"):
-
-        @strawberry.type
-        class Company(Account):
-            email: str
+    @strawberry.type
+    class Company(Account):
+        name: str
+        email: str
 
 
 def test_annotations_that_cannot_be_evaluated_yet_can_override_fields():
@@ -132,7 +135,7 @@ def test_annotations_that_cannot_be_evaluated_yet_can_override_fields():
 
     [field] = [
         field
-        for field in Company.__strawberry_definition__.fields
+        for field in get_object_definition(Company, strict=True).fields
         if field.python_name == "name"
     ]
 

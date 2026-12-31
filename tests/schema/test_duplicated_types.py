@@ -1,4 +1,5 @@
 import textwrap
+import uuid
 from collections.abc import Callable
 from enum import Enum
 from typing import Annotated, Any, Generic, TypeVar
@@ -557,3 +558,20 @@ def test_same_named_classes_guarded_in_the_same_way_are_the_same_type(
     schema = strawberry.Schema(query=Query)
 
     assert str(schema).count("type Account") == 1
+
+
+def test_same_named_inputs_with_the_same_random_default_factory_are_the_same_type():
+    def make_input() -> type:
+        @strawberry.input
+        class CreateInput:
+            id: uuid.UUID = strawberry.field(default_factory=uuid.uuid4)
+
+        return CreateInput
+
+    @strawberry.type
+    class Query:
+        name: str
+
+    schema = strawberry.Schema(query=Query, types=[make_input(), make_input()])
+
+    assert str(schema).count("input CreateInput") == 1
