@@ -116,8 +116,10 @@ def mutation(
 
 
 def mutation(
-    resolver: _RESOLVER_TYPE[Any] | None = None,
+    decorated: _RESOLVER_TYPE[Any] | None = None,
+    /,
     *,
+    resolver: _RESOLVER_TYPE[Any] | None = None,
     name: str | None = None,
     description: str | None = None,
     permission_classes: list[type[BasePermission]] | None = None,
@@ -136,6 +138,7 @@ def mutation(
     """Annotates a method or property as a GraphQL mutation.
 
     Args:
+        decorated: The function when the mutation is used as a decorator.
         resolver: The resolver for the field. It can be a sync or async function.
         name: The GraphQL name of the field.
         description: The GraphQL description of the field.
@@ -170,6 +173,7 @@ def mutation(
     It can be used both as decorator and as a normal function.
     """
     return field(
+        decorated,
         resolver=resolver,  # type: ignore
         name=name,
         description=description,
@@ -276,8 +280,10 @@ def subscription(
 
 
 def subscription(
-    resolver: _RESOLVER_TYPE[Any] | None = None,
+    decorated: _RESOLVER_TYPE[Any] | None = None,
+    /,
     *,
+    resolver: _RESOLVER_TYPE[Any] | None = None,
     name: str | None = None,
     description: str | None = None,
     permission_classes: list[type[BasePermission]] | None = None,
@@ -293,6 +299,7 @@ def subscription(
     """Annotates a method or property as a GraphQL subscription.
 
     Args:
+        decorated: The function when the subscription is used as a decorator.
         resolver: The resolver for the field.
         name: The GraphQL name of the field.
         description: The GraphQL description of the field.
@@ -327,6 +334,7 @@ def subscription(
     it can be used both as decorator and as a normal function.
     """
     return field(
+        decorated,
         resolver=resolver,  # type: ignore
         name=name,
         description=description,

@@ -8,6 +8,7 @@ from graphql import GraphQLError
 
 from .conflicting_arguments import ConflictingArgumentsError
 from .conflicting_inherited_fields import ConflictingInheritedFieldsError
+from .duplicated_field import DuplicatedFieldError
 from .duplicated_type_name import DuplicatedTypeName
 from .exception import StrawberryException, UnableToFindExceptionSource
 from .guarded_field_override import GuardedFieldOverrideError
@@ -268,6 +269,7 @@ __all__ = [
     "AmbiguousCastError",
     "ConflictingArgumentsError",
     "ConflictingInheritedFieldsError",
+    "DuplicatedFieldError",
     "DuplicatedTypeName",
     "FieldWithResolverAndDefaultFactoryError",
     "FieldWithResolverAndDefaultValueError",

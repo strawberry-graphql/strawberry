@@ -44,6 +44,7 @@ from graphql.language.directive_locations import DirectiveLocation
 
 from strawberry.annotation import StrawberryAnnotation
 from strawberry.exceptions import (
+    DuplicatedFieldError,
     DuplicatedTypeName,
     InvalidOneOfInputFieldError,
     InvalidTypeInputForUnion,
@@ -55,7 +56,7 @@ from strawberry.exceptions import (
     UnresolvedFieldTypeError,
 )
 from strawberry.extensions.field_extension import build_field_extension_resolvers
-from strawberry.relay.types import GlobalID
+from strawberry.relay.types import GlobalID, Node
 from strawberry.schema.exception_handlers import (
     get_error_type,
     get_exception_types,
@@ -259,6 +260,24 @@ def _resolver_returns_maybe(resolver: StrawberryResolver) -> bool:
     return False
 
 
+def _get_source_origin(type_definition: StrawberryObjectDefinition) -> type:
+    """Unwrap specialized generic definitions to the user-declared class."""
+    while type_definition.concrete_of is not None:
+        type_definition = type_definition.concrete_of
+    return type_definition.origin
+
+
+def _is_relay_node_id_field(field: StrawberryField) -> bool:
+    """Whether `field` is the `id` field inherited from `strawberry.relay.Node`."""
+    resolver = field.base_resolver
+    if resolver is None or field.python_name != "_id":
+        return False
+
+    wrapped = resolver.wrapped_func
+    func = getattr(wrapped, "__func__", wrapped)
+    return func is getattr(Node._id, "__func__", Node._id)
+
+
 def _get_thunk_mapping(
     type_definition: StrawberryObjectDefinition,
     name_converter: Callable[[StrawberryField], str],
@@ -277,6 +296,8 @@ def _get_thunk_mapping(
         TypeError: If the type of a field in ``fields`` is `UNRESOLVED`
     """
     thunk_mapping: dict[str, FieldType] = {}
+    seen_fields: dict[str, StrawberryField] = {}
+    non_private_fields: list[tuple[str, StrawberryField, FieldType]] = []
 
     fields = get_fields(type_definition)
 
@@ -287,10 +308,32 @@ def _get_thunk_mapping(
             raise UnresolvedFieldTypeError(type_definition, field)
 
         if not is_private(field_type):
-            thunk_mapping[name_converter(field)] = field_converter(
-                field,
-                type_definition=type_definition,
+            # Convert first, the extensions of a field can change its name
+            graphql_field = field_converter(field, type_definition=type_definition)
+            non_private_fields.append((name_converter(field), field, graphql_field))
+
+    # `relay.Node` exposes its GraphQL `id` field under Python name `_id` so
+    # subclasses can declare `id: relay.NodeID[...]` or replace `id` with their
+    # own non-private `id` field.
+    custom_id_graphql_names = {
+        graphql_name
+        for graphql_name, field, _ in non_private_fields
+        if field.python_name == "id" and not _is_relay_node_id_field(field)
+    }
+
+    for graphql_name, field, graphql_field in non_private_fields:
+        if _is_relay_node_id_field(field) and graphql_name in custom_id_graphql_names:
+            continue
+
+        existing_field = seen_fields.get(graphql_name)
+        if existing_field is not None:
+            raise DuplicatedFieldError(
+                field_name=graphql_name,
+                cls=_get_source_origin(type_definition),
+                field_names=(existing_field.python_name, field.python_name),
             )
+        seen_fields[graphql_name] = field
+        thunk_mapping[graphql_name] = graphql_field
 
     return thunk_mapping
 
