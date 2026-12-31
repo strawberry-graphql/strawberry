@@ -4,7 +4,7 @@ import dataclasses
 import functools
 import math
 from abc import ABC, abstractmethod
-from collections.abc import AsyncIterable, Iterable, Mapping
+from collections.abc import AsyncIterable, AsyncIterator, Iterable, Iterator, Mapping
 from typing import (
     TYPE_CHECKING,
     Annotated,
@@ -22,7 +22,9 @@ from typing import (
     overload,
 )
 from typing_extensions import Protocol
+from uuid import UUID
 
+from strawberry.scalars import ID, JSON
 from strawberry.types.lazy_type import LazyType
 from strawberry.utils.inspect import (
     get_generic_arguments,
@@ -34,7 +36,7 @@ from strawberry.utils.typing import is_generic as is_type_generic
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
 
-    from graphql import GraphQLAbstractType, GraphQLNamedType, GraphQLResolveInfo
+    from graphql import GraphQLAbstractType, GraphQLObjectType, GraphQLResolveInfo
 
     from strawberry.schema.types.concrete_type import ConcreteType
     from strawberry.types.arguments import InputContext
@@ -401,21 +403,32 @@ def _subclass_distance(cls: type, base: type) -> int:
         return len(cls.__mro__)
 
 
-def _holds_object(value: object) -> bool:
-    """Whether `value` is a Strawberry object, or a list having one first.
+def _is_untyped_object(value: object) -> bool:
+    """An untyped row can stand in for an object, unlike a scalar or collection."""
+    return value is not None and not isinstance(
+        value,
+        (str, bytes, int, float, UUID, Mapping, list, tuple, Iterator, AsyncIterator),
+    )
 
-    An object cast to a Strawberry type with `strawberry.cast` is one too.
-    """
+
+def _holds_object(expected: StrawberryType | type, value: object) -> bool:
+    """Whether inferring a scalar would treat an object as its serialized value."""
     from strawberry.types.cast import get_strawberry_type_cast
 
-    while isinstance(value, (list, tuple)) and value:
-        value = value[0]
+    if has_object_definition(value) or get_strawberry_type_cast(value) is not None:
+        return True
 
-    return has_object_definition(value) or get_strawberry_type_cast(value) is not None
+    if isinstance(value, (list, tuple)):
+        return any(_holds_object(expected, item) for item in value)
+
+    # An ORM row has no Strawberry definition. ID would stringify it and
+    # JSON would pass it through unchanged. Neither is evidence for choosing
+    # the scalar over an object type. Leave iterators untouched.
+    return (expected is ID or expected is JSON) and _is_untyped_object(value)
 
 
 def _type_argument_distance(
-    expected: StrawberryType | type, value: object
+    expected: StrawberryType | type, value: object, *, allow_untyped: bool
 ) -> float | None:
     """How far `value` is from `expected`, the type argument of a specialization.
 
@@ -438,7 +451,9 @@ def _type_argument_distance(
         if value is None:
             return None
 
-        return _type_argument_distance(expected.of_type, value)
+        return _type_argument_distance(
+            expected.of_type, value, allow_untyped=allow_untyped
+        )
 
     if isinstance(expected, StrawberryList):
         if not isinstance(value, (list, tuple)):
@@ -451,17 +466,26 @@ def _type_argument_distance(
             # an iterator can't be looked at without consuming it
             return None
 
-        # the first item that says something decides, like a single value does
+        # An exact match for one item can be too narrow for the next.
+        # Keep the worst distance so the length of a list doesn't give it
+        # more weight than the other generic fields.
+        distance = None
         for item in value:
-            if (
-                distance := _type_argument_distance(expected.of_type, item)
-            ) is not None:
-                return distance
+            item_distance = _type_argument_distance(
+                expected.of_type, item, allow_untyped=allow_untyped
+            )
+            if item_distance == NO_MATCH:
+                return NO_MATCH
+            if item_distance is not None:
+                distance = max(distance or 0, item_distance)
 
-        return None
+        return distance
 
     if isinstance(expected, StrawberryUnion):
-        distances = [_type_argument_distance(type_, value) for type_ in expected.types]
+        distances = [
+            _type_argument_distance(type_, value, allow_untyped=allow_untyped)
+            for type_ in expected.types
+        ]
 
         if all(distance is None for distance in distances):
             return None
@@ -500,12 +524,15 @@ def _type_argument_distance(
 
             return NO_MATCH
 
-        # e.g. an ORM object, which can't be told apart from another type's
+        # An ORM row can be served as an object, but can't decide between
+        # different object types. Only consider it in the fallback pass.
         if not has_object_definition(value):
-            return NO_MATCH
+            return None if allow_untyped and _is_untyped_object(value) else NO_MATCH
 
         if definition.concrete_of is not None:
-            match = definition._get_implementation_match(value)
+            match = definition._get_implementation_match(
+                value, allow_untyped=allow_untyped
+            )
 
             if match is None:
                 return NO_MATCH
@@ -524,30 +551,11 @@ def _type_argument_distance(
 
         return _subclass_distance(type(value), expected)
 
-    # a scalar whose values can't be checked, like a custom scalar or a `NewType`
-    # like `strawberry.ID`. Anything can be its value, except `None`, as it's
-    # not optional, and objects of a Strawberry type, which would be served
-    # as their string representation
-    if value is None or _holds_object(value):
+    # A custom scalar or NewType supplies no positive evidence for a match.
+    if value is None or _holds_object(expected, value):
         return NO_MATCH
 
     return None
-
-
-def _accepts_objects(type_: StrawberryType | type) -> bool:
-    """Whether a value of the type argument `type_` can be a Strawberry object."""
-    from strawberry.types.union import StrawberryUnion
-
-    if isinstance(type_, LazyType):
-        type_ = type_.resolve_type()
-
-    if isinstance(type_, StrawberryContainer):
-        return _accepts_objects(type_.of_type)
-
-    if isinstance(type_, StrawberryUnion):
-        return any(_accepts_objects(member) for member in type_.types)
-
-    return has_object_definition(type_)
 
 
 def _is_same_type_argument(
@@ -641,50 +649,41 @@ def _is_declared_specialization(
     return _have_same_type_arguments(declared, definition.type_var_map)
 
 
-def get_specializations(
-    root: Any, candidates: Iterable[ConcreteType], field_name: str
-) -> list[ConcreteType] | None:
-    """Return the specialization of `root`'s generic type among `candidates`.
+def resolve_specialization(
+    root: Any, candidates: Iterable[ConcreteType], info: GraphQLResolveInfo
+) -> str | None:
+    """Resolve a generic instance when its stored values were inconclusive.
 
-    Returns `None` when `root` isn't an instance of a generic Strawberry type,
-    as every candidate is then possible for it. An instance of a generic
-    class, like `Hit`, can only be of one of the specializations of that
-    class, like `Hit[Article]` or `Hit[Memo]`, and their `is_type_of` can't
-    tell them apart, so it can only decide when there's a single one: the
-    list is empty or has that specialization, and
-    `AmbiguousSpecializationError` is raised for the field named `field_name`
-    when there are several.
-
-    A specialization over scalars or enums, like `Hit[strawberry.ID]`, isn't
-    one of them when `root` holds a Strawberry object in place of the scalar,
-    as it would be served as its string representation.
+    Allow untyped rows in object fields, but keep rejecting incompatible
+    values, including an object in a scalar field or a mismatched list item.
+    The default `is_type_of` cannot distinguish specializations of the same
+    generic class, so only use it when one candidate is left.
     """
     from strawberry.exceptions import AmbiguousSpecializationError
 
-    definition = get_object_definition(root)
-
-    if definition is None or not definition.is_graphql_generic:
-        return None
-
-    specializations = [
-        candidate
+    definition = get_object_definition(root, strict=True)
+    possible = [
+        cast("GraphQLObjectType", candidate.implementation)
         for candidate in candidates
         if isinstance(candidate.definition, StrawberryObjectDefinition)
         and candidate.definition.concrete_of is definition
-        and not candidate.definition._holds_object_for_scalar(root)
+        and candidate.definition._get_implementation_match(root, allow_untyped=True)
+        is not None
     ]
 
-    if len(specializations) > 1:
+    if len(possible) > 1:
         raise AmbiguousSpecializationError(
-            field_name,
-            type(root),
-            [
-                cast("GraphQLNamedType", candidate.implementation).name
-                for candidate in specializations
-            ],
+            info.field_name, type(root), [candidate.name for candidate in possible]
         )
 
-    return specializations
+    if not possible:
+        return None
+
+    [specialization] = possible
+    if specialization.is_type_of is None or specialization.is_type_of(root, info):
+        return specialization.name
+
+    return None
 
 
 def get_implemented_type(
@@ -946,7 +945,7 @@ class StrawberryObjectDefinition(StrawberryType):
         return self._get_implementation_match(root) is not None
 
     def _get_implementation_match(
-        self, root: type[WithStrawberryObjectDefinition]
+        self, root: type[WithStrawberryObjectDefinition], *, allow_untyped: bool = False
     ) -> _Match | None:
         """How close `root` is to this type, `None` when it isn't of this type."""
         # TODO: Support dicts
@@ -987,7 +986,9 @@ class StrawberryObjectDefinition(StrawberryType):
                 continue
 
             value = getattr(root, generic_field.python_name)
-            field_distance = _type_argument_distance(field.type, value)
+            field_distance = _type_argument_distance(
+                field.type, value, allow_untyped=allow_untyped
+            )
 
             if field_distance == NO_MATCH:
                 return None
@@ -1000,7 +1001,7 @@ class StrawberryObjectDefinition(StrawberryType):
 
         # the resolvers can return values of any type argument, and no stored
         # value tells which one, so the object can't be told to be of this type
-        if has_resolver_fields and not decided:
+        if has_resolver_fields and not decided and not allow_untyped:
             return None
 
         # No field holds a value of another type. This is a match
@@ -1033,23 +1034,6 @@ class StrawberryObjectDefinition(StrawberryType):
 
         return declared
 
-    def _holds_object_for_scalar(self, root: object) -> bool:
-        """Whether `root` holds a Strawberry object where this type has a scalar.
-
-        `root` is an instance of the generic type this type specializes.
-        """
-        assert self.concrete_of is not None
-
-        return any(
-            generic_field.is_graphql_generic
-            and generic_field.base_resolver is None
-            and not _accepts_objects(field.type)
-            and _holds_object(getattr(root, generic_field.python_name))
-            for generic_field, field in zip(
-                self.concrete_of.fields, self.fields, strict=True
-            )
-        )
-
     @property
     def is_one_of(self) -> bool:
         from strawberry.schema_directives import OneOf
@@ -1072,6 +1056,6 @@ __all__ = [
     "copy_object_type_with",
     "get_implemented_type",
     "get_object_definition",
-    "get_specializations",
     "has_object_definition",
+    "resolve_specialization",
 ]

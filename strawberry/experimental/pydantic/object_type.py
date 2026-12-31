@@ -28,7 +28,7 @@ from strawberry.experimental.pydantic.utils import (
     get_private_fields,
 )
 from strawberry.types.auto import StrawberryAuto
-from strawberry.types.base import get_object_definition
+from strawberry.types.base import StrawberryObjectDefinition
 from strawberry.types.cast import get_strawberry_type_cast
 from strawberry.types.field import StrawberryField
 from strawberry.types.object_type import _process_type, _wrap_dataclass
@@ -115,22 +115,39 @@ if TYPE_CHECKING:
     )
 
 
-def _is_possible_type(
-    type_: builtins.type,
+def _has_more_specific_type(
+    cls: builtins.type,
+    model: builtins.type,
+    obj: object,
     abstract_type: GraphQLAbstractType,
     info: GraphQLResolveInfo,
 ) -> bool:
-    """Whether `type_` is one of the object types `abstract_type` can be."""
-    # this module is imported by the ones the schema is made of
+    """Check only the model mappings available on this union or interface."""
     from strawberry.schema.schema_converter import GraphQLCoreConverter
 
-    definition = get_object_definition(type_)
+    for possible in info.schema.get_possible_types(abstract_type):
+        definition = possible.extensions.get(GraphQLCoreConverter.DEFINITION_BACKREF)
+        if not isinstance(definition, StrawberryObjectDefinition):
+            continue
 
-    return definition is not None and any(
-        possible_type.extensions.get(GraphQLCoreConverter.DEFINITION_BACKREF)
-        is definition
-        for possible_type in info.schema.get_possible_types(abstract_type)
-    )
+        candidate = definition.origin
+        candidate_model = getattr(candidate, "_pydantic_type", None)
+        if candidate_model is None:
+            continue
+
+        if candidate_model is model:
+            # A plain Strawberry subclass inherits this method. Prefer the
+            # decorated type for its model whenever both are available.
+            if (
+                "_pydantic_type" not in vars(cls)
+                and "_pydantic_type" in vars(candidate)
+                and issubclass(cls, candidate)
+            ):
+                return True
+        elif issubclass(candidate_model, model) and isinstance(obj, candidate_model):
+            return True
+
+    return False
 
 
 def type(
@@ -259,32 +276,9 @@ def type(
             if not is_abstract_type(abstract_type):
                 return True
 
-            # when a union or an interface is resolved, the first type accepting
-            # the object wins, so the class the decorator built for `model`
-            # claims its instances over a plain subclass of it inheriting this
-            # method. The subclass only claims them where that class isn't a
-            # possible type, like in a union of the subclass and other types
-            if "_pydantic_type" not in vars(cls):
-                model_type = next(
-                    base for base in cls.__mro__ if "_pydantic_type" in vars(base)
-                )
-
-                if _is_possible_type(model_type, abstract_type, info):
-                    return False
-
-            registered_type = getattr(obj.__class__, "_strawberry_type", None)
-
-            if (
-                registered_type is None
-                or getattr(registered_type, "_pydantic_type", None) is model
-            ):
-                return True
-
-            # an instance of a model extending `model` that has a type of its
-            # own belongs to that type, like in `from_pydantic`, when the union
-            # or the interface can be of that type. Otherwise it's an instance
-            # of `model` like any other
-            return not _is_possible_type(registered_type, abstract_type, info)
+            # Registering another type for this model can replace its
+            # _strawberry_type even after this schema has been built.
+            return not _has_more_specific_type(cls, model, obj, abstract_type, info)
 
         namespace = {"is_type_of": is_type_of}
         # We need to tell the difference between a from_pydantic method that is

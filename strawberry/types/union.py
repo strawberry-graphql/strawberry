@@ -12,7 +12,7 @@ from typing import (
     get_origin,
 )
 
-from graphql import GraphQLNamedType, GraphQLObjectType, GraphQLUnionType
+from graphql import GraphQLNamedType, GraphQLUnionType
 
 from strawberry.annotation import StrawberryAnnotation
 from strawberry.exceptions import (
@@ -25,8 +25,9 @@ from strawberry.types.base import (
     StrawberryOptional,
     StrawberryType,
     get_implemented_type,
-    get_specializations,
+    get_object_definition,
     has_object_definition,
+    resolve_specialization,
 )
 from strawberry.types.cast import get_cast_type_name
 from strawberry.types.lazy_type import LazyType
@@ -195,7 +196,8 @@ class StrawberryUnion(StrawberryType):
 
             # If the type given is not an Object type, try resolving using `is_type_of`
             # defined on the union's inner types
-            if not has_object_definition(root):
+            definition = get_object_definition(root)
+            if definition is None:
                 for inner_type in type_.types:
                     if inner_type.is_type_of is not None and inner_type.is_type_of(
                         root, info
@@ -217,32 +219,23 @@ class StrawberryUnion(StrawberryType):
                 concrete_type.implementation if concrete_type is not None else None
             )
 
-            # If we couldn't resolve from type matching, try using is_type_of
             if return_type is None:
-                possible_types: Iterable[GraphQLObjectType] = type_.types
-
-                # the values of an instance of a generic type match none of its
-                # specializations in the union, e.g. because they're ORM objects.
-                # Their `is_type_of` accepts any instance of the generic type, so
-                # it can only decide when there's a single one
-                specializations = get_specializations(
-                    root, (type_map[x.name] for x in type_.types), info.field_name
-                )
-
-                if specializations is not None:
-                    possible_types = [
-                        cast("GraphQLObjectType", x.implementation)
-                        for x in specializations
-                    ]
+                if definition.is_graphql_generic:
+                    # Only consider specializations in this union, even if a
+                    # scalar specialization elsewhere in the schema matches.
+                    name = resolve_specialization(
+                        root, (type_map[x.name] for x in type_.types), info
+                    )
+                    if name is not None:
+                        return name
                 elif concrete_type := get_implemented_type(root, type_map.values()):
                     return_type = concrete_type.implementation
-                    possible_types = ()
-
-                for inner_type in possible_types:
-                    if inner_type.is_type_of is not None and inner_type.is_type_of(
-                        root, info
-                    ):
-                        return inner_type.name
+                else:
+                    for inner_type in type_.types:
+                        if inner_type.is_type_of is not None and inner_type.is_type_of(
+                            root, info
+                        ):
+                            return inner_type.name
 
             # Make sure the found type is expected by the Union
             if return_type is None or return_type not in type_.types:

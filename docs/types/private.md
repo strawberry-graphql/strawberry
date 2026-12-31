@@ -66,6 +66,11 @@ type PublicAccount {
 }
 ```
 
+When Strawberry constructs an input, clients can only provide its public fields.
+Give private input fields a default value or a default factory. If the
+constructor requires a private field, schema construction raises
+[`RequiredPrivateInputFieldError`](https://errors.strawberry.rocks/required-private-input-field).
+
 A field an interface declares can't be hidden on a type implementing it, as the
 type would no longer implement the interface.
 

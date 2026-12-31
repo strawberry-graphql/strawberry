@@ -19,6 +19,9 @@ than one is possible, instead of being served as the first one, and an object
 cast to an interface with `strawberry.cast` is no longer accepted by every type
 implementing it.
 
+When comparing specializations, Strawberry checks every item in a list or
+tuple and avoids inferring `strawberry.ID` or `JSON` from an ORM row.
+
 A generic type using another generic type with its own type parameters, like
 `attachments: list[Edge[U]]` in `Thread(Generic[T, U])`, now gives the inner
 type the arguments written in the alias. `Thread[Article, Memo]` publishes
@@ -30,10 +33,13 @@ return annotation of a resolver, now raises `IgnoredStrawberryFieldError`
 instead of silently dropping its options.
 
 Re-declaring an inherited field as `strawberry.Private` now removes it from the
-schema, on object and input types. With
-`strawberry.experimental.pydantic.type(..., all_fields=True)`, fields a parent
-type hides with `strawberry.Private` stay hidden, including private annotations
-written as strings or under `from __future__ import annotations`.
+schema, on object and input types. If the input constructor requires a private
+field, give it a default or default factory. Strawberry now reports this error
+when building the schema.
+
+With `strawberry.experimental.pydantic.type(..., all_fields=True)`, fields a
+parent type hides with `strawberry.Private` stay hidden, including private
+annotations written as strings or under `from __future__ import annotations`.
 
 A `PermissionExtension(fail_silently=True)` shared by several fields now returns
 `[]` or `None` based on the field being resolved, so a denied nullable object
@@ -42,7 +48,7 @@ field no longer resolves to `[]` and runs the resolvers beneath it. The private
 
 In the experimental pydantic integration, an instance of a model extending
 another model now resolves to the type defined for its own model in unions and
-interfaces, instead of the type of the parent model.
+interfaces, even if another schema registers a different type for that model.
 
 Same-named types from one module, like the inputs `InputMutationExtension`
 generates for two mutations with the same name, are only merged when their

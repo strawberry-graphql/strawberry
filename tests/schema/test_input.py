@@ -6,6 +6,7 @@ import pytest
 import strawberry
 from strawberry.exceptions import (
     InvalidSuperclassInterfaceError,
+    RequiredPrivateInputFieldError,
     ResolverFieldOnInputError,
 )
 from strawberry.printer import print_schema
@@ -311,3 +312,26 @@ def test_nullable_input_field_without_default(query, variables):
 
     assert not result.errors
     assert result.data == {"test": None}
+
+
+@pytest.mark.raises_strawberry_exception(
+    RequiredPrivateInputFieldError,
+    match="Private field `role` on input type `SignupInput` requires a default value",
+)
+def test_required_inherited_private_input_field_fails_at_schema_construction():
+    @strawberry.input
+    class AccountInput:
+        name: str
+        role: str
+
+    @strawberry.input
+    class SignupInput(AccountInput):
+        role: strawberry.Private[str]
+
+    @strawberry.type
+    class Query:
+        @strawberry.field
+        def signup(self, input: SignupInput) -> str:
+            return input.name
+
+    strawberry.Schema(query=Query)

@@ -51,6 +51,7 @@ from strawberry.exceptions import (
     InvalidUnionTypeError,
     MaybeFieldOnOutputTypeError,
     MissingTypesForGenericError,
+    RequiredPrivateInputFieldError,
     ScalarAlreadyRegisteredError,
     StrawberryInputCoercionError,
     UnresolvedFieldTypeError,
@@ -80,8 +81,8 @@ from strawberry.types.base import (
     check_is_not_undecorated_subclass,
     get_implemented_type,
     get_object_definition,
-    get_specializations,
     has_object_definition,
+    resolve_specialization,
 )
 from strawberry.types.cast import get_cast_type_name, get_strawberry_type_cast
 from strawberry.types.enum import StrawberryEnumDefinition, has_enum_definition
@@ -1131,6 +1132,9 @@ class GraphQLCoreConverter:
             assert isinstance(graphql_object_type, GraphQLInputObjectType)  # For mypy
             return graphql_object_type
 
+        if type_definition.from_input is None and dataclasses.is_dataclass(object_type):
+            self.validate_private_input_fields(type_definition)
+
         if type_definition.is_input and type_definition.is_one_of:
             self.validate_one_of_fields(type_definition, type_name)
 
@@ -1170,6 +1174,27 @@ class GraphQLCoreConverter:
         )
 
         return graphql_object_type
+
+    @staticmethod
+    def validate_private_input_fields(
+        type_definition: StrawberryObjectDefinition,
+    ) -> None:
+        """Check that the input can be constructed without its private fields."""
+        cls = type_definition.origin
+        public_fields = {
+            field.python_name
+            for field in type_definition.fields
+            if not is_private(field.type)
+        }
+        for field in dataclasses.fields(cls):
+            if field.name in public_fields or not field.init:
+                continue
+
+            # A custom constructor may supply the value itself. The signature
+            # also accounts for dataclass defaults and default factories.
+            parameter = inspect.signature(cls).parameters.get(field.name)
+            if parameter is not None and parameter.default is inspect.Parameter.empty:
+                raise RequiredPrivateInputFieldError(cls, field.name)
 
     def validate_one_of_fields(
         self, type_definition: StrawberryObjectDefinition, type_name: str
@@ -1266,11 +1291,7 @@ class GraphQLCoreConverter:
 
                         return return_type.name
 
-                    # the values of the object match none of the specializations,
-                    # e.g. because they're ORM objects. The `is_type_of` of the
-                    # specializations accepts any instance of the generic type, so
-                    # it can only decide between them when there's a single one
-                    specializations = get_specializations(
+                    return resolve_specialization(
                         obj,
                         (
                             self.type_map[possible_type.name]
@@ -1278,22 +1299,8 @@ class GraphQLCoreConverter:
                                 abstract_type
                             )
                         ),
-                        info.field_name,
+                        info,
                     )
-
-                    if not specializations:
-                        return None
-
-                    specialization = cast(
-                        "GraphQLObjectType", specializations[0].implementation
-                    )
-
-                    if specialization.is_type_of is None or specialization.is_type_of(
-                        obj, info
-                    ):
-                        return specialization.name
-
-                    return None
 
                 # Revert to calling is_type_of for cases where a direct subclass
                 # of the interface is not returned (i.e. an ORM object)

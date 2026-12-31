@@ -276,6 +276,14 @@ def search(self, drafts: bool) -> Page[Article] | Page[Draft]:
     return Page[Article](items=[])
 ```
 
+Strawberry checks every item in a list or tuple. If `Draft` extends `Article`, a
+page containing a draft followed by a regular article matches `Page[Article]`.
+Strawberry leaves iterators untouched.
+
+An ORM row can stand in for an object type. Strawberry avoids inferring
+`strawberry.ID` or `JSON` from the row itself. If more than one object
+specialization is possible, use the explicit specialization as above.
+
 An object created from a specialization is always resolved to it. Otherwise, the
 specializations whose type arguments were all compared with the values win over
 the ones with a type argument that can't be checked, and an exact type argument

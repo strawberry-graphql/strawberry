@@ -27,6 +27,7 @@ from .multiple_strawberry_fields import MultipleStrawberryFieldsError
 from .object_is_not_a_class import ObjectIsNotClassError
 from .object_is_not_an_enum import ObjectIsNotAnEnumError
 from .private_strawberry_field import PrivateStrawberryFieldError
+from .required_private_input_field import RequiredPrivateInputFieldError
 from .resolver_field_on_input import ResolverFieldOnInputError
 from .scalar_already_registered import ScalarAlreadyRegisteredError
 from .undecorated_subclass import UndecoratedSubclassError
@@ -324,6 +325,7 @@ __all__ = [
     "PermissionReturnedAwaitableInSyncContextError",
     "PermissionReturnedNonBooleanError",
     "PrivateStrawberryFieldError",
+    "RequiredPrivateInputFieldError",
     "ResolverFieldOnInputError",
     "ScalarAlreadyRegisteredError",
     "StrawberryException",

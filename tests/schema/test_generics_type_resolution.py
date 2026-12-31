@@ -1170,3 +1170,124 @@ def test_objects_created_from_a_specialization_over_a_lazy_type_resolve_to_it(
 
     assert not result.errors
     assert result.data == {field: {"__typename": "MemoPage"}}
+
+
+@pytest.mark.parametrize("field", ["union", "interface"])
+@pytest.mark.parametrize("scalar", [strawberry.ID, JSON])
+@pytest.mark.parametrize("scalar_first", [True, False])
+def test_orm_rows_are_not_inferred_as_scalars(
+    field: str, scalar: Any, scalar_first: bool
+):
+    first, second = (scalar, Memo) if scalar_first else (Memo, scalar)
+    scalar_name = "IDBox" if scalar is strawberry.ID else "JSONBox"
+    result = _resolve_box(
+        MemoRow(body="secret"),
+        first,
+        second,
+        field,
+        selection=f"""
+            ... on MemoBox {{ memo: value {{ body }} }}
+            ... on {scalar_name} {{ value }}
+        """,
+    )
+
+    assert result.data is None
+    assert result.errors is not None
+    assert result.errors[0].message == "Not authorized"
+    assert result.errors[0].path == [field, "memo", "body"]
+    assert "secret" not in str(result)
+
+
+def test_an_unchecked_scalar_does_not_disambiguate_orm_rows():
+    @strawberry.type
+    class Query:
+        @strawberry.field
+        def hit(self) -> Hit[Article] | Hit[Memo] | Hit[strawberry.ID]:
+            return Hit(score=1, item=MemoRow(body="secret"))
+
+    schema = strawberry.Schema(query=Query)
+    result = schema.execute_sync("{ hit { __typename ... on IDHit { item } } }")
+
+    assert result.data is None
+    assert result.errors is not None
+    assert "more than one is possible: ArticleHit, MemoHit" in result.errors[0].message
+    assert "secret" not in str(result)
+
+
+@pytest.mark.parametrize("field", ["union", "interface"])
+@pytest.mark.parametrize("container", [list, tuple])
+def test_every_item_must_match_the_list_specialization(field: str, container: type):
+    @strawberry.type
+    class Story:
+        title: str
+
+    @strawberry.type
+    class Preview(Story):
+        owner: str
+
+    items = container([Preview(title="draft", owner="Ada"), Story(title="published")])
+
+    @strawberry.type
+    class Query:
+        @strawberry.field
+        def union(self) -> Page[Story] | Page[Preview]:
+            return Page(items=items)
+
+        @strawberry.field
+        def interface(self) -> Result:
+            return Page(items=items)
+
+    schema = strawberry.Schema(query=Query, types=[Page[Story], Page[Preview]])
+    result = schema.execute_sync(
+        f"""{{
+            {field} {{
+                __typename
+                ... on StoryPage {{ items {{ title }} }}
+                ... on PreviewPage {{ items {{ owner }} }}
+            }}
+        }}"""
+    )
+
+    assert not result.errors
+    assert result.data == {
+        field: {
+            "__typename": "StoryPage",
+            "items": [{"title": "draft"}, {"title": "published"}],
+        }
+    }
+
+
+def test_union_accepts_a_row_for_the_only_object_specialization_without_an_interface():
+    @strawberry.type
+    class Wrapper(Generic[T]):
+        item: T
+
+    @strawberry.type
+    class Query:
+        @strawberry.field
+        def wrapper(self) -> Wrapper[strawberry.ID] | Wrapper[Article]:
+            return Wrapper(item=MemoRow(body="public"))
+
+    schema = strawberry.Schema(query=Query)
+    result = schema.execute_sync(
+        "{ wrapper { __typename ... on ArticleWrapper { item { body } } } }"
+    )
+
+    assert not result.errors
+    assert result.data == {
+        "wrapper": {"__typename": "ArticleWrapper", "item": {"body": "public"}}
+    }
+
+
+@pytest.mark.parametrize("field", ["union", "interface"])
+def test_a_later_object_rules_out_both_scalar_and_incompatible_list(field: str):
+    result = _resolve_box(
+        [None, Memo(body="secret")],
+        strawberry.ID,
+        list[Article | None],
+        field,
+    )
+
+    assert result.data is None
+    assert result.errors is not None
+    assert result.errors[0].path == [field]

@@ -287,3 +287,45 @@ def test_plain_subclasses_claim_model_instances_where_their_base_is_not_possible
 
     assert not result.errors
     assert result.data == {"user": {"__typename": "PublicUser", "id": 1}}
+
+
+@pytest.mark.parametrize("field", ["union", "interface"])
+def test_other_registrations_do_not_change_an_existing_schema(field: str):
+    class PostModel(pydantic.BaseModel):
+        id: int
+
+    class DraftModel(PostModel):
+        pass
+
+    @strawberry.interface
+    class Result:
+        id: int
+
+    @strawberry.experimental.pydantic.type(PostModel, all_fields=True)
+    class Post(Result):
+        pass
+
+    @strawberry.experimental.pydantic.type(DraftModel, all_fields=True)
+    class Draft(Result):
+        pass
+
+    @strawberry.type
+    class Query:
+        @strawberry.field
+        def union(self) -> Post | Draft:
+            return DraftModel(id=1)  # type: ignore[return-value]
+
+        @strawberry.field
+        def interface(self) -> Result:
+            return DraftModel(id=1)  # type: ignore[return-value]
+
+    schema = strawberry.Schema(query=Query, types=[Post, Draft])
+    query = f"{{ {field} {{ __typename }} }}"
+    expected = {field: {"__typename": "Draft"}}
+    assert schema.execute_sync(query).data == expected
+
+    @strawberry.experimental.pydantic.type(DraftModel, all_fields=True)
+    class OtherDraft:
+        pass
+
+    assert schema.execute_sync(query).data == expected
