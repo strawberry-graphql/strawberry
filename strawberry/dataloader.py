@@ -6,6 +6,7 @@ import dataclasses
 from abc import ABC, abstractmethod
 from asyncio import create_task, gather, get_event_loop
 from asyncio.futures import Future
+from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import (
     TYPE_CHECKING,
@@ -24,7 +25,6 @@ if TYPE_CHECKING:
         Callable,
         Hashable,
         Iterable,
-        Mapping,
         Sequence,
     )
 
@@ -226,6 +226,51 @@ class AbstractValueCache(ABC, Generic[K, T]):
     def clear(self) -> None:
         pass
 
+    def cache_key(self, key: K) -> Hashable:
+        """Return the canonical identity used to track `key` in memory.
+
+        Override when the backing cache normalizes keys (for example storing
+        strings lowercased), so pending loads are tracked under the same
+        identity as the stored entries.
+        """
+        return key
+
+
+_MAPPING_KEY_TAG = object()
+_LIST_KEY_TAG = object()
+_TUPLE_KEY_TAG = object()
+_SET_KEY_TAG = object()
+_FROZENSET_KEY_TAG = object()
+_OBJECT_KEY_TAG = object()
+
+
+def _freeze_cache_key(value: Any) -> Hashable:
+    if isinstance(value, Mapping):
+        return (
+            _MAPPING_KEY_TAG,
+            frozenset(
+                (_freeze_cache_key(key), _freeze_cache_key(item))
+                for key, item in value.items()
+            ),
+        )
+    if isinstance(value, list):
+        return (_LIST_KEY_TAG, tuple(_freeze_cache_key(item) for item in value))
+    if isinstance(value, tuple):
+        return (_TUPLE_KEY_TAG, tuple(_freeze_cache_key(item) for item in value))
+    if isinstance(value, set):
+        return (_SET_KEY_TAG, frozenset(_freeze_cache_key(item) for item in value))
+    if isinstance(value, frozenset):
+        return (
+            _FROZENSET_KEY_TAG,
+            frozenset(_freeze_cache_key(item) for item in value),
+        )
+
+    try:
+        hash(value)
+    except TypeError:
+        return (_OBJECT_KEY_TAG, type(value), repr(value))
+    return value
+
 
 class _ValueCacheAdapter(AbstractCache[K, T]):
     """Adapt a value-based cache to the future-based internal cache contract."""
@@ -237,15 +282,19 @@ class _ValueCacheAdapter(AbstractCache[K, T]):
     ) -> None:
         self.cache_map = cache_map
         self._get_loop = get_loop
-        self._pending: dict[K, Future[T]] = {}
+        self._pending: dict[Hashable, Future[T]] = {}
+
+    def _pending_key(self, key: K) -> Hashable:
+        return _freeze_cache_key(self.cache_map.cache_key(key))
 
     def get(self, key: K) -> Future[T] | None:
-        pending = self._pending.get(key)
+        pending_key = self._pending_key(key)
+        pending = self._pending.get(pending_key)
         if pending is not None:
             if not pending.done():
                 return pending
             if pending.cancelled() or pending.exception() is not None:
-                self._pending.pop(key, None)
+                self._pending.pop(pending_key, None)
             else:
                 return pending
 
@@ -258,17 +307,18 @@ class _ValueCacheAdapter(AbstractCache[K, T]):
         return future
 
     def set(self, key: K, value: Future[T]) -> None:
+        pending_key = self._pending_key(key)
         if value.done():
-            self._pending.pop(key, None)
+            self._pending.pop(pending_key, None)
             self._store_result(key, value)
             return
 
-        self._pending[key] = value
+        self._pending[pending_key] = value
 
         def _on_done(future: Future[T]) -> None:
-            if self._pending.get(key) is not future:
+            if self._pending.get(pending_key) is not future:
                 return
-            self._pending.pop(key, None)
+            self._pending.pop(pending_key, None)
             self._store_result(key, future)
 
         value.add_done_callback(_on_done)
@@ -283,10 +333,8 @@ class _ValueCacheAdapter(AbstractCache[K, T]):
         self.cache_map.set(key, result)
 
     def delete(self, key: K) -> None:
-        pending = self._pending.pop(key, None)
-        if pending is None:
-            self.cache_map.delete(key)
-            return
+        pending_key = self._pending_key(key)
+        self._pending.pop(pending_key, None)
         with contextlib.suppress(KeyError):
             self.cache_map.delete(key)
 

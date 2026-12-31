@@ -772,6 +772,117 @@ async def test_value_cache_clear_pending_load_is_not_cached_afterwards():
 
 
 @pytest.mark.asyncio
+async def test_value_cache_supports_unhashable_keys():
+    class UnhashableValueCache(AbstractValueCache[dict[str, int], int]):
+        def __init__(self):
+            self.cache: dict[tuple[tuple[str, int], ...], int] = {}
+
+        def _k(self, key: dict[str, int]) -> tuple[tuple[str, int], ...]:
+            return tuple(sorted(key.items()))
+
+        def get(self, key: dict[str, int]) -> int | None:
+            return self.cache.get(self._k(key))
+
+        def set(self, key: dict[str, int], value: int) -> None:
+            self.cache[self._k(key)] = value
+
+        def delete(self, key: dict[str, int]) -> None:
+            del self.cache[self._k(key)]
+
+        def clear(self) -> None:
+            self.cache.clear()
+
+    calls: list[list[dict[str, int]]] = []
+
+    async def load(keys: list[dict[str, int]]) -> list[int]:
+        calls.append(keys)
+        return [key["id"] for key in keys]
+
+    loader = DataLoader(load_fn=load, cache_map=UnhashableValueCache())
+
+    assert await loader.load({"id": 1}) == 1
+    assert await loader.load_many([{"id": 1}, {"id": 2}]) == [1, 2]
+    assert calls == [[{"id": 1}], [{"id": 2}]]
+
+
+@pytest.mark.asyncio
+async def test_value_cache_normalizes_pending_key_identity():
+    class LowercaseValueCache(AbstractValueCache[str, str]):
+        def __init__(self):
+            self.cache: dict[str, str] = {}
+
+        def cache_key(self, key: str) -> str:
+            return key.lower()
+
+        def get(self, key: str) -> str | None:
+            return self.cache.get(key.lower())
+
+        def set(self, key: str, value: str) -> None:
+            self.cache[key.lower()] = value
+
+        def delete(self, key: str) -> None:
+            del self.cache[key.lower()]
+
+        def clear(self) -> None:
+            self.cache.clear()
+
+    started = asyncio.Event()
+    finish = asyncio.Event()
+    calls: list[list[str]] = []
+
+    async def load(keys: list[str]) -> list[str]:
+        calls.append(keys)
+        started.set()
+        await finish.wait()
+        return [key.upper() for key in keys]
+
+    cache = LowercaseValueCache()
+    loader = DataLoader(load_fn=load, cache_map=cache)
+
+    first = loader.load("abc")
+    second = loader.load("ABC")
+    await started.wait()
+
+    loader.clear("AbC")
+    finish.set()
+
+    assert await asyncio.gather(first, second) == ["ABC", "ABC"]
+    assert cache.cache == {}
+    assert await loader.load("abc") == "ABC"
+    assert calls == [["abc"], ["abc"]]
+
+
+@pytest.mark.asyncio
+async def test_value_cache_delete_missing_key_after_failed_load():
+    class StrictValueCache(AbstractValueCache[int, int]):
+        def __init__(self):
+            self.cache: dict[int, int] = {}
+
+        def get(self, key: int) -> int | None:
+            return self.cache.get(key)
+
+        def set(self, key: int, value: int) -> None:
+            self.cache[key] = value
+
+        def delete(self, key: int) -> None:
+            del self.cache[key]
+
+        def clear(self) -> None:
+            self.cache.clear()
+
+    async def load(keys: list[int]) -> list[int | BaseException]:
+        return [RuntimeError("fail") for _ in keys]
+
+    loader = DataLoader(load_fn=load, cache_map=StrictValueCache())
+
+    with pytest.raises(RuntimeError, match="fail"):
+        await loader.load(1)
+
+    loader.clear(1)
+    loader.clear(999)
+
+
+@pytest.mark.asyncio
 async def test_custom_cache_key_fn():
     def custom_cache_key(key: list[int]) -> str:
         return ",".join(str(k) for k in key)
