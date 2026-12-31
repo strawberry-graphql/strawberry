@@ -263,17 +263,6 @@ def _get_fields(
             # Add base's fields to cls' fields
             fields = {**fields, **base_fields}
 
-    # Find the class the each field was originally defined on so we can use
-    # that scope later when resolving the type, as it may have different names
-    # available to it.
-    origins: dict[str, type] = dict.fromkeys(cls.__annotations__, cls)
-
-    for base in cls.__mro__:
-        if has_object_definition(base):
-            for field in base.__strawberry_definition__.fields:
-                if field.python_name in base.__annotations__:
-                    origins.setdefault(field.name, base)
-
     inherited, declared_on = _get_inherited_declarations(cls)
 
     # then we can proceed with finding the fields for the current class
@@ -302,9 +291,8 @@ def _get_fields(
             # see below
             annotation = field.type
             if isinstance(annotation, str) and declarations:
-                origin = origins.get(field.name, cls)
                 annotation = _evaluate_annotation(
-                    annotation, sys.modules[origin.__module__].__dict__
+                    annotation, sys.modules[cls.__module__].__dict__
                 )
 
             if isinstance(field, StrawberryField) or not is_private(annotation):
@@ -380,13 +368,13 @@ def _get_fields(
 
         # Create a StrawberryField for fields that didn't use strawberry.field
         else:
-            origin = origins.get(field.name, cls)
+            # A Private override is absent from the parent's GraphQL fields,
+            # but its dataclass field still identifies the declaring module.
+            origin = declared_on.get(id(field), cls)
             module = sys.modules[origin.__module__]
             annotation = field.type
 
-            # with `from __future__ import annotations` the annotation is a string,
-            # which has to be evaluated to tell how it re-declares an inherited field
-            if isinstance(annotation, str) and field.name in fields:
+            if isinstance(annotation, str) and declarations:
                 annotation = _evaluate_annotation(annotation, module.__dict__)
 
             # Only ignore Private fields that weren't defined using StrawberryFields

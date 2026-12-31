@@ -10,6 +10,7 @@ import pytest
 import strawberry
 from strawberry.exceptions import GuardedFieldOverrideError
 from strawberry.permission import BasePermission
+from tests.schema.inherited_account import BaseAccount
 
 
 class IsStaff(BasePermission):
@@ -94,6 +95,26 @@ def test_inherited_fields_re_declared_as_private_are_hidden():
     """
 
     assert str(schema) == textwrap.dedent(expected).strip()
+
+
+def test_inherited_aliases_use_the_declaring_module():
+    @strawberry.type
+    class Hidden(BaseAccount):
+        secret: HiddenStr
+
+    @strawberry.type
+    class Leaf(Hidden): ...
+
+    schema = strawberry.Schema(query=Leaf)
+    root = Leaf(name="Ada", secret="example")
+    result = schema.execute_sync("{ name }", root_value=root)
+    assert not result.errors
+    assert result.data == {"name": "Ada"}
+
+    result = schema.execute_sync("{ secret }", root_value=root)
+    assert result.data is None
+    assert result.errors
+    assert "Cannot query field 'secret' on type 'Leaf'" in result.errors[0].message
 
 
 def test_plain_annotations_cannot_override_guarded_fields():
