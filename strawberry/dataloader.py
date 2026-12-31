@@ -245,6 +245,13 @@ _OBJECT_KEY_TAG = object()
 
 
 def _freeze_cache_key(value: Any) -> Hashable:
+    try:
+        hash(value)
+    except TypeError:
+        pass
+    else:
+        return value
+
     if isinstance(value, Mapping):
         return (
             _MAPPING_KEY_TAG,
@@ -265,11 +272,7 @@ def _freeze_cache_key(value: Any) -> Hashable:
             frozenset(_freeze_cache_key(item) for item in value),
         )
 
-    try:
-        hash(value)
-    except TypeError:
-        return (_OBJECT_KEY_TAG, type(value), repr(value))
-    return value
+    return (_OBJECT_KEY_TAG, type(value), repr(value))
 
 
 class _ValueCacheAdapter(AbstractCache[K, T]):

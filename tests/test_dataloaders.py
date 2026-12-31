@@ -1578,3 +1578,65 @@ async def test_prime_falls_back_to_direct_match_for_overridden_default_cache(
     assert await pending_bob == "primed-Bob"
     assert await loader.load("alice") == "primed-alice"
     assert calls == [["Alice"]]
+
+
+@pytest.mark.asyncio
+async def test_value_cache_preserves_hashable_tuple_subclass_identity():
+    class CaseInsensitiveKey(tuple[str, ...]):
+        __slots__ = ()
+
+        def __new__(cls, value: str):
+            return super().__new__(cls, (value.lower(),))
+
+        def __hash__(self) -> int:
+            return hash(self[0].lower())
+
+        def __eq__(self, other: object) -> bool:
+            if isinstance(other, CaseInsensitiveKey):
+                return self[0].lower() == other[0].lower()
+            return NotImplemented
+
+        def __repr__(self) -> str:
+            return f"CaseInsensitiveKey({self[0]!r})"
+
+    class IdentityValueCache(AbstractValueCache[CaseInsensitiveKey, int]):
+        def __init__(self):
+            self.cache: list[tuple[CaseInsensitiveKey, int]] = []
+
+        def get(self, key: CaseInsensitiveKey) -> int | None:
+            for stored_key, value in self.cache:
+                if stored_key == key:
+                    return value
+            return None
+
+        def set(self, key: CaseInsensitiveKey, value: int) -> None:
+            self.cache.append((key, value))
+
+        def delete(self, key: CaseInsensitiveKey) -> None:
+            self.cache = [
+                (stored_key, value)
+                for stored_key, value in self.cache
+                if stored_key != key
+            ]
+
+        def clear(self) -> None:
+            self.cache.clear()
+
+    calls: list[list[CaseInsensitiveKey]] = []
+
+    async def load(keys: list[CaseInsensitiveKey]) -> list[int]:
+        calls.append(keys)
+        return [len(key[0]) for key in keys]
+
+    loader = DataLoader(
+        load_fn=load,
+        cache_map=IdentityValueCache(),
+    )
+
+    first = loader.load(CaseInsensitiveKey("AbC"))
+    second = loader.load(CaseInsensitiveKey("abc"))
+
+    assert await asyncio.gather(first, second) == [3, 3]
+    assert calls == [[CaseInsensitiveKey("abc")]]
+    assert await loader.load(CaseInsensitiveKey("ABC")) == 3
+    assert len(calls) == 1
