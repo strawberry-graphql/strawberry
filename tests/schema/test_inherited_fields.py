@@ -1,5 +1,6 @@
 """Tests for fields inherited from parent types and re-declared on subclasses."""
 
+import dataclasses
 import textwrap
 from typing import Annotated, Any
 
@@ -1056,3 +1057,24 @@ def test_diamond_preserves_public_input_defaults_when_another_field_is_hidden():
     result = schema.execute_sync("{ name(data: {}) }")
     assert not result.errors
     assert result.data == {"name": Both().name}
+
+
+def test_inherited_input_default_can_be_replaced_by_a_dataclass_factory():
+    @strawberry.input
+    class Base:
+        token: str = "base"
+
+    @strawberry.input
+    class Child(Base):
+        token: str = dataclasses.field(default_factory=lambda: "child")
+
+    @strawberry.type
+    class Query:
+        @strawberry.field
+        def token(self, data: Child) -> str:
+            return data.token
+
+    schema = strawberry.Schema(query=Query)
+    result = schema.execute_sync("{ token(data: {}) }")
+    assert not result.errors
+    assert result.data == {"token": "child"}

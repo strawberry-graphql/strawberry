@@ -39,7 +39,6 @@ if TYPE_CHECKING:
     from graphql import (
         GraphQLAbstractType,
         GraphQLResolveInfo,
-        GraphQLType,
         GraphQLTypeResolver,
     )
 
@@ -195,58 +194,37 @@ class StrawberryUnion(StrawberryType):
             ) is not None:
                 return cast_type_name
 
-            # If the type given is not an Object type, try resolving using `is_type_of`
-            # defined on the union's inner types
             definition = get_object_definition(root)
-            if definition is None:
-                for inner_type in type_.types:
-                    if inner_type.is_type_of is not None and inner_type.is_type_of(
-                        root, info
-                    ):
-                        return inner_type.name
-
-                # Couldn't resolve using `is_type_of`
-                raise WrongReturnTypeForUnion(info.field_name, str(type(root)))
-
-            # Find the concrete type that implements the type, the closest one
-            # when the object matches several specializations of a generic type.
-            # We prioritise checking types named in the Union in case a nested
-            # generic object matches against more than one type.
-            concrete_type = get_implemented_type(
-                root, (type_map[x.name] for x in type_.types)
-            )
-
-            return_type: GraphQLType | None = (
-                concrete_type.implementation if concrete_type is not None else None
-            )
-
-            if return_type is None:
-                if definition.is_graphql_generic:
-                    # Only consider specializations in this union, even if a
-                    # scalar specialization elsewhere in the schema matches.
-                    name = resolve_specialization(
-                        root, (type_map[x.name] for x in type_.types), info
+            if definition is not None and definition.is_graphql_generic:
+                name = resolve_specialization(
+                    root, [type_map[t.name] for t in type_.types], info
+                )
+                if name is not None:
+                    return name
+            else:
+                concrete = None
+                if definition is not None:
+                    members = (type_map[t.name] for t in type_.types)
+                    concrete = get_implemented_type(
+                        root, itertools.chain(members, type_map.values())
                     )
-                    if name is not None:
-                        return name
-                elif concrete_type := get_implemented_type(root, type_map.values()):
-                    return_type = concrete_type.implementation
-                else:
-                    for inner_type in type_.types:
-                        if inner_type.is_type_of is not None and inner_type.is_type_of(
+
+                if concrete is None:
+                    for member in type_.types:
+                        if member.is_type_of is not None and member.is_type_of(
                             root, info
                         ):
-                            return inner_type.name
+                            return member.name
+                elif concrete.implementation in type_.types:
+                    assert isinstance(concrete.implementation, GraphQLNamedType)
+                    return concrete.implementation.name
 
-            # Make sure the found type is expected by the Union
-            if return_type is None or return_type not in type_.types:
-                raise UnallowedReturnTypeForUnion(
-                    info.field_name, str(type(root)), set(type_.types)
-                )
+            if definition is None:
+                raise WrongReturnTypeForUnion(info.field_name, str(type(root)))
 
-            assert isinstance(return_type, GraphQLNamedType)
-
-            return return_type.name
+            raise UnallowedReturnTypeForUnion(
+                info.field_name, str(type(root)), set(type_.types)
+            )
 
         return _resolve_union_type
 

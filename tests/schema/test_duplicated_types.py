@@ -377,6 +377,10 @@ def test_same_named_classes_with_the_same_fields_are_the_same_type():
 @pytest.mark.parametrize(
     ("name_type", "default_color"), [(int, Color.RED), (str, Color.BLUE)]
 )
+@pytest.mark.raises_strawberry_exception(
+    DuplicatedTypeName,
+    match="Type FilterInput is defined multiple times in the schema",
+)
 def test_same_named_classes_with_different_fields_are_duplicated_types(
     name_type: type, default_color: Color
 ):
@@ -393,11 +397,7 @@ def test_same_named_classes_with_different_fields_are_duplicated_types(
         def second(self, filter: second_input) -> str:  # type: ignore[valid-type]
             return filter.name
 
-    with pytest.raises(
-        DuplicatedTypeName,
-        match="Type FilterInput is defined multiple times in the schema",
-    ):
-        strawberry.Schema(query=Query)
+    strawberry.Schema(query=Query)
 
 
 class Origin:
@@ -429,6 +429,9 @@ def test_same_named_classes_with_defaults_only_equal_to_themselves_are_the_same_
     assert str(schema).count("type Shape") == 1
 
 
+@pytest.mark.raises_strawberry_exception(
+    DuplicatedTypeName, match="Type Shape is defined multiple times in the schema"
+)
 def test_same_named_classes_with_defaults_holding_other_values_are_duplicated_types():
     first_shape = make_shape(0)
     second_shape = make_shape(1)
@@ -438,10 +441,7 @@ def test_same_named_classes_with_defaults_holding_other_values_are_duplicated_ty
         first: first_shape  # type: ignore[valid-type]
         second: second_shape  # type: ignore[valid-type]
 
-    with pytest.raises(
-        DuplicatedTypeName, match="Type Shape is defined multiple times in the schema"
-    ):
-        strawberry.Schema(query=Query)
+    strawberry.Schema(query=Query)
 
 
 class Deny(BasePermission):
@@ -502,7 +502,7 @@ GUARDED_ACCOUNTS = [
     ),
     pytest.param(
         make_account,
-        lambda: make_account_with_resolver("redacted"),
+        lambda: make_account(resolver=lambda: "redacted"),
         id="resolver",
     ),
     pytest.param(
@@ -515,6 +515,10 @@ GUARDED_ACCOUNTS = [
 
 @pytest.mark.parametrize(("make_first", "make_second"), GUARDED_ACCOUNTS)
 @pytest.mark.parametrize("swap", [False, True])
+@pytest.mark.raises_strawberry_exception(
+    DuplicatedTypeName,
+    match="Type Account is defined multiple times in the schema",
+)
 def test_same_named_classes_guarded_differently_are_duplicated_types(
     make_first: Callable[[], type], make_second: Callable[[], type], swap: bool
 ):
@@ -528,11 +532,7 @@ def test_same_named_classes_guarded_differently_are_duplicated_types(
         first: first_account  # type: ignore[valid-type]
         second: second_account  # type: ignore[valid-type]
 
-    with pytest.raises(
-        DuplicatedTypeName,
-        match="Type Account is defined multiple times in the schema",
-    ):
-        strawberry.Schema(query=Query)
+    strawberry.Schema(query=Query)
 
 
 @pytest.mark.parametrize(

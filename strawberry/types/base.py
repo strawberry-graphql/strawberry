@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import dataclasses
 import functools
-import math
 from abc import ABC, abstractmethod
 from collections.abc import AsyncIterable, AsyncIterator, Iterable, Iterator, Mapping
 from typing import (
@@ -364,43 +363,36 @@ def check_is_not_undecorated_subclass(type_: object) -> None:
     raise UndecoratedSubclassError(type_, definition.origin, definition)
 
 
-NO_MATCH = math.inf
-"""The distance of a value to a type it definitely doesn't belong to."""
-
-
 class _Match(NamedTuple):
-    """How close an object is to a type it can be of, the smallest is the closest.
+    """Prefer declared specializations, then known values, then closer classes.
 
-    An object naming the type, as an instance of its class or one created from
-    the specialization, like `Page[Article](...)`, is closer than one that is
-    only known by the values of its generic fields. Among those, the fewer
-    values that say nothing the closer, e.g. a `str` is closer to `Box[str]`,
-    which it's compared with, than to `Box[strawberry.ID]`, which accepts any
-    value. Then comes the number of classes between the values and the type
-    arguments.
+    Compare the same three counts at every level, including nested generics.
+    For example, an Item[Article] holding a Draft still names Article even
+    when it is inside a Box or a list. A smaller tuple wins.
     """
 
-    undeclared: bool
-    undecided: int
-    distance: int
+    unmatched_aliases: int = 0
+    undecided: int = 0
+    distance: int = 0
 
 
+_EXACT = _Match()
+_UNKNOWN = _Match(undecided=1)
 _NOT_LISTS = (str, bytes, bytearray, memoryview, Mapping)
-"""The iterables that aren't the value of a list field, as in GraphQL-core."""
-
-_DECLARED = _Match(undeclared=False, undecided=0, distance=0)
-_EXACT_VALUES = _Match(undeclared=True, undecided=0, distance=0)
 
 
-def _subclass_distance(cls: type, base: type) -> int:
+def _match_class(cls: type, base: type) -> _Match:
     """How far `base` is from `cls` in its MRO, 0 when they're the same class.
 
     A virtual subclass, registered on an ABC, is further than any real base.
     """
+    if cls is base:
+        return _EXACT
+
     try:
-        return cls.__mro__.index(base)
+        return _Match(distance=cls.__mro__.index(base))
     except ValueError:
-        return len(cls.__mro__)
+        return _Match(distance=len(cls.__mro__))
 
 
 def _is_untyped_object(value: object) -> bool:
@@ -427,18 +419,10 @@ def _holds_object(expected: StrawberryType | type, value: object) -> bool:
     return (expected is ID or expected is JSON) and _is_untyped_object(value)
 
 
-def _type_argument_distance(
+def _match_type_argument(
     expected: StrawberryType | type, value: object, *, allow_untyped: bool
-) -> float | None:
-    """How far `value` is from `expected`, the type argument of a specialization.
-
-    It's 0 when the value is exactly of that type, grows with the number of
-    classes between its class and the type, and is `NO_MATCH` when the value
-    belongs to another type. It's `None` when the value says nothing about
-    its type: `None`, an empty list, or a value of a type the comparison
-    can't check, like a custom scalar. Objects of a Strawberry type are never
-    the value of a scalar, so they're `NO_MATCH` for one.
-    """
+) -> _Match | None:
+    """Return None for incompatible values and _UNKNOWN for inconclusive ones."""
     # these modules import this one
     from strawberry.types.cast import get_strawberry_type_cast
     from strawberry.types.enum import StrawberryEnumDefinition, has_enum_definition
@@ -449,62 +433,50 @@ def _type_argument_distance(
 
     if isinstance(expected, StrawberryOptional):
         if value is None:
-            return None
+            return _UNKNOWN
 
-        return _type_argument_distance(
+        return _match_type_argument(
             expected.of_type, value, allow_untyped=allow_untyped
         )
 
     if isinstance(expected, StrawberryList):
         if not isinstance(value, (list, tuple)):
-            # a string or a mapping is never served as a list
+            # Don't consume iterators to inspect their items.
             if isinstance(value, _NOT_LISTS) or not isinstance(
                 value, (Iterable, AsyncIterable)
             ):
-                return NO_MATCH
+                return None
+            return _UNKNOWN
 
-            # an iterator can't be looked at without consuming it
-            return None
-
-        # An exact match for one item can be too narrow for the next.
-        # Keep the worst distance so the length of a list doesn't give it
-        # more weight than the other generic fields.
-        distance = None
+        # Every item must fit. Use the weakest known match so that a longer
+        # list doesn't outweigh the other fields.
+        weakest = None
         for item in value:
-            item_distance = _type_argument_distance(
+            match = _match_type_argument(
                 expected.of_type, item, allow_untyped=allow_untyped
             )
-            if item_distance == NO_MATCH:
-                return NO_MATCH
-            if item_distance is not None:
-                distance = max(distance or 0, item_distance)
+            if match is None:
+                return None
+            if match != _UNKNOWN and (weakest is None or match > weakest):
+                weakest = match
 
-        return distance
+        return weakest or _UNKNOWN
 
     if isinstance(expected, StrawberryUnion):
-        distances = [
-            _type_argument_distance(type_, value, allow_untyped=allow_untyped)
-            for type_ in expected.types
-        ]
-
-        # A member with inconclusive values (e.g. an empty page) is still
-        # possible when the other members are ruled out.
-        return min(
-            (
-                distance
-                for distance in distances
-                if distance is not None and distance != NO_MATCH
-            ),
-            default=None if None in distances else NO_MATCH,
+        matches = (
+            _match_type_argument(member, value, allow_untyped=allow_untyped)
+            for member in expected.types
         )
+        return min((match for match in matches if match is not None), default=None)
 
     if isinstance(expected, StrawberryEnumDefinition):
         value_type = type(value)
-
-        if has_enum_definition(value_type):
-            return 0 if value_type.__strawberry_definition__ is expected else NO_MATCH
-
-        return NO_MATCH
+        if (
+            has_enum_definition(value_type)
+            and value_type.__strawberry_definition__ is expected
+        ):
+            return _EXACT
+        return None
 
     if has_object_definition(expected):
         definition = expected.__strawberry_definition__
@@ -513,16 +485,16 @@ def _type_argument_distance(
         # to, or to a specialization of it when it's a generic type
         if (type_cast := get_strawberry_type_cast(value)) is not None:
             if type_cast is definition.origin:
-                return 0
+                return _EXACT
 
             if definition.concrete_of is not None:
                 if type_cast is definition.concrete_of.origin:
                     # A cast to the generic class names no specialization.
                     # Let the fallback reject a tie between several of them.
-                    return None if allow_untyped else NO_MATCH
+                    return _UNKNOWN if allow_untyped else None
 
                 if _is_declared_specialization(definition, type_cast):
-                    return 0
+                    return _EXACT
 
             # an object cast to a type implementing the interface is one of
             # its values, like an instance of that type. Object types only
@@ -532,47 +504,41 @@ def _type_argument_distance(
                 and isinstance(type_cast, type)
                 and issubclass(type_cast, definition.origin)
             ):
-                return _subclass_distance(type_cast, definition.origin)
+                return _match_class(type_cast, definition.origin)
 
-            return NO_MATCH
+            return None
 
         # An ORM row can be served as an object, but can't decide between
         # different object types. Only consider it in the fallback pass.
         if not has_object_definition(value):
-            return None if allow_untyped and _is_untyped_object(value) else NO_MATCH
+            return _UNKNOWN if allow_untyped and _is_untyped_object(value) else None
 
         if definition.concrete_of is not None:
-            match = definition._get_implementation_match(
+            return definition._get_implementation_match(
                 value, allow_untyped=allow_untyped
             )
 
-            if match is None:
-                return NO_MATCH
-
-            # a nested object whose values say nothing says nothing either
-            return None if match.undecided else match.distance
-
         if not isinstance(value, definition.origin):
-            return NO_MATCH
+            return None
 
-        return _subclass_distance(type(value), definition.origin)
+        return _match_class(type(value), definition.origin)
 
     if isinstance(expected, type):
         # GraphQL Float accepts integers. Prefer an exact Int match if
         # both specializations are available.
         if expected is float and type(value) is int:
-            return 1
+            return _Match(distance=1)
 
         if not isinstance(value, expected):
-            return NO_MATCH
+            return None
 
-        return _subclass_distance(type(value), expected)
+        return _match_class(type(value), expected)
 
     # A custom scalar or NewType supplies no positive evidence for a match.
     if value is None or _holds_object(expected, value):
-        return NO_MATCH
+        return None
 
-    return None
+    return _UNKNOWN
 
 
 def _is_same_type_argument(
@@ -667,38 +633,41 @@ def _is_declared_specialization(
 
 
 def resolve_specialization(
-    root: Any, candidates: Iterable[ConcreteType], info: GraphQLResolveInfo
+    root: Any, candidates: Sequence[ConcreteType], info: GraphQLResolveInfo
 ) -> str | None:
-    """Resolve a generic instance when its stored values were inconclusive.
-
-    Allow untyped rows in object fields, but keep rejecting incompatible
-    values, including an object in a scalar field or a mismatched list item.
-    The default `is_type_of` cannot distinguish specializations of the same
-    generic class, so only use it when one candidate is left.
-    """
+    """Resolve a generic value within the current union or interface."""
     from strawberry.exceptions import AmbiguousSpecializationError
 
+    if best := get_implemented_type(root, candidates):
+        return cast("GraphQLObjectType", best.implementation).name
+
+    # An untyped row can fit several specializations. Only accept it when
+    # every other specialization has been ruled out.
     definition = get_object_definition(root, strict=True)
-    possible = [
-        cast("GraphQLObjectType", candidate.implementation)
-        for candidate in candidates
-        if isinstance(candidate.definition, StrawberryObjectDefinition)
-        and candidate.definition.concrete_of is definition
-        and candidate.definition._get_implementation_match(root, allow_untyped=True)
-        is not None
-    ]
+    possible = []
+    custom = []
+    for candidate in candidates:
+        target = candidate.definition
+        if not isinstance(target, StrawberryObjectDefinition):
+            continue
+
+        implementation = cast("GraphQLObjectType", candidate.implementation)
+        if target.concrete_of is definition:
+            if target._get_implementation_match(root, allow_untyped=True) is not None:
+                possible.append(implementation)
+        elif target.is_type_of is not None:
+            custom.append(implementation)
 
     if len(possible) > 1:
         raise AmbiguousSpecializationError(
             info.field_name, type(root), [candidate.name for candidate in possible]
         )
 
-    if not possible:
-        return None
-
-    [specialization] = possible
-    if specialization.is_type_of is None or specialization.is_type_of(root, info):
-        return specialization.name
+    # Only an explicit predicate can accept an unrelated type. The default
+    # predicate also accepts every object implementing the same interface.
+    for candidate_type in possible or custom:
+        if candidate_type.is_type_of is None or candidate_type.is_type_of(root, info):
+            return candidate_type.name
 
     return None
 
@@ -706,22 +675,9 @@ def resolve_specialization(
 def get_implemented_type(
     root: Any, candidates: Iterable[ConcreteType]
 ) -> ConcreteType | None:
-    """Return the type in `candidates` that `root`, a Strawberry object, is of.
-
-    When several specializations of a generic type match, the closest one
-    wins (see `_Match`): the one the object was created from, like
-    `Hit[Article](...)`, then the ones its values were compared with before
-    the ones accepting any value, like `Hit[strawberry.ID]`, then an exact type
-    argument before its subclasses, like `Hit[Draft]` before `Hit[Article]`
-    for an object holding a `Draft(Article)`. The first of equally close
-    candidates wins.
-    """
+    """Return the closest matching type, keeping the first in case of a tie."""
     best: ConcreteType | None = None
     best_match: _Match | None = None
-
-    # nothing is closer than the type the object names, and, when it names
-    # none, than a specialization all its values match exactly
-    closest = _DECLARED if hasattr(root, "__orig_class__") else _EXACT_VALUES
 
     for candidate in candidates:
         definition = candidate.definition
@@ -734,7 +690,7 @@ def get_implemented_type(
         if match is None:
             continue
 
-        if match <= closest:
+        if match == _EXACT:
             return candidate
 
         if best_match is None or match < best_match:
@@ -973,7 +929,7 @@ class StrawberryObjectDefinition(StrawberryType):
 
         if type_definition is self:
             # No generics involved. Exact type match
-            return _DECLARED
+            return _EXACT
 
         if type_definition is not self.concrete_of:
             # Either completely different type, or concrete type of a different generic
@@ -982,11 +938,13 @@ class StrawberryObjectDefinition(StrawberryType):
         # an object created from this specialization, like `Page[Article](...)`,
         # names it, whatever its values say, e.g. when its lists are empty
         if self._is_declared_by(root):
-            return _DECLARED
+            return _EXACT
 
-        distance = 0
+        # A different alias can still match by value when the declared
+        # specialization isn't in the schema.
+        unmatched_aliases = int(hasattr(root, "__orig_class__"))
+        distance = undecided = 0
         decided = False
-        undecided = 0
         has_resolver_fields = False
 
         # the fields of this specialization have the type arguments in place of
@@ -1003,18 +961,15 @@ class StrawberryObjectDefinition(StrawberryType):
                 continue
 
             value = getattr(root, generic_field.python_name)
-            field_distance = _type_argument_distance(
-                field.type, value, allow_untyped=allow_untyped
-            )
-
-            if field_distance == NO_MATCH:
+            match = _match_type_argument(field.type, value, allow_untyped=allow_untyped)
+            if match is None:
                 return None
 
-            if field_distance is None:
-                undecided += 1
-            else:
+            unmatched_aliases += match.unmatched_aliases
+            undecided += match.undecided
+            distance += match.distance
+            if not match.undecided:
                 decided = True
-                distance += int(field_distance)
 
         # the resolvers can return values of any type argument, and no stored
         # value tells which one, so the object can't be told to be of this type
@@ -1022,7 +977,7 @@ class StrawberryObjectDefinition(StrawberryType):
             return None
 
         # No field holds a value of another type. This is a match
-        return _Match(undeclared=True, undecided=undecided, distance=distance)
+        return _Match(unmatched_aliases, undecided, distance)
 
     @functools.cached_property
     def _declared_aliases(self) -> dict[Any, bool]:

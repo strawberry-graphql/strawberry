@@ -32,7 +32,6 @@ from graphql import (
     GraphQLInputObjectType,
     GraphQLInterfaceType,
     GraphQLList,
-    GraphQLNamedType,
     GraphQLNonNull,
     GraphQLObjectType,
     GraphQLScalarType,
@@ -79,7 +78,6 @@ from strawberry.types.base import (
     StrawberryOptional,
     StrawberryType,
     check_is_not_undecorated_subclass,
-    get_implemented_type,
     get_object_definition,
     has_object_definition,
     resolve_specialization,
@@ -1265,49 +1263,20 @@ class GraphQLCoreConverter:
             def resolve_type(
                 obj: Any, info: GraphQLResolveInfo, abstract_type: GraphQLAbstractType
             ) -> Awaitable[str | None] | str | None:
-                # like in unions, objects cast with `strawberry.cast` resolve to
-                # the type they're cast to
-                if (
-                    cast_type_name := get_cast_type_name(
-                        obj,
-                        info.schema.get_possible_types(abstract_type),
-                        self.type_map,
-                        info.field_name,
-                    )
-                ) is not None:
+                possible_types = info.schema.get_possible_types(abstract_type)
+                cast_type_name = get_cast_type_name(
+                    obj, possible_types, self.type_map, info.field_name
+                )
+                if cast_type_name is not None:
                     return cast_type_name
 
                 if isinstance(obj, interface.origin):
-                    type_definition = get_object_definition(obj, strict=True)
-
-                    # TODO: we should find the correct type here from the
-                    # generic
-                    if not type_definition.is_graphql_generic:
-                        return self.config.name_converter.from_type(type_definition)
-
-                    # here we don't all the implementations of the generic
-                    # we need to find a way to find them, for now maybe
-                    # we can follow the union's approach and iterate over
-                    # all the types in the schema, but we should probably
-                    # optimize this
-
-                    concrete_type = get_implemented_type(obj, self.type_map.values())
-
-                    if concrete_type is not None:
-                        return_type = concrete_type.implementation
-                        assert isinstance(return_type, GraphQLNamedType)
-
-                        return return_type.name
+                    definition = get_object_definition(obj, strict=True)
+                    if not definition.is_graphql_generic:
+                        return self.config.name_converter.from_type(definition)
 
                     return resolve_specialization(
-                        obj,
-                        (
-                            self.type_map[possible_type.name]
-                            for possible_type in info.schema.get_possible_types(
-                                abstract_type
-                            )
-                        ),
-                        info,
+                        obj, [self.type_map[t.name] for t in possible_types], info
                     )
 
                 # Revert to calling is_type_of for cases where a direct subclass

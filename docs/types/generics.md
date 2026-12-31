@@ -302,10 +302,14 @@ An ORM row can stand in for an object type. Strawberry avoids inferring
 `strawberry.ID` or `JSON` from the row itself. If more than one object
 specialization is possible, use the explicit specialization as above.
 
-An object created from a specialization is always resolved to it. Otherwise, the
-specializations whose type arguments were all compared with the values win over
-the ones with a type argument that can't be checked, and an exact type argument
-wins over its parent classes.
+When a value names a specialization available in the union or interface,
+Strawberry uses it. This applies inside other generic types too. For example, a
+`Page[Article]` of drafts keeps the fields and permissions of `Article` even
+when it appears inside a list.
+
+For values without a matching declaration, Strawberry prefers types it can
+check, then exact matches over parent classes. If no specialization fits, an
+unrelated type can explicitly accept the object through `is_type_of`.
 
 # Variadic Generics
 

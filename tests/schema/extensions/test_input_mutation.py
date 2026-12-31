@@ -209,6 +209,10 @@ def test_input_is_unpacked_before_field_extensions_and_permissions_run():
     assert seen_kwargs == {"name": "Banana", "color": "yellow"}
 
 
+@pytest.mark.raises_strawberry_exception(
+    DuplicatedTypeName,
+    match="Type DeleteInput is defined multiple times in the schema",
+)
 def test_same_named_input_mutations_with_different_arguments_are_not_merged():
     @strawberry.type
     class FruitMutations:
@@ -232,13 +236,12 @@ def test_same_named_input_mutations_with_different_arguments_are_not_merged():
         def user(self) -> UserMutations:
             return UserMutations()
 
-    with pytest.raises(
-        DuplicatedTypeName,
-        match="Type DeleteInput is defined multiple times in the schema",
-    ):
-        strawberry.Schema(query=Query, mutation=Mutation)
+    strawberry.Schema(query=Query, mutation=Mutation)
 
 
+@pytest.mark.raises_strawberry_exception(
+    DuplicatedTypeName, match="Type DeleteInput is defined multiple times in the schema"
+)
 def test_same_named_input_mutations_with_different_defaults_are_not_merged():
     @strawberry.type
     class FruitMutations:
@@ -262,8 +265,7 @@ def test_same_named_input_mutations_with_different_defaults_are_not_merged():
         def user(self) -> UserMutations:
             return UserMutations()
 
-    with pytest.raises(DuplicatedTypeName, match="Type DeleteInput"):
-        strawberry.Schema(query=Query, mutation=Mutation)
+    strawberry.Schema(query=Query, mutation=Mutation)
 
 
 def test_same_named_input_mutations_with_the_same_arguments_share_one_input():

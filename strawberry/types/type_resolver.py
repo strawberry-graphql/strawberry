@@ -427,6 +427,9 @@ def _get_fields(
                 # Class lookup can find a different base's default than the
                 # one the dataclass constructor uses in a diamond.
                 default=field.default,
+                default_factory=field.default_factory
+                if is_input
+                else dataclasses.MISSING,
             )
 
         field_name = field.python_name

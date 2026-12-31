@@ -221,8 +221,12 @@ field itself. Passing them in a type argument such as `Setting[AdminOnly[str]]`
 is invalid.
 
 For a resolver, put the options on the `@strawberry.field()` decorator. Adding
-`strawberry.field()` to its return annotation defines the field twice and raises
+`strawberry.field()` to the outermost `Annotated` in the return type defines the
+field twice and raises
 [`MultipleStrawberryFieldsError`](https://errors.strawberry.rocks/multiple-strawberry-fields).
+Nesting it inside another type, as in
+`list[Annotated[str, strawberry.field()]]`, raises
+[`InvalidStrawberryFieldAnnotationError`](https://errors.strawberry.rocks/invalid-strawberry-field-annotation).
 
 ## API
 

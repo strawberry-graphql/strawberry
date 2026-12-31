@@ -125,6 +125,12 @@ def _has_more_specific_type(
     """Check only the model mappings available on this union or interface."""
     from strawberry.schema.schema_converter import GraphQLCoreConverter
 
+    # A custom interface resolver has already chosen the mapping. Here
+    # GraphQL is validating that choice, not searching for a better one.
+    interface = abstract_type.extensions.get(GraphQLCoreConverter.DEFINITION_BACKREF)
+    if isinstance(interface, StrawberryObjectDefinition) and interface.resolve_type:
+        return False
+
     for possible in info.schema.get_possible_types(abstract_type):
         definition = possible.extensions.get(GraphQLCoreConverter.DEFINITION_BACKREF)
         if not isinstance(definition, StrawberryObjectDefinition):

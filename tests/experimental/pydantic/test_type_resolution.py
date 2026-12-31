@@ -329,3 +329,33 @@ def test_other_registrations_do_not_change_an_existing_schema(field: str):
         pass
 
     assert schema.execute_sync(query).data == expected
+
+
+async def test_custom_interface_resolver_can_choose_the_parent_model():
+    @strawberry.interface
+    class Named:
+        id: int
+
+        @classmethod
+        def resolve_type(cls, obj: Any, info: Any, abstract_type: Any) -> str:
+            return "Parent"
+
+    @strawberry.experimental.pydantic.type(DocumentModel)
+    class Parent(Named):
+        id: strawberry.auto
+
+    @strawberry.experimental.pydantic.type(ConfidentialDocumentModel)
+    class Child(Named):
+        id: strawberry.auto
+
+    @strawberry.type
+    class Query:
+        @strawberry.field
+        def document(self) -> Named:
+            return ConfidentialDocumentModel(id=2, body="secret", clearance=3)  # type: ignore[return-value]
+
+    schema = strawberry.Schema(query=Query, types=[Parent, Child])
+    query = "{ document { __typename id } }"
+    for result in (schema.execute_sync(query), await schema.execute(query)):
+        assert not result.errors
+        assert result.data == {"document": {"__typename": "Parent", "id": 2}}

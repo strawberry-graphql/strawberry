@@ -128,16 +128,26 @@ def test_plain_annotations_cannot_override_guarded_fields():
         email: str
 
 
+@strawberry.type
+class Company(Account):
+    name: DefinedLater  # type: ignore[assignment]
+    api_key: strawberry.Private[str]
+
+
+@strawberry.type
+class DefinedLater:
+    value: str
+
+
 def test_annotations_that_cannot_be_evaluated_yet_can_override_fields():
-    @strawberry.type
-    class Company(Account):
-        name: DefinedLater  # type: ignore[assignment]  # noqa: F821
+    schema = strawberry.Schema(query=Company)
+    root = Company(
+        name=DefinedLater(value="Ada"), api_key="private", email="", phone=""
+    )
+    result = schema.execute_sync("{ name { value } }", root_value=root)
+    assert not result.errors
+    assert result.data == {"name": {"value": "Ada"}}
 
-    [field] = [
-        field
-        for field in get_object_definition(Company, strict=True).fields
-        if field.python_name == "name"
-    ]
-
-    assert field.type_annotation is not None
-    assert field.type_annotation.raw_annotation == "DefinedLater"
+    result = schema.execute_sync("{ apiKey }", root_value=root)
+    assert result.errors
+    assert "Cannot query field 'apiKey'" in result.errors[0].message

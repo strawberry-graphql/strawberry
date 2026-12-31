@@ -19,10 +19,12 @@ than one is possible, instead of being served as the first one, and an object
 cast to an interface with `strawberry.cast` is no longer accepted by every type
 implementing it.
 
-When comparing specializations, Strawberry checks every item in a list or
-tuple and avoids inferring `strawberry.ID` or `JSON` from an ORM row. A nested
-value cast to a generic class raises `AmbiguousSpecializationError` when
-several specializations are possible.
+An explicit specialization such as `Item[Article]` keeps its field
+permissions even inside a generic container. When comparing specializations,
+Strawberry checks every item in a list or tuple and avoids inferring
+`strawberry.ID` or `JSON` from an ORM row. A nested value cast to a generic
+class raises `AmbiguousSpecializationError` when several specializations
+are possible.
 
 A generic type using another generic type with its own type parameters, like
 `attachments: list[Edge[U]]` in `Thread(Generic[T, U])`, now gives the inner
@@ -30,10 +32,10 @@ type the arguments written in the alias. `Thread[Article, Memo]` publishes
 `node: Memo!` where it used to publish `node: Article!`, and the inner type is
 named after its own arguments: `IntEdge` instead of `IntStrEdge`.
 
-A resolver with `strawberry.field()` in its return annotation now raises
-`MultipleStrawberryFieldsError`. Put permissions and other field options on
-the resolver decorator. Strawberry also reports field options in aliases
-defined too late or passed as generic type arguments.
+A resolver with `strawberry.field()` in the outermost `Annotated` of its
+return type now raises `MultipleStrawberryFieldsError`. Put permissions and
+other field options on the resolver decorator. Strawberry also reports field
+options in aliases defined too late or passed as generic type arguments.
 
 Re-declaring an inherited field as `strawberry.Private` now removes it from the
 schema, on object and input types. If the input constructor requires a private

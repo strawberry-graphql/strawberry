@@ -1356,3 +1356,63 @@ def test_integers_can_be_returned_for_a_float_specialization():
 
     assert not result.errors
     assert result.data == {"change": {"subject": 1.0}}
+
+
+@pytest.mark.parametrize("field", ["union", "interface"])
+@pytest.mark.parametrize("as_list", [False, True])
+def test_nested_declared_type_keeps_its_permissions(field: str, as_list: bool):
+    @strawberry.type
+    class PublicMemo(Memo):
+        body: str = strawberry.field(permission_classes=[])
+
+    item = Item[Memo](node=PublicMemo(body="secret"))
+    result = _resolve_box(
+        [item] if as_list else item,
+        list[Item[PublicMemo]] if as_list else Item[PublicMemo],
+        list[Item[Memo]] if as_list else Item[Memo],
+        field,
+        selection=(
+            "... on MemoItemListBox { value { node { body } } } "
+            "... on PublicMemoItemListBox { value { node { body } } }"
+            if as_list
+            else "... on MemoItemBox { value { node { body } } } "
+            "... on PublicMemoItemBox { value { node { body } } }"
+        ),
+    )
+    assert result.data is None
+    assert result.errors
+    assert result.errors[0].message == "Not authorized"
+
+
+@pytest.mark.parametrize("field", ["union", "interface"])
+def test_generic_row_can_be_accepted_by_an_explicit_predicate(field: str):
+    @strawberry.interface
+    class Named:
+        name: str
+
+    @strawberry.type
+    class Row(Named, Generic[T]):
+        name: T
+
+    @strawberry.type
+    class View(Named):
+        @classmethod
+        def is_type_of(cls, obj: Any, info: Any) -> bool:
+            return isinstance(obj, Row)
+
+    @strawberry.type
+    class Query:
+        @strawberry.field
+        def union(self) -> View | User:
+            return Row(name="Ada")  # type: ignore[return-value]
+
+        @strawberry.field
+        def interface(self) -> Named:
+            return Row(name="Ada")
+
+    schema = strawberry.Schema(query=Query)
+    result = schema.execute_sync(
+        f"{{ {field} {{ __typename ... on View {{ name }} }} }}"
+    )
+    assert not result.errors
+    assert result.data == {field: {"__typename": "View", "name": "Ada"}}
