@@ -10,7 +10,7 @@ from pathlib import Path
 import pytest
 
 from strawberry.exceptions import StrawberryException
-from tests.http.clients import HTTP_CLIENTS
+from tests.http.clients import HTTP_CLIENTS, WEBSOCKET_CLIENTS
 
 ROOT = Path(__file__).parents[1]
 DOCS = ROOT / "docs"
@@ -129,7 +129,8 @@ def _find_imports(
         is_type_checking = (
             isinstance(node, ast.If)
             and field == "body"
-            and ast.unparse(node.test) in {"TYPE_CHECKING", "typing.TYPE_CHECKING"}
+            and re.fullmatch(r"(\w+\.)?TYPE_CHECKING", ast.unparse(node.test))
+            is not None
         )
         is_function = isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
         for child in value if isinstance(value, list) else [value]:
@@ -147,10 +148,17 @@ def _find_forbidden_imports(path: str, source: str) -> list[str]:
     area = Path(path).parts[1].removesuffix(".py")
     is_optional = _is_optional_module(path)
     optional_names = set().union(*OPTIONAL_PACKAGES.values())
+    # `from strawberry import Schema` loads `strawberry.schema`
+    exports = {
+        f"strawberry.{name.rpartition('.')[2]}": name
+        for name, _ in _find_imports(
+            ast.parse(_read(ROOT / "strawberry/__init__.py")), ["strawberry"]
+        )
+    }
     forbidden = []
 
     for name, is_lazy in _find_imports(ast.parse(source), [*Path(path).parts[:-1]]):
-        root, _, rest = name.partition(".")
+        root, _, rest = exports.get(name, name).partition(".")
         target = rest.partition(".")[0]
 
         if root == "strawberry" and target:
@@ -230,6 +238,19 @@ def test_every_http_client_is_registered() -> None:
     assert defined == {(name, module) for name, module, _ in HTTP_CLIENTS}
 
 
+def test_every_websocket_client_is_registered() -> None:
+    defined = {
+        (node.name, path.stem)
+        for path in (ROOT / "tests/http/clients").glob("*.py")
+        for node in ast.walk(ast.parse(_read(path)))
+        if isinstance(node, ast.ClassDef)
+        and node.name != "HttpClient"
+        and any(getattr(child, "name", None) == "ws_connect" for child in node.body)
+    }
+
+    assert defined == {(name, module) for name, module, _ in WEBSOCKET_CLIENTS}
+
+
 def test_every_integration_is_covered_by_the_import_rules() -> None:
     assert _find_integrations() == INTEGRATIONS
 
@@ -306,8 +327,11 @@ def test_modules_only_import_what_their_layer_allows() -> None:
         ("cli/app.py", "from strawberry.asgi import GraphQL", []),
         ("types/base.py", "from ..schema import Schema", ["schema.Schema"]),
         ("types/base.py", "from .schema import Schema", []),
+        ("types/base.py", "from strawberry import Schema", ["Schema"]),
+        ("types/base.py", "from strawberry import field", []),
         ("types/base.py", "def f():\n    from strawberry import schema", []),
         ("types/base.py", "if TYPE_CHECKING:\n    from strawberry import schema", []),
+        ("types/base.py", "if t.TYPE_CHECKING:\n    from strawberry import schema", []),
         (
             "types/base.py",
             "if TYPE_CHECKING:\n    pass\nelse:\n    from strawberry import schema",

@@ -6,11 +6,19 @@ note: See AGENTS.md
 files:
   - "strawberry/**/*.py"
 rule:
-  any:
-    - pattern: warnings.warn($MESSAGE)
-    - pattern: warnings.warn($MESSAGE, stacklevel=$LEVEL)
-    - pattern: warn($MESSAGE)
-    - pattern: warn($MESSAGE, stacklevel=$LEVEL)
-constraints:
-  MESSAGE:
-    not: {kind: call, has: {field: function, regex: 'Warning$'}}
+  kind: call
+  all:
+    - has: {field: function, regex: '^(warnings\.)?warn$'}
+    - not:
+        has:
+          field: arguments
+          any:
+            - has: {kind: call, has: {field: function, regex: 'Warning$'}}
+            - has:
+                kind: keyword_argument
+                all:
+                  - has: {field: name, regex: '^category$'}
+                  - not: {has: {field: value, kind: none}}
+            - has:
+                not: {kind: none}
+                nthChild: {position: 2, ofRule: {not: {kind: keyword_argument}}}

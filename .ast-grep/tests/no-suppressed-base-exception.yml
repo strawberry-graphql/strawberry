@@ -22,7 +22,25 @@ valid:
             g()
         finally:
             raise
+  - |
+    try:
+        f()
+    except BaseException as exc:
+        if isinstance(exc, KeyboardInterrupt):
+            raise
+        else:
+            raise ValueError from exc
 invalid:
+  - |
+    try:
+        f()
+    except BaseException as exc:
+        if isinstance(exc, KeyboardInterrupt):
+            raise
+        elif isinstance(exc, SystemExit):
+            pass
+        else:
+            raise
   - |
     with suppress(BaseException):
         await task

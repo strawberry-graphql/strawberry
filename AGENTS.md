@@ -158,8 +158,7 @@ separate breaking change.
 - A test must fail without the change it covers.
 - Test through the public API: build a `strawberry.Schema` and execute a query, or
   use the `http_client` fixtures, which run against every integration.
-- Register the client of a new integration in `tests/http/clients/__init__.py`, and
-  in `tests/websockets/conftest.py` if it supports WebSockets.
+- Register the client of a new integration in `tests/http/clients/__init__.py`.
 - Write functions, not classes, in the test file that owns the feature. Use
   `pytest.mark.parametrize` for cases that only differ in their input.
 - Test an error in the user's schema with

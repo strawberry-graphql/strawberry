@@ -19,5 +19,14 @@ rule:
           any:
             - has: {kind: raise_statement}
             - has:
+                kind: if_statement
+                all:
+                  - has: {field: consequence, has: {kind: raise_statement}}
+                  - has: {kind: else_clause, has: {kind: block, has: {kind: raise_statement}}}
+                  - not:
+                      has:
+                        kind: elif_clause
+                        not: {has: {kind: block, has: {kind: raise_statement}}}
+            - has:
                 kind: try_statement
                 has: {kind: finally_clause, has: {kind: block, has: {kind: raise_statement}}}

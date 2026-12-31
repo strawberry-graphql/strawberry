@@ -19,3 +19,12 @@ HTTP_CLIENTS: list[tuple[str, str, list[pytest.MarkDecorator]]] = [
         [pytest.mark.channels, pytest.mark.django_db],
     ),
 ]
+
+WEBSOCKET_CLIENTS: list[tuple[str, str, list[pytest.MarkDecorator]]] = [
+    ("AioHttpClient", "aiohttp", [pytest.mark.aiohttp]),
+    ("AsgiHttpClient", "asgi", [pytest.mark.asgi]),
+    ("ChannelsHttpClient", "channels", [pytest.mark.channels]),
+    ("FastAPIHttpClient", "fastapi", [pytest.mark.fastapi]),
+    ("LitestarHttpClient", "litestar", [pytest.mark.litestar]),
+    ("QuartHttpClient", "quart", [pytest.mark.quart]),
+]
