@@ -234,7 +234,7 @@ class Schema(BaseSchema):
             definition = cast("StrawberryObjectDefinition", type_.definition)
             graphql_schema = self._schema
             graphql_type = graphql_schema.type_map[type_name]
-            assert isinstance(graphql_type, GraphQLObjectType)
+            assert isinstance(graphql_type, (GraphQLObjectType, GraphQLInterfaceType))
 
             if hasattr(definition.origin, "resolve_reference"):
                 resolve_reference = definition.origin.resolve_reference
@@ -427,7 +427,7 @@ class Schema(BaseSchema):
 
 def _coerce_entity_representation(
     representation: Mapping[str, Any],
-    graphql_type: GraphQLObjectType,
+    graphql_type: GraphQLObjectType | GraphQLInterfaceType,
     definition: StrawberryObjectDefinition,
     name_converter: NameConverter,
     schema: GraphQLSchema,
@@ -446,7 +446,7 @@ def _coerce_entity_representation(
         graphql_field = fields.get(graphql_name)
         if graphql_field is not None:
             field_types[graphql_name] = graphql_field.type
-            field_types[field.python_name] = graphql_field.type
+            field_types.setdefault(field.python_name, graphql_field.type)
 
     return {
         key: (

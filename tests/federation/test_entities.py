@@ -282,6 +282,106 @@ def test_resolve_reference_receives_coerced_representation_values():
     }
 
 
+def test_entities_resolve_keyed_interface_representation():
+    @strawberry.federation.interface(keys=["id"])
+    class Node:
+        id: strawberry.ID
+        created_at: datetime
+
+        @classmethod
+        def resolve_reference(
+            cls, id: strawberry.ID, created_at: datetime
+        ) -> "Product":
+            assert isinstance(created_at, datetime)
+            return Product(id=id, created_at=created_at, name="Table")
+
+    @strawberry.federation.type(keys=["id"])
+    class Product(Node):
+        name: str
+
+    @strawberry.federation.type(extend=True)
+    class Query:
+        @strawberry.field
+        def top_products(self, first: int) -> list[Product]:  # pragma: no cover
+            return []
+
+    schema = strawberry.federation.Schema(query=Query, types=[Node])
+
+    result = schema.execute_sync(
+        """
+        query ($representations: [_Any!]!) {
+            _entities(representations: $representations) {
+                ... on Product {
+                    id
+                    createdAt
+                    name
+                }
+            }
+        }
+        """,
+        variable_values={
+            "representations": [
+                {
+                    "__typename": "Node",
+                    "id": "1",
+                    "created_at": "2023-01-20T08:14:18.969624",
+                }
+            ]
+        },
+    )
+
+    assert not result.errors
+    assert result.data == {
+        "_entities": [
+            {
+                "id": "1",
+                "createdAt": "2023-01-20T08:14:18.969624",
+                "name": "Table",
+            }
+        ]
+    }
+
+
+def test_entities_prefer_graphql_field_name_over_python_name_alias():
+    @strawberry.federation.type(keys=["id"])
+    class Product:
+        key: str = strawberry.field(name="id")
+        id: int = strawberry.field(name="count")
+
+    @strawberry.federation.type(extend=True)
+    class Query:
+        @strawberry.field
+        def top_products(self, first: int) -> list[Product]:  # pragma: no cover
+            return []
+
+    schema = strawberry.federation.Schema(query=Query)
+
+    result = schema.execute_sync(
+        """
+        query ($representations: [_Any!]!) {
+            _entities(representations: $representations) {
+                ... on Product {
+                    id
+                    count
+                }
+            }
+        }
+        """,
+        variable_values={
+            "representations": [
+                {
+                    "__typename": "Product",
+                    "id": "abc",
+                    "count": 3,
+                }
+            ]
+        },
+    )
+
+    assert not result.errors
+    assert result.data == {"_entities": [{"id": "abc", "count": 3}]}
+
+
 def test_fails_properly_when_wrong_key_is_passed():
     @strawberry.type
     class Something:
