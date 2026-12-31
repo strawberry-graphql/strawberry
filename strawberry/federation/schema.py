@@ -10,7 +10,17 @@ from typing import (
     cast,
 )
 
-from graphql import GraphQLError
+from graphql import (
+    GraphQLEnumType,
+    GraphQLError,
+    GraphQLInterfaceType,
+    GraphQLList,
+    GraphQLNonNull,
+    GraphQLObjectType,
+    GraphQLScalarType,
+    GraphQLSchema,
+    GraphQLUnionType,
+)
 
 from strawberry.annotation import StrawberryAnnotation
 from strawberry.printer import print_schema
@@ -222,19 +232,28 @@ class Schema(BaseSchema):
             type_ = self.schema_converter.type_map[type_name]
 
             definition = cast("StrawberryObjectDefinition", type_.definition)
+            graphql_schema = self._schema
+            graphql_type = graphql_schema.type_map[type_name]
+            assert isinstance(graphql_type, GraphQLObjectType)
 
             if hasattr(definition.origin, "resolve_reference"):
                 resolve_reference = definition.origin.resolve_reference
 
                 func_args = get_func_args(resolve_reference)
-                kwargs = representation
 
                 # TODO: use the same logic we use for other resolvers
-                if "info" in func_args:
-                    kwargs["info"] = info  # type: ignore[index]
-
                 try:
-                    result = resolve_reference(**kwargs)  # type: ignore[arg-type]
+                    kwargs = _coerce_entity_representation(
+                        cast("Mapping[str, Any]", representation),
+                        graphql_type,
+                        definition,
+                        self.config.name_converter,
+                        graphql_schema,
+                    )
+                    if "info" in func_args:
+                        kwargs["info"] = info
+
+                    result = resolve_reference(**kwargs)
                 except Exception as e:  # noqa: BLE001
                     result = e
             else:
@@ -244,8 +263,15 @@ class Schema(BaseSchema):
                 scalar_registry = info.schema.schema_converter.scalar_registry
 
                 try:
+                    coerced = _coerce_entity_representation(
+                        cast("Mapping[str, Any]", representation),
+                        graphql_type,
+                        definition,
+                        self.config.name_converter,
+                        graphql_schema,
+                    )
                     result = convert_argument(
-                        representation,
+                        coerced,
                         type_=definition.origin,
                         scalar_registry=scalar_registry,
                         config=config,
@@ -397,6 +423,84 @@ class Schema(BaseSchema):
         self._validate_directive_compatibility()
         composed_directives = self._add_compose_directives()
         self._add_link_directives(composed_directives)
+
+
+def _coerce_entity_representation(
+    representation: Mapping[str, Any],
+    graphql_type: GraphQLObjectType,
+    definition: StrawberryObjectDefinition,
+    name_converter: NameConverter,
+    schema: GraphQLSchema,
+) -> dict[str, Any]:
+    """Coerce representation values the way GraphQL would coerce variables.
+
+    Federation transports entity representations through the `_Any` scalar, so
+    values such as custom scalars and enums arrive as their JSON representation
+    instead of already-parsed Python values.
+    """
+    fields = graphql_type.fields
+    field_types: dict[str, Any] = {}
+
+    for field in definition.fields:
+        graphql_name = name_converter.from_field(field)
+        graphql_field = fields.get(graphql_name)
+        if graphql_field is not None:
+            field_types[graphql_name] = graphql_field.type
+            field_types[field.python_name] = graphql_field.type
+
+    return {
+        key: (
+            _coerce_representation_value(value, field_types[key], schema)
+            if key in field_types
+            else value
+        )
+        for key, value in representation.items()
+    }
+
+
+def _coerce_representation_value(
+    value: Any, graphql_type: Any, schema: GraphQLSchema
+) -> Any:
+    if value is None:
+        return None
+
+    if isinstance(graphql_type, GraphQLNonNull):
+        return _coerce_representation_value(value, graphql_type.of_type, schema)
+
+    if isinstance(graphql_type, GraphQLList):
+        item_type = graphql_type.of_type
+        if isinstance(value, (list, tuple)):
+            return [
+                _coerce_representation_value(item, item_type, schema) for item in value
+            ]
+        return [_coerce_representation_value(value, item_type, schema)]
+
+    if isinstance(graphql_type, (GraphQLScalarType, GraphQLEnumType)):
+        return graphql_type.parse_value(value)
+
+    if isinstance(graphql_type, GraphQLObjectType):
+        if not isinstance(value, Mapping):
+            return value
+        fields = graphql_type.fields
+        return {
+            key: (
+                _coerce_representation_value(item, fields[key].type, schema)
+                if key in fields
+                else item
+            )
+            for key, item in value.items()
+        }
+
+    if isinstance(graphql_type, (GraphQLInterfaceType, GraphQLUnionType)):
+        if isinstance(value, Mapping):
+            type_name = value.get("__typename")
+            if isinstance(type_name, str):
+                concrete_type = schema.get_type(type_name)
+                if isinstance(concrete_type, GraphQLObjectType):
+                    return _coerce_representation_value(value, concrete_type, schema)
+        return value
+
+    return value
 
 
 def _get_entity_type(

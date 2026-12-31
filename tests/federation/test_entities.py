@@ -1,3 +1,6 @@
+from datetime import datetime
+from enum import Enum
+
 from graphql import located_error
 
 import strawberry
@@ -171,6 +174,111 @@ def test_does_not_need_custom_resolve_reference_nested():
 
     assert result.data == {
         "_entities": [{"upc": "B00005N5PF", "something": {"id": "1"}}]
+    }
+
+
+def test_entities_coerce_custom_scalars_in_representations():
+    @strawberry.federation.type(keys=["id"])
+    class Product:
+        id: strawberry.ID
+        created_at: datetime
+
+    @strawberry.federation.type(extend=True)
+    class Query:
+        @strawberry.field
+        def top_products(self, first: int) -> list[Product]:  # pragma: no cover
+            return []
+
+    schema = strawberry.federation.Schema(query=Query)
+
+    result = schema.execute_sync(
+        """
+        query ($representations: [_Any!]!) {
+            _entities(representations: $representations) {
+                ... on Product {
+                    id
+                    createdAt
+                }
+            }
+        }
+        """,
+        variable_values={
+            "representations": [
+                {
+                    "__typename": "Product",
+                    "id": "1",
+                    "createdAt": "2023-01-20T08:14:18.969624",
+                }
+            ]
+        },
+    )
+
+    assert not result.errors
+    assert result.data == {
+        "_entities": [{"id": "1", "createdAt": "2023-01-20T08:14:18.969624"}]
+    }
+
+
+def test_resolve_reference_receives_coerced_representation_values():
+    @strawberry.enum
+    class Color(Enum):
+        RED = "red"
+
+    @strawberry.federation.type(keys=["id"])
+    class Product:
+        id: strawberry.ID
+        created_at: datetime
+        color: Color
+
+        @classmethod
+        def resolve_reference(
+            cls, id: strawberry.ID, created_at: datetime, color: Color
+        ) -> "Product":
+            assert isinstance(created_at, datetime)
+            assert isinstance(color, Color)
+            return cls(id=id, created_at=created_at, color=color)
+
+    @strawberry.federation.type(extend=True)
+    class Query:
+        @strawberry.field
+        def top_products(self, first: int) -> list[Product]:  # pragma: no cover
+            return []
+
+    schema = strawberry.federation.Schema(query=Query)
+
+    result = schema.execute_sync(
+        """
+        query ($representations: [_Any!]!) {
+            _entities(representations: $representations) {
+                ... on Product {
+                    id
+                    createdAt
+                    color
+                }
+            }
+        }
+        """,
+        variable_values={
+            "representations": [
+                {
+                    "__typename": "Product",
+                    "id": "1",
+                    "created_at": "2023-01-20T08:14:18.969624",
+                    "color": "RED",
+                }
+            ]
+        },
+    )
+
+    assert not result.errors
+    assert result.data == {
+        "_entities": [
+            {
+                "id": "1",
+                "createdAt": "2023-01-20T08:14:18.969624",
+                "color": "RED",
+            }
+        ]
     }
 
 
