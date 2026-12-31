@@ -1,13 +1,18 @@
 import dataclasses
+import textwrap
 import warnings
 from enum import Enum
-from typing import Annotated, Any
+from typing import Annotated, Any, Optional, Union
 
 import pydantic
 import pytest
 
 import strawberry
-from strawberry.experimental.pydantic.exceptions import MissingFieldsListError
+from strawberry.experimental.pydantic.exceptions import (
+    AutoFieldsNotInBaseModelError,
+    MissingFieldsListError,
+)
+from strawberry.experimental.pydantic.object_type import _is_optional_auto
 from strawberry.schema_directive import Location
 from strawberry.types.base import (
     StrawberryList,
@@ -939,3 +944,333 @@ def test_nested_annotated():
     assert isinstance(field_b.type, StrawberryOptional)
     assert isinstance(field_b.type.of_type, StrawberryList)
     assert field_b.type.of_type.of_type is int
+
+
+OPTIONAL_AUTO_ANNOTATIONS = [
+    pytest.param(strawberry.auto | None, id="auto-or-none"),
+    pytest.param(None | strawberry.auto, id="none-or-auto"),
+    pytest.param(Optional[strawberry.auto], id="optional"),
+    pytest.param(Union[strawberry.auto, None], id="union-auto-none"),
+    pytest.param(Union[None, strawberry.auto], id="union-none-auto"),
+]
+
+QUOTED_OPTIONAL_AUTO_ANNOTATIONS = [
+    "strawberry.auto | None",
+    "None | strawberry.auto",
+    "Optional[strawberry.auto]",
+    "typing.Optional[strawberry.auto]",
+    "Union[strawberry.auto, None]",
+    "Union[None, strawberry.auto]",
+    "typing.Union[strawberry.auto, None]",
+]
+
+
+@pytest.mark.parametrize(
+    "annotation", [*OPTIONAL_AUTO_ANNOTATIONS, *QUOTED_OPTIONAL_AUTO_ANNOTATIONS]
+)
+def test_is_optional_auto(annotation: object):
+    assert _is_optional_auto(annotation) is True
+
+
+@pytest.mark.parametrize(
+    "annotation",
+    [
+        strawberry.auto,
+        int,
+        None,
+        int | None,
+        strawberry.auto | str,
+        strawberry.auto | str | None,
+        list[strawberry.auto],
+        "strawberry.auto",
+        "int | None",
+        "None | None",
+        "Optional[int]",
+        "strawberry.auto | str",
+        "strawberry.auto | str | None",
+        "strawberry.auto & None",
+        "Union[strawberry.auto, str]",
+        "Union[strawberry.auto, str, None]",
+        "Union[strawberry.auto]",
+        "list[strawberry.auto]",
+        "not a valid annotation",
+        "",
+    ],
+)
+def test_is_not_optional_auto(annotation: object):
+    assert _is_optional_auto(annotation) is False
+
+
+@pytest.mark.parametrize(
+    "annotation", [*OPTIONAL_AUTO_ANNOTATIONS, *QUOTED_OPTIONAL_AUTO_ANNOTATIONS]
+)
+def test_optional_auto(annotation: object):
+    class User(pydantic.BaseModel):
+        age: int
+        name: str
+
+    @strawberry.experimental.pydantic.type(User)
+    class UserType:
+        age: annotation
+        name: strawberry.auto
+
+    definition: StrawberryObjectDefinition = UserType.__strawberry_definition__
+
+    [age_field, name_field] = definition.fields
+
+    assert age_field.python_name == "age"
+    assert isinstance(age_field.type, StrawberryOptional)
+    assert age_field.type.of_type is int
+
+    # plain `strawberry.auto` fields are not affected
+    assert name_field.python_name == "name"
+    assert name_field.type is str
+
+    @strawberry.type
+    class Query:
+        user: UserType
+
+    expected_schema = """
+    type Query {
+      user: UserType!
+    }
+
+    type UserType {
+      age: Int
+      name: String!
+    }
+    """
+
+    assert (
+        str(strawberry.Schema(query=Query)) == textwrap.dedent(expected_schema).strip()
+    )
+
+
+def test_optional_auto_with_future_annotations():
+    source = textwrap.dedent(
+        """
+        from __future__ import annotations
+
+        class User(pydantic.BaseModel):
+            age: int
+            name: str
+            email: str
+
+        @strawberry.experimental.pydantic.type(User)
+        class UserType:
+            age: strawberry.auto | None
+            name: Optional[strawberry.auto]
+            email: strawberry.auto
+        """
+    )
+    namespace = {
+        "__name__": __name__,
+        "Optional": Optional,
+        "pydantic": pydantic,
+        "strawberry": strawberry,
+    }
+    exec(source, namespace)  # noqa: S102
+
+    definition: StrawberryObjectDefinition = namespace[
+        "UserType"
+    ].__strawberry_definition__
+
+    [age_field, name_field, email_field] = definition.fields
+
+    assert isinstance(age_field.type, StrawberryOptional)
+    assert age_field.type.of_type is int
+
+    assert isinstance(name_field.type, StrawberryOptional)
+    assert name_field.type.of_type is str
+
+    assert email_field.type is str
+
+
+def test_optional_auto_input_partial_update():
+    class User(pydantic.BaseModel):
+        age: int
+        name: str
+
+    @strawberry.experimental.pydantic.input(User)
+    class UpdateUserInput:
+        age: Optional[strawberry.auto]
+        name: Optional[strawberry.auto]
+
+    @strawberry.type
+    class Query:
+        @strawberry.field
+        def update_user(self, data: UpdateUserInput) -> str:
+            return f"age={data.age!r} name={data.name!r}"
+
+    schema = strawberry.Schema(query=Query)
+
+    expected_schema = """
+    type Query {
+      updateUser(data: UpdateUserInput!): String!
+    }
+
+    input UpdateUserInput {
+      age: Int
+      name: String
+    }
+    """
+
+    assert str(schema) == textwrap.dedent(expected_schema).strip()
+
+    result = schema.execute_sync("{ updateUser(data: { age: 1 }) }")
+
+    assert not result.errors
+    assert result.data == {"updateUser": "age=1 name=None"}
+
+
+def test_optional_auto_input_uses_input_type_of_nested_models():
+    class Work(pydantic.BaseModel):
+        time: float
+
+    class User(pydantic.BaseModel):
+        work: Work
+
+    @strawberry.experimental.pydantic.type(Work)
+    class WorkOutput:
+        time: strawberry.auto
+
+    @strawberry.experimental.pydantic.input(Work)
+    class WorkInput:
+        time: strawberry.auto
+
+    @strawberry.experimental.pydantic.input(User)
+    class UserInput:
+        work: strawberry.auto | None
+
+    [field] = UserInput.__strawberry_definition__.fields
+
+    assert isinstance(field.type, StrawberryOptional)
+    assert field.type.of_type is WorkInput
+
+
+def test_optional_auto_overrides_all_fields():
+    class User(pydantic.BaseModel):
+        age: int
+        name: str
+        password: str | None
+
+    @strawberry.experimental.pydantic.type(User, all_fields=True)
+    class UserType:
+        age: strawberry.auto | None
+
+    definition: StrawberryObjectDefinition = UserType.__strawberry_definition__
+
+    [age_field, name_field, password_field] = definition.fields
+
+    assert age_field.python_name == "age"
+    assert isinstance(age_field.type, StrawberryOptional)
+    assert age_field.type.of_type is int
+
+    assert name_field.python_name == "name"
+    assert name_field.type is str
+
+    assert password_field.python_name == "password"
+    assert isinstance(password_field.type, StrawberryOptional)
+    assert password_field.type.of_type is str
+
+
+def test_optional_auto_with_already_optional_pydantic_field():
+    class User(pydantic.BaseModel):
+        age: int | None
+
+    @strawberry.experimental.pydantic.type(User)
+    class UserType:
+        age: strawberry.auto | None
+
+    [field] = UserType.__strawberry_definition__.fields
+
+    # the type is only wrapped once
+    assert isinstance(field.type, StrawberryOptional)
+    assert field.type.of_type is int
+
+
+def test_optional_auto_interface():
+    class Base(pydantic.BaseModel):
+        base_field: int
+
+    class Branch(Base):
+        branch_field: str
+
+    @strawberry.experimental.pydantic.interface(Base)
+    class BaseType:
+        base_field: strawberry.auto | None
+
+    @strawberry.experimental.pydantic.type(Branch)
+    class BranchType(BaseType):
+        branch_field: strawberry.auto
+
+    @strawberry.type
+    class Query:
+        base: BaseType
+
+    expected_schema = """
+    interface BaseType {
+      baseField: Int
+    }
+
+    type BranchType implements BaseType {
+      baseField: Int
+      branchField: String!
+    }
+
+    type Query {
+      base: BaseType!
+    }
+    """
+
+    schema = strawberry.Schema(query=Query, types=[BranchType])
+
+    assert str(schema) == textwrap.dedent(expected_schema).strip()
+
+
+def test_optional_auto_keeps_field_customization():
+    class User(pydantic.BaseModel):
+        age: int = pydantic.Field(description="The user age")
+
+    @strawberry.experimental.pydantic.type(User)
+    class UserType:
+        age: strawberry.auto | None = strawberry.field(
+            name="ageAlias", deprecation_reason="Because"
+        )
+
+    [field] = UserType.__strawberry_definition__.fields
+
+    assert isinstance(field.type, StrawberryOptional)
+    assert field.type.of_type is int
+    assert field.graphql_name == "ageAlias"
+    assert field.description == "The user age"
+    assert field.deprecation_reason == "Because"
+
+
+@pytest.mark.parametrize("all_fields", [False, True])
+def test_optional_auto_field_not_in_pydantic_model(all_fields: bool):
+    class User(pydantic.BaseModel):
+        age: int
+
+    with pytest.raises(AutoFieldsNotInBaseModelError, match="username"):
+
+        @strawberry.experimental.pydantic.type(User, all_fields=all_fields)
+        class UserType:
+            age: strawberry.auto
+            username: strawberry.auto | None
+
+
+def test_optional_auto_conversion():
+    class User(pydantic.BaseModel):
+        age: int
+
+    @strawberry.experimental.pydantic.type(User)
+    class UserType:
+        age: strawberry.auto | None
+
+    assert UserType.from_pydantic(User(age=1)).age == 1
+    assert UserType(age=1).to_pydantic() == User(age=1)
+
+    # the pydantic model is unchanged, so it still requires a value
+    with pytest.raises(pydantic.ValidationError):
+        UserType(age=None).to_pydantic()

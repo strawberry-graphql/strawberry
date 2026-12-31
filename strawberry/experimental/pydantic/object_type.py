@@ -1,11 +1,16 @@
 from __future__ import annotations
 
+import ast
 import dataclasses
+import types
 from typing import (
     TYPE_CHECKING,
     Any,
     Optional,
+    Union,
     cast,
+    get_args,
+    get_origin,
 )
 
 from strawberry.annotation import StrawberryAnnotation
@@ -39,6 +44,71 @@ if TYPE_CHECKING:
     from graphql import GraphQLResolveInfo
 
 
+def _is_optional_auto_string(annotation: str) -> bool:
+    """Check if a string annotation is a nullable `strawberry.auto`.
+
+    The annotation is only parsed, never evaluated, as it may reference names that
+    aren't defined yet.
+    """
+    try:
+        node = ast.parse(annotation.strip(), mode="eval").body
+    except (SyntaxError, ValueError):
+        return False
+
+    members: list[ast.expr]
+
+    if isinstance(node, ast.BinOp) and isinstance(node.op, ast.BitOr):
+        members = [node.left, node.right]
+    elif isinstance(node, ast.Subscript):
+        # Supports both `Optional[...]` and `typing.Optional[...]`
+        generic_name = ast.unparse(node.value).rpartition(".")[-1]
+
+        if generic_name == "Optional":
+            return isinstance(ast.unparse(node.slice), StrawberryAuto)
+
+        if generic_name != "Union" or not isinstance(node.slice, ast.Tuple):
+            return False
+
+        members = node.slice.elts
+    else:
+        return False
+
+    non_none_members = [
+        member
+        for member in members
+        if not (isinstance(member, ast.Constant) and member.value is None)
+    ]
+
+    return (
+        len(members) == 2
+        and len(non_none_members) == 1
+        and isinstance(ast.unparse(non_none_members[0]), StrawberryAuto)
+    )
+
+
+def _is_optional_auto(annotation: object) -> bool:
+    """Check if an annotation is a nullable `strawberry.auto`.
+
+    This is the case for `strawberry.auto | None`, `Optional[strawberry.auto]` and
+    `Union[strawberry.auto, None]`, in any order, including when they are strings.
+    Unions with other types, like `strawberry.auto | str`, are not supported.
+    """
+    if isinstance(annotation, str):
+        return _is_optional_auto_string(annotation)
+
+    if get_origin(annotation) not in (Union, types.UnionType):
+        return False
+
+    args = get_args(annotation)
+
+    # `type` is shadowed in this module, so we can't use `type(None)` here
+    return (
+        len(args) == 2
+        and types.NoneType in args
+        and any(isinstance(arg, StrawberryAuto) for arg in args)
+    )
+
+
 def get_type_for_field(field: CompatModelField, is_input: bool, compat: PydanticCompat):  # noqa: ANN201
     outer_type = field.outer_type_
 
@@ -58,14 +128,18 @@ def _build_dataclass_creation_fields(  # noqa: PLR0917
     is_input: bool,
     existing_fields: dict[str, StrawberryField],
     auto_fields_set: set[str],
+    optional_auto_fields_set: set[str],
     use_pydantic_alias: bool,
     compat: PydanticCompat,
 ) -> DataclassCreationFields:
-    field_type = (
-        get_type_for_field(field, is_input, compat=compat)
-        if field.name in auto_fields_set
-        else existing_fields[field.name].type
-    )
+    field_type: Any
+
+    if field.name in optional_auto_fields_set:
+        field_type = Optional[get_type_for_field(field, is_input, compat=compat)]  # noqa: UP045
+    elif field.name in auto_fields_set:
+        field_type = get_type_for_field(field, is_input, compat=compat)
+    else:
+        field_type = existing_fields[field.name].type
 
     if (
         field.name in existing_fields
@@ -101,7 +175,7 @@ def _build_dataclass_creation_fields(  # noqa: PLR0917
 
     return DataclassCreationFields(
         name=field.name,
-        field_type=field_type,  # type: ignore
+        field_type=field_type,
         field=strawberry_field,
     )
 
@@ -137,12 +211,22 @@ def type(
             name for name, type_ in existing_fields.items() if is_private(type_)
         }
 
+        # these are the fields that were marked with `strawberry.auto | None` and
+        # should copy their type from the pydantic model, but always be nullable
+        optional_auto_fields_set = {
+            name
+            for name, type_ in existing_fields.items()
+            if name not in private_field_names and _is_optional_auto(type_)
+        }
+
         # Fields with explicit (non-auto) type annotations should use their
         # explicit type rather than auto-deriving from pydantic
         explicitly_typed_fields = {
             name
             for name, type_ in existing_fields.items()
-            if not isinstance(type_, StrawberryAuto) and name not in private_field_names
+            if not isinstance(type_, StrawberryAuto)
+            and not _is_optional_auto(type_)
+            and name not in private_field_names
         }
 
         # these are the fields that matched a field name in the pydantic model
@@ -165,10 +249,14 @@ def type(
             # all_fields adds all pydantic model fields, but respects explicit definitions:
             # - Private fields are excluded (handled separately as private fields)
             # - Explicitly typed fields keep their type (not auto-derived from pydantic)
+            # - `strawberry.auto | None` fields stay nullable
             fields_set = set(model_fields.keys()) - private_field_names
             # Only auto-derive types for fields not explicitly typed
             auto_fields_set = (
-                set(model_fields.keys()) - private_field_names - explicitly_typed_fields
+                set(model_fields.keys())
+                - private_field_names
+                - explicitly_typed_fields
+                - optional_auto_fields_set
             )
 
         if not fields_set:
@@ -176,7 +264,7 @@ def type(
 
         ensure_all_auto_fields_in_pydantic(
             model=model,
-            auto_fields=auto_fields_set,
+            auto_fields=auto_fields_set | optional_auto_fields_set,
             cls_name=cls.__name__,
             include_computed=include_computed,
         )
@@ -194,6 +282,7 @@ def type(
                 is_input,
                 extra_fields_dict,
                 auto_fields_set,
+                optional_auto_fields_set,
                 use_pydantic_alias,
                 compat=compat,
             )
