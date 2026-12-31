@@ -280,9 +280,8 @@ def _freeze_cache_key(value: Any) -> Hashable:
                 for key, item in value.items()
             ),
         )
-    if (
-        value_type is list
-        or (isinstance(value, list) and value_type.__eq__ is list.__eq__)
+    if value_type is list or (
+        isinstance(value, list) and value_type.__eq__ is list.__eq__
     ):
         return (_LIST_KEY_TAG, tuple(_freeze_cache_key(item) for item in value))
     if value_type is tuple:
