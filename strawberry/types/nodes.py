@@ -14,7 +14,7 @@ from __future__ import annotations
 import dataclasses
 from typing import TYPE_CHECKING, Any, Union
 
-from graphql import get_argument_values
+from graphql import GraphQLError, get_argument_values
 from graphql.language import FieldNode as GQLFieldNode
 from graphql.language import FragmentSpreadNode as GQLFragmentSpreadNode
 from graphql.language import InlineFragmentNode as GQLInlineFragmentNode
@@ -95,13 +95,22 @@ def _convert_directive_arguments(
                             {}, variable_values or {}
                         )
 
-                coerced_arguments = get_argument_values(
-                    directive_definition, node, variable_values
-                )
+                try:
+                    coerced_arguments = get_argument_values(
+                        directive_definition, node, variable_values
+                    )
+                except GraphQLError:
+                    return convert_arguments(info, node.arguments)
 
                 strawberry_info = None
+                is_current_field_directive = any(
+                    directive is node
+                    for field_node in info.field_nodes
+                    for directive in field_node.directives or ()
+                )
                 if (
                     coerced_arguments
+                    and is_current_field_directive
                     and info.parent_type is not None
                     and _has_input_object_arguments(strawberry_directive)
                 ):

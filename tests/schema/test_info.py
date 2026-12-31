@@ -755,3 +755,94 @@ def test_selected_fields_directives_from_input_and_custom_info_class():
     scalar_result = schema.execute_sync("{ repeated @repeat(times: 2) }")
     assert not scalar_result.errors
     assert captured_scalar_directives == {"repeat": {"times": 2}}
+
+
+def test_selected_fields_directives_nested_field_passes_none_info():
+    @strawberry.input
+    class Options:
+        suffix: str
+
+    calls: list[InputContext] = []
+
+    def from_input(cls: type, value: Any, context: InputContext) -> Any:
+        calls.append(context)
+        return cls(**value)
+
+    get_object_definition(Options, strict=True).from_input = from_input
+
+    class CustomInfo(strawberry.Info):
+        pass
+
+    @strawberry.directive(locations=[DirectiveLocation.FIELD])
+    def decorate(value: DirectiveValue[Any], options: Options) -> Any:
+        return value
+
+    captured_calls: list[InputContext] = []
+
+    @strawberry.type
+    class Item:
+        name: str
+
+    @strawberry.type
+    class Query:
+        @strawberry.field
+        def item(self, info: CustomInfo) -> Item:
+            _ = info.selected_fields
+            captured_calls.extend(calls)
+            return Item(name="jam")
+
+    schema = strawberry.Schema(
+        query=Query,
+        directives=[decorate],
+        config=StrawberryConfig(info_class=CustomInfo),
+    )
+
+    # Identical directive on both parent (`item`) and child (`name`):
+    # parent gets CustomInfo(field_name="item"), child gets info=None.
+    result = schema.execute_sync(
+        '{ item @decorate(options: { suffix: "!" }) { name @decorate(options: { suffix: "!" }) } }'
+    )
+    assert not result.errors
+    assert len(captured_calls) == 2
+    root_call, nested_call = captured_calls
+    assert isinstance(root_call.info, CustomInfo)
+    assert root_call.info.field_name == "item"
+    assert root_call.path == ("options",)
+    assert nested_call.info is None
+    assert nested_call.path == ("options",)
+
+
+def test_selected_fields_directives_skipped_field_with_null_variable():
+    @strawberry.directive(locations=[DirectiveLocation.FIELD])
+    def tag(value: DirectiveValue[str], count: int = 1) -> str:
+        return value
+
+    captured_fields = None
+
+    @strawberry.type
+    class Item:
+        name: str
+
+    @strawberry.type
+    class Query:
+        @strawberry.field
+        def item(self, info: strawberry.Info) -> Item:
+            nonlocal captured_fields
+            captured_fields = info.selected_fields
+            return Item(name="jam")
+
+    schema = strawberry.Schema(query=Query, directives=[tag])
+    result = schema.execute_sync(
+        "query ($count: Int) { item { name @skip(if: true) @tag(count: $count) } }",
+        variable_values={"count": None},
+    )
+
+    assert not result.errors
+    assert captured_fields is not None
+    (item_field,) = captured_fields
+    (name_field,) = item_field.selections
+    assert isinstance(name_field, SelectedField)
+    assert name_field.directives == {
+        "skip": {"if": True},
+        "tag": {"count": None},
+    }
