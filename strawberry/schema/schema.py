@@ -786,9 +786,8 @@ class Schema(BaseSchema):
                 self._process_errors(result.errors, context)
         if isinstance(result, GraphQLExecutionResult):
             result = ExecutionResult(data=result.data, errors=result.errors)
-        # A failing operation hook may have replaced the resolver result.
-        context.result = result
         result.extensions = await extensions_runner.get_extensions_results(context)
+        context.result = result
         # The initial result of incremental delivery (only passed by `stream`) is
         # returned unconverted so transports keep its `has_next`/`pending`.
         return result  # type: ignore[return-value]
@@ -914,9 +913,13 @@ class Schema(BaseSchema):
         ):
             raise
         except Exception as exc:  # noqa: BLE001
+            # A failing operation hook can leave a stale resolver result in context.
+            execution_context.result = PreExecutionError(
+                data=None, errors=[_coerce_error(exc)]
+            )
             return await self._handle_execution_result(
                 execution_context,
-                PreExecutionError(data=None, errors=[_coerce_error(exc)]),
+                execution_context.result,
                 extensions_runner,
             )
         # return results after all the operation completed.
