@@ -69,8 +69,6 @@ class BaseGraphQLWSHandler(Generic[Context, RootValue]):
         self.connection_acknowledged: bool = False
 
     async def handle(self) -> None:
-        connection_task = asyncio.current_task()
-
         if self.connection_init_wait_timeout is not None:
             self.connection_init_timeout_task = asyncio.create_task(
                 self.handle_connection_init_timeout()
@@ -82,11 +80,6 @@ class BaseGraphQLWSHandler(Generic[Context, RootValue]):
                     ignore_parsing_errors=True
                 ):
                     await self.handle_message(cast("OperationMessage", message))
-
-                    # Stopping an operation suppresses the cancellation of the
-                    # connection too, which would wait for messages forever.
-                    if connection_task is not None and connection_task.cancelling():
-                        break
             except NonTextMessageReceived:
                 await self.websocket.close(
                     code=1002, reason="WebSocket message type must be text"
@@ -293,13 +286,23 @@ class BaseGraphQLWSHandler(Generic[Context, RootValue]):
             # Already finished (and released itself), or never existed
             return
 
+        # Ignore the operation's cancellation while letting cancellation of
+        # the connection propagate to the message loop.
         task.cancel()
-        with suppress(BaseException):
-            await task
+        await asyncio.gather(task, return_exceptions=True)
 
     async def cleanup(self) -> None:
-        for operation_id in list(self.tasks.keys()):
-            await self.cleanup_operation(operation_id)
+        cancellation: asyncio.CancelledError | None = None
+
+        for operation_id in list(self.tasks):
+            try:
+                await self.cleanup_operation(operation_id)
+            except asyncio.CancelledError as exc:
+                # Finish stopping the remaining operations before propagating it.
+                cancellation = exc
+
+        if cancellation is not None:
+            raise cancellation
 
     async def send_data_message(
         self, execution_result: ExecutionResult, operation_id: str
