@@ -3,6 +3,7 @@ import gc
 import weakref
 from asyncio.futures import Future
 from collections.abc import Awaitable, Callable
+from dataclasses import dataclass, field
 from typing import Any, Optional, cast
 
 import pytest
@@ -1586,7 +1587,7 @@ async def test_value_cache_preserves_hashable_tuple_subclass_identity():
         __slots__ = ()
 
         def __new__(cls, value: str):
-            return super().__new__(cls, (value.lower(),))
+            return super().__new__(cls, (value,))
 
         def __hash__(self) -> int:
             return hash(self[0].lower())
@@ -1639,4 +1640,47 @@ async def test_value_cache_preserves_hashable_tuple_subclass_identity():
     assert await asyncio.gather(first, second) == [3, 3]
     assert calls == [[CaseInsensitiveKey("abc")]]
     assert await loader.load(CaseInsensitiveKey("ABC")) == 3
+    assert len(calls) == 1
+
+
+@pytest.mark.asyncio
+async def test_value_cache_preserves_unhashable_object_key_identity():
+    @dataclass
+    class Key:
+        id: int = field(repr=False)
+
+    class EqualityValueCache(AbstractValueCache[Key, int]):
+        def __init__(self):
+            self.cache: list[tuple[Key, int]] = []
+
+        def get(self, key: Key) -> int | None:
+            for stored_key, value in self.cache:
+                if stored_key == key:
+                    return value
+            return None
+
+        def set(self, key: Key, value: int) -> None:
+            self.cache.append((key, value))
+
+        def delete(self, key: Key) -> None:
+            self.cache = [
+                (stored_key, value)
+                for stored_key, value in self.cache
+                if stored_key != key
+            ]
+
+        def clear(self) -> None:
+            self.cache.clear()
+
+    calls: list[list[Key]] = []
+
+    async def load(keys: list[Key]) -> list[int]:
+        calls.append(keys)
+        return [key.id for key in keys]
+
+    loader = DataLoader(load_fn=load, cache_map=EqualityValueCache())
+
+    assert await loader.load_many([Key(1), Key(2), Key(1)]) == [1, 2, 1]
+    assert calls == [[Key(1), Key(2)]]
+    assert await loader.load(Key(1)) == 1
     assert len(calls) == 1

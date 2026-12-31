@@ -241,7 +241,26 @@ _LIST_KEY_TAG = object()
 _TUPLE_KEY_TAG = object()
 _SET_KEY_TAG = object()
 _FROZENSET_KEY_TAG = object()
-_OBJECT_KEY_TAG = object()
+
+
+class _EqualityKey:
+    """Hashable wrapper that preserves equality for unhashable keys."""
+
+    __slots__ = ("value",)
+
+    def __init__(self, value: Any) -> None:
+        self.value = value
+
+    def __hash__(self) -> int:
+        return 0
+
+    def __eq__(self, other: object) -> bool:
+        if not isinstance(other, _EqualityKey):
+            return NotImplemented
+        result = self.value == other.value
+        if result is NotImplemented:
+            return False
+        return bool(result)
 
 
 def _freeze_cache_key(value: Any) -> Hashable:
@@ -272,7 +291,7 @@ def _freeze_cache_key(value: Any) -> Hashable:
             frozenset(_freeze_cache_key(item) for item in value),
         )
 
-    return (_OBJECT_KEY_TAG, type(value), repr(value))
+    return _EqualityKey(value)
 
 
 class _ValueCacheAdapter(AbstractCache[K, T]):
