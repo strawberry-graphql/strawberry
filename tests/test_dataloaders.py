@@ -1749,3 +1749,50 @@ async def test_value_cache_preserves_unhashable_object_key_identity():
     assert calls == [[Key(1), Key(2)]]
     assert await loader.load(Key(1)) == 1
     assert len(calls) == 1
+
+
+@pytest.mark.asyncio
+async def test_value_cache_clear_matches_equal_list_subclass_and_frozenset():
+    class Key(list):
+        pass
+
+    class EqualityValueCache(AbstractValueCache[Any, str]):
+        def __init__(self):
+            self.cache: list[tuple[Any, str]] = []
+
+        def get(self, key: Any) -> str | None:
+            for stored_key, value in self.cache:
+                if stored_key == key:
+                    return value
+            return None
+
+        def set(self, key: Any, value: str) -> None:
+            self.cache.append((key, value))
+
+        def delete(self, key: Any) -> None:
+            self.cache = [
+                (stored_key, value)
+                for stored_key, value in self.cache
+                if stored_key != key
+            ]
+
+        def clear(self) -> None:
+            self.cache.clear()
+
+    gate = asyncio.Event()
+
+    async def load(keys: list[Any]) -> list[str]:
+        await gate.wait()
+        return ["old" for _ in keys]
+
+    cache = EqualityValueCache()
+    loader = DataLoader(load_fn=load, cache_map=cache)
+    task_list = loader.load([1])
+    task_set = loader.load({1})
+    await asyncio.sleep(0)
+    loader.clear(Key([1]))
+    loader.clear(frozenset({1}))
+    gate.set()
+    assert await task_list == "old"
+    assert await task_set == "old"
+    assert cache.cache == []
