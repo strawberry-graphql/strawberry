@@ -1,9 +1,11 @@
 import base64
+from collections.abc import AsyncGenerator
 from unittest.mock import Mock, patch
 
 import pytest
 
 import strawberry
+from strawberry.extensions import MaskErrors, SchemaExtension
 from strawberry.extensions.tracing.apollo_federation import (
     ApolloFederationTracingExtension,
     ApolloFederationTracingExtensionSync,
@@ -658,3 +660,205 @@ def test_tracing_error_location_encoding(mock_request_with_ftv1_header):
     assert b'"locations"' in decoded
     assert b'"line"' in decoded
     assert b'"column"' in decoded
+
+
+def test_tracing_captures_errors_of_untraced_fields(mock_request_with_ftv1_header):
+    """Test that errors without a node are added to the closest traced ancestor."""
+
+    @strawberry.type
+    class Person:
+        name: str
+
+    @strawberry.type
+    class Query:
+        @strawberry.field
+        def person(self) -> Person | None:
+            return Person(name=None)  # type: ignore
+
+    schema = strawberry.Schema(
+        query=Query, extensions=[ApolloFederationTracingExtensionSync]
+    )
+
+    result = schema.execute_sync(
+        "query { person { name } }",
+        context_value={"request": mock_request_with_ftv1_header},
+    )
+
+    assert result.errors is not None
+    decoded = base64.b64decode(result.extensions["ftv1"])
+    assert result.errors[0].message.encode() in decoded
+    assert b'"path": ["person", "name"]' in decoded
+
+
+@pytest.mark.parametrize(
+    "extensions",
+    [
+        pytest.param(
+            [MaskErrors, ApolloFederationTracingExtensionSync], id="mask-errors-first"
+        ),
+        pytest.param(
+            [ApolloFederationTracingExtensionSync, MaskErrors], id="tracing-first"
+        ),
+    ],
+)
+def test_tracing_does_not_capture_masked_errors_sync(
+    extensions, mock_request_with_ftv1_header
+):
+    """Test that the trace contains the errors as masked by MaskErrors (sync)."""
+
+    @strawberry.type
+    class Query:
+        @strawberry.field
+        def failing(self) -> str:
+            raise ValueError("Something went wrong")
+
+    schema = strawberry.Schema(query=Query, extensions=extensions)
+
+    result = schema.execute_sync(
+        "query { failing }", context_value={"request": mock_request_with_ftv1_header}
+    )
+
+    assert result.errors is not None
+    assert [error.message for error in result.errors] == ["Unexpected error."]
+
+    decoded = base64.b64decode(result.extensions["ftv1"])
+    assert b"Something went wrong" not in decoded
+    assert b"Unexpected error." in decoded
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "extensions",
+    [
+        pytest.param(
+            [MaskErrors, ApolloFederationTracingExtension], id="mask-errors-first"
+        ),
+        pytest.param(
+            [ApolloFederationTracingExtension, MaskErrors], id="tracing-first"
+        ),
+    ],
+)
+async def test_tracing_does_not_capture_masked_errors_async(
+    extensions, mock_request_with_ftv1_header
+):
+    """Test that the trace contains the errors as masked by MaskErrors (async)."""
+
+    @strawberry.type
+    class Query:
+        @strawberry.field
+        async def failing(self) -> str:
+            raise ValueError("Async error occurred")
+
+    schema = strawberry.Schema(query=Query, extensions=extensions)
+
+    result = await schema.execute(
+        "query { failing }", context_value={"request": mock_request_with_ftv1_header}
+    )
+
+    assert result.errors is not None
+    assert [error.message for error in result.errors] == ["Unexpected error."]
+
+    decoded = base64.b64decode(result.extensions["ftv1"])
+    assert b"Async error occurred" not in decoded
+    assert b"Unexpected error." in decoded
+
+
+def test_tracing_respects_should_mask_error(mock_request_with_ftv1_header):
+    """Test that only the errors selected by should_mask_error are masked."""
+
+    @strawberry.type
+    class Query:
+        @strawberry.field
+        def hidden(self) -> str | None:
+            raise ValueError("Hidden error")
+
+        @strawberry.field
+        def visible(self) -> str | None:
+            raise ValueError("Visible error")
+
+    schema = strawberry.Schema(
+        query=Query,
+        extensions=[
+            lambda: MaskErrors(
+                should_mask_error=lambda error: error.path == ["hidden"]
+            ),
+            ApolloFederationTracingExtensionSync,
+        ],
+    )
+
+    result = schema.execute_sync(
+        "query { hidden visible }",
+        context_value={"request": mock_request_with_ftv1_header},
+    )
+
+    decoded = base64.b64decode(result.extensions["ftv1"])
+    assert b"Hidden error" not in decoded
+    assert b"Visible error" in decoded
+
+
+@pytest.mark.asyncio
+async def test_tracing_only_captures_returned_errors(mock_request_with_ftv1_header):
+    """Test that errors replaced by a failing operation hook are not captured."""
+
+    class FailingExtension(SchemaExtension):
+        def on_operation(self):
+            yield
+            raise RuntimeError("Hook failed")
+
+    @strawberry.type
+    class Query:
+        @strawberry.field
+        def failing(self) -> str:
+            raise ValueError("Something went wrong")
+
+    schema = strawberry.Schema(
+        query=Query,
+        extensions=[
+            MaskErrors,
+            FailingExtension,
+            ApolloFederationTracingExtensionSync,
+        ],
+    )
+    context = {"request": mock_request_with_ftv1_header}
+
+    for result in (
+        schema.execute_sync("query { failing }", context_value=context),
+        await schema.execute("query { failing }", context_value=context),
+    ):
+        assert result.errors is not None
+        decoded = base64.b64decode(result.extensions["ftv1"])
+        assert b"Something went wrong" not in decoded
+        assert result.errors[0].message.encode() in decoded
+
+
+@pytest.mark.asyncio
+async def test_tracing_stream_errors(mock_request_with_ftv1_header):
+    @strawberry.type
+    class Query:
+        @strawberry.field
+        def failing(self) -> str:
+            raise ValueError("Private query error")
+
+    @strawberry.type
+    class Subscription:
+        @strawberry.subscription
+        async def events(self) -> AsyncGenerator[str, None]:
+            yield "first"
+            raise ValueError("Private subscription error")
+
+    schema = strawberry.Schema(
+        query=Query,
+        subscription=Subscription,
+        extensions=[ApolloFederationTracingExtension, MaskErrors],
+    )
+    for query, count in [("{ failing }", 1), ("subscription { events }", 2)]:
+        stream = await schema.stream(
+            query, context_value={"request": mock_request_with_ftv1_header}
+        )
+        results = [result async for result in stream]
+        assert len(results) == count
+        assert [error.message for error in results[-1].errors] == ["Unexpected error."]
+        for result in results:
+            # Stream traces are serialized before the per-frame masking hook.
+            decoded = base64.b64decode(result.extensions["ftv1"])
+            assert b"Private" not in decoded

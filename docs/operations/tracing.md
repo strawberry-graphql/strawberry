@@ -29,7 +29,8 @@ schema = strawberry.Schema(query=Query, extensions=[ApolloTracingExtensionSync])
 For [Apollo Federation](https://www.apollographql.com/docs/federation/)
 subgraphs, you can use the ApolloFederationTracingExtension to provide inline
 tracing data. When a gateway sends the `apollo-federation-include-trace: ftv1`
-header, the extension includes trace data in the response.
+header, the extension includes trace data in the response. When `MaskErrors`
+masks a response error, the trace also hides the original message.
 
 > **Security:** any client can send the `apollo-federation-include-trace: ftv1`
 > header unless you restrict it. Tracing payloads expose resolver timing

@@ -10,7 +10,9 @@ This extension adds support for
 [Apollo Federation inline tracing (FTV1)](https://www.apollographql.com/docs/federation/).
 When a request includes the `apollo-federation-include-trace: ftv1` header, the
 extension records per-resolver timing and includes the trace in the response as
-a base64-encoded protobuf under `extensions.ftv1`.
+a base64-encoded protobuf under `extensions.ftv1`. When
+[`MaskErrors`](./mask-errors.md) masks an error in the response, the trace uses
+the same masked message. Traces in streamed responses omit errors.
 
 <Warning>
 
