@@ -10,6 +10,8 @@ valid:
     warnings.warn("old", category=module.CustomWarning, stacklevel=2)
   - |
     self.warn()
+  - |
+    warnings.warn(message=DeprecationWarning("old"), stacklevel=2)
 invalid:
   - |
     warnings.warn("old")

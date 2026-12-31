@@ -16,6 +16,9 @@ rule:
             - has: {kind: call, has: {field: function, regex: 'Warning$'}}
             - has:
                 kind: keyword_argument
+                has: {field: value, kind: call, has: {field: function, regex: 'Warning$'}}
+            - has:
+                kind: keyword_argument
                 all:
                   - has: {field: name, regex: '^category$'}
                   - not: {has: {field: value, kind: none}}

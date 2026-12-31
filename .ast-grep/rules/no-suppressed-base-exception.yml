@@ -16,6 +16,7 @@ rule:
       not:
         has:
           kind: block
+          not: {has: {kind: return_statement, stopBy: {kind: function_definition}}}
           any:
             - has: {kind: raise_statement}
             - has:

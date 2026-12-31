@@ -45,7 +45,7 @@ rule:
     - has: {field: module_name, regex: '^\.(schema|http|extensions|relay|federation|pydantic)(\.|$)'}
     - all:
         - has: {field: module_name, regex: '^\.$'}
-        - has: {field: name, regex: '^(schema|http|extensions|relay|federation|pydantic)(\s|$)'}
+        - has: {field: name, regex: '^(schema|Schema|ExceptionHandler|http|extensions|relay|federation|pydantic)(\s|$)'}
   not:
     any:
       - inside: {kind: function_definition, stopBy: end}

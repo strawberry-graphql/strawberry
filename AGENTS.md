@@ -159,7 +159,7 @@ separate breaking change.
 
 - A test must fail without the change it covers.
 - Test through the public API: build a `strawberry.Schema` and execute a query, or
-  use the `http_client` fixtures, which run against every integration.
+  use the `http_client` fixtures, which run against every installed integration.
 - For a new integration, register its client in `tests/http/clients/__init__.py`, and
   ban it in `pyproject.toml` and in the `ruff.toml` of the other integrations.
 - Write functions, not classes, in the test file that owns the feature. Use
@@ -179,8 +179,8 @@ separate breaking change.
 ## Release file (RELEASE.md)
 
 Merging a `RELEASE.md` publishes to PyPI. Include it when the PR changes what users
-of the package get: behavior in `strawberry/**`, or the dependencies in
-`pyproject.toml` that they install. Leave it out for tests, docs, CI, development
+of the package get: behavior in `strawberry/**`, or the dependencies, supported Python
+versions and commands in `pyproject.toml`. Leave it out for tests, docs, CI, development
 dependencies, and internal changes that don't need a release of their own. The
 release check then fails if the PR touches `strawberry/**` or `pyproject.toml`, but it
 isn't required to merge. Don't add the file only to make it pass.

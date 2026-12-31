@@ -30,7 +30,21 @@ valid:
             raise
         else:
             raise ValueError from exc
+  - |
+    try:
+        f()
+    except BaseException:
+        def g():
+            return 1
+        raise
 invalid:
+  - |
+    try:
+        f()
+    except BaseException as exc:
+        if isinstance(exc, SystemExit):
+            return
+        raise
   - |
     try:
         f()
