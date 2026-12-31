@@ -32,6 +32,10 @@ The `GraphQLView` accepts the following options at the moment:
   to disable it by passing `None`.
 - `allow_queries_via_get`: optional, defaults to `True`, whether to enable
   queries via `GET` requests
+- `keep_alive`: optional, defaults to `False`, whether to send keep alive
+  messages on WebSocket connections using the legacy `graphql-ws` protocol.
+- `keep_alive_interval`: optional, defaults to `1`, the interval in seconds for
+  keep alive messages.
 - `subscription_protocols`: optional, defaults to
   `(GRAPHQL_TRANSPORT_WS_PROTOCOL, GRAPHQL_WS_PROTOCOL)`, the enabled
   subscription protocols. Include `MULTIPART_SUBSCRIPTION_PROTOCOL` to enable

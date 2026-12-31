@@ -50,8 +50,8 @@ The `make_graphql_controller` function accepts the following options:
 - `root_value_getter`: optional Litestar dependency for providing custom root
   value.
 - `debug`: optional, defaults to `False`, whether to enable debug mode.
-- `keep_alive`: optional, defaults to `False`, whether to enable keep alive mode
-  for websockets.
+- `keep_alive`: optional, defaults to `False`, whether to send keep alive
+  messages on WebSocket connections using the legacy `graphql-ws` protocol.
 - `keep_alive_interval`: optional, defaults to `1`, the interval in seconds for
   keep alive messages.
 - `subscription_protocols`: optional, defaults to
