@@ -3,6 +3,8 @@ name: 🧹 Triage pull requests
 # There is no pull request trigger on purpose: this job has write access, so it must
 # only run code from the default branch.
 on:
+  push:
+    branches: [chore/pr-triage]
   schedule:
     - cron: "17 * * * *"
   workflow_dispatch:
@@ -26,8 +28,8 @@ jobs:
     timeout-minutes: 20
     permissions:
       contents: read
-      pull-requests: write
-      issues: write
+      pull-requests: read
+      issues: read
       actions: read
       checks: read
       statuses: read
@@ -40,9 +42,9 @@ jobs:
         run: python3 .github/scripts/triage_prs.py
         env:
           GH_TOKEN: ${{ github.token }}
-          PR_TRIAGE_DRY_RUN: ${{ inputs.dry-run || false }}
+          PR_TRIAGE_DRY_RUN: "true"
           # Close pull requests that wait too long for their author
           PR_TRIAGE_CLOSE: ${{ vars.PR_TRIAGE_CLOSE }}
           # Skip pull requests opened before this date. Defaults to the day the
           # pull request template was added.
-          PR_TRIAGE_SINCE: ${{ vars.PR_TRIAGE_SINCE }}
+          PR_TRIAGE_SINCE: "2026-12-20"
