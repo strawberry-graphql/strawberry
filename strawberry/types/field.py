@@ -143,6 +143,7 @@ class StrawberryField(dataclasses.Field):
 
         self._arguments: list[StrawberryArgument] | None = None
         self._base_resolver: StrawberryResolver | None = None
+        self._resolver_from_extension = False
         if base_resolver is not None:
             self.base_resolver = base_resolver
 
@@ -262,6 +263,7 @@ class StrawberryField(dataclasses.Field):
             directives=self.directives[:] if self.directives is not None else [],
         )
         new_field._copy_guards(self)
+        new_field._resolver_from_extension = self._resolver_from_extension
         new_field._arguments = (
             self._arguments[:] if self._arguments is not None else None
         )
@@ -360,6 +362,7 @@ class StrawberryField(dataclasses.Field):
     @base_resolver.setter
     def base_resolver(self, resolver: StrawberryResolver) -> None:
         self._base_resolver = resolver
+        self._resolver_from_extension = False
 
         # Don't add field to __init__, __repr__ and __eq__ once it has a resolver
         self.init = False

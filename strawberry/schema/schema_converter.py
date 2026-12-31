@@ -395,7 +395,11 @@ def _have_same_guards(first: StrawberryField, second: StrawberryField) -> bool:
         # an extension can give a field its resolver when the schema converts
         # it, like the one of `relay.node()`, and only one of the two fields
         # may have been converted
-        return first.base_resolver is second.base_resolver or bool(first.extensions)
+        return (
+            first.base_resolver is second.base_resolver
+            or first._resolver_from_extension
+            or second._resolver_from_extension
+        )
 
     return _is_same_function(
         first.base_resolver.wrapped_func, second.base_resolver.wrapped_func
@@ -1216,7 +1220,12 @@ class GraphQLCoreConverter:
             # A custom constructor may supply the value itself. The signature
             # also accounts for dataclass defaults and default factories.
             parameter = inspect.signature(cls).parameters.get(field.name)
-            if parameter is not None and parameter.default is inspect.Parameter.empty:
+            if (
+                parameter is not None
+                and parameter.kind
+                not in (inspect.Parameter.VAR_KEYWORD, inspect.Parameter.VAR_POSITIONAL)
+                and parameter.default is inspect.Parameter.empty
+            ):
                 raise RequiredPrivateInputFieldError(cls, field.name)
 
     def validate_one_of_fields(
@@ -1433,8 +1442,12 @@ class GraphQLCoreConverter:
         # exception-handler matching below and the SDL type resolved by
         # ``from_field`` must see that final type — otherwise a handler whose
         # error type the extension just added would be silently skipped.
+        had_resolver = field.base_resolver is not None
         for extension in field.extensions:
             extension.apply(field)
+
+        if not had_resolver and field.base_resolver is not None:
+            field._resolver_from_extension = True
 
         # Handlers whose ``error_type`` is part of this field's return union,
         # computed once at schema-build time. ``field_contains_type`` only

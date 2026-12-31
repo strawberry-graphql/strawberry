@@ -554,7 +554,23 @@ def account_with_captured_default(role: str, *, keyword_only: bool) -> type:
     return make_account(resolver=wrapped)
 
 
+class NoResolverExtension(FieldExtension):
+    pass
+
+
 GUARDED_ACCOUNTS = [
+    pytest.param(
+        lambda: make_account(permission_classes=[Deny]),
+        lambda: make_account(permission_classes=[Deny], resolver=lambda: "redacted"),
+        id="permission-and-resolver",
+    ),
+    pytest.param(
+        lambda: make_account(extensions=[NoResolverExtension()]),
+        lambda: make_account(
+            extensions=[NoResolverExtension()], resolver=lambda: "redacted"
+        ),
+        id="extension-and-resolver",
+    ),
     pytest.param(
         lambda: account_with_captured_default("viewer", keyword_only=False),
         lambda: account_with_captured_default("admin", keyword_only=False),

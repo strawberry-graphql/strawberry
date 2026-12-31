@@ -335,3 +335,36 @@ def test_required_inherited_private_input_field_fails_at_schema_construction():
             return input.name
 
     strawberry.Schema(query=Query)
+
+
+@pytest.mark.parametrize("keyword", [False, True])
+def test_private_input_field_can_be_initialized_by_a_variadic_constructor(
+    keyword: bool,
+):
+    @strawberry.input
+    class Input:
+        name: str
+        metadata: strawberry.Private[object]
+
+        if keyword:
+
+            def __init__(self, name: str, **metadata: object) -> None:
+                self.name = name
+                self.metadata = metadata
+        else:
+
+            def __init__(self, name: str, *metadata: object) -> None:
+                self.name = name
+                self.metadata = metadata
+
+    @strawberry.type
+    class Query:
+        @strawberry.field
+        def name(self, input: Input) -> str:
+            return input.name
+
+    result = strawberry.Schema(query=Query).execute_sync(
+        '{ name(input: {name: "Ada"}) }'
+    )
+    assert not result.errors
+    assert result.data == {"name": "Ada"}
