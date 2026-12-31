@@ -1,6 +1,16 @@
 CHANGELOG
 =========
 
+0.350.6 - 2026-12-31
+--------------------
+
+This release fixes connections using the legacy `graphql-ws` protocol staying open
+forever on Quart when a client stopped a subscription and disconnected right after.
+
+This release was contributed by [@bellini666](https://github.com/bellini666) in [#4941](https://github.com/strawberry-graphql/strawberry/pull/4941)
+
+Additional contributors: [@patrick91](https://github.com/patrick91)
+
 0.350.5 - 2026-12-30
 --------------------
 
