@@ -92,12 +92,12 @@ class BaseGraphQLWSHandler(Generic[Context, RootValue]):
                 with suppress(asyncio.CancelledError):
                     await self.connection_init_timeout_task
 
-            if self.keep_alive_task:
-                self.keep_alive_task.cancel()
-                with suppress(BaseException):
-                    await self.keep_alive_task
-
-            await self.cleanup()
+            try:
+                if self.keep_alive_task:
+                    self.keep_alive_task.cancel()
+                    await asyncio.gather(self.keep_alive_task, return_exceptions=True)
+            finally:
+                await self.cleanup()
 
     async def handle_message(
         self,
