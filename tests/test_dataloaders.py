@@ -903,6 +903,7 @@ async def test_value_cache_preserves_custom_container_subclass_identity():
 
     class TaggedList(list):
         __hash__ = None
+
         def __init__(self, ns: str, value: int):
             super().__init__([value])
             self.ns = ns
