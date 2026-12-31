@@ -18,7 +18,6 @@ AUTHOR = {"__typename": "User", "login": "author"}
 MAINTAINER = {"__typename": "User", "login": "maintainer"}
 ADMIN = {"__typename": "User", "login": "admin"}
 STRANGER = {"__typename": "User", "login": "stranger"}
-TRUSTED = {"__typename": "User", "login": "Trusted"}
 CODERABBIT = {"__typename": "Bot", "login": "coderabbitai"}
 ACTIONS = {"__typename": "Bot", "login": "github-actions"}
 
@@ -242,7 +241,7 @@ class FakeGitHub:
 
 
 @pytest.fixture
-def script(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> ModuleType:
+def script(monkeypatch: pytest.MonkeyPatch) -> ModuleType:
     spec = importlib.util.spec_from_file_location("triage_prs", SCRIPT)
     assert spec
     assert spec.loader
@@ -250,9 +249,6 @@ def script(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> ModuleType:
     monkeypatch.setitem(sys.modules, "triage_prs", module)
     spec.loader.exec_module(module)
 
-    trusted = tmp_path / "trusted.txt"
-    trusted.write_text("# comment\ntrusted\n", encoding="utf-8")
-    monkeypatch.setattr(module, "TRUSTED", trusted)
     monkeypatch.setattr(module.time, "sleep", lambda _: None)
     monkeypatch.setenv("GITHUB_REPOSITORY", REPO)
     for name in (
@@ -594,12 +590,10 @@ def test_competing_label_goes_away_with_the_other_pull_request(
 
 
 @pytest.mark.parametrize(
-    ("author", "events", "label"),
+    ("events", "label"),
     [
-        pytest.param(AUTHOR, [], set(), id="held"),
-        pytest.param(TRUSTED, [], {"ready-for-review"}, id="trusted"),
+        pytest.param([], set(), id="held"),
         pytest.param(
-            AUTHOR,
             [
                 make_label_event("low-quality", actor=MAINTAINER, added=False, days=2),
                 make_label_event("low-quality", actor=CODERABBIT, days=1),
@@ -612,11 +606,10 @@ def test_competing_label_goes_away_with_the_other_pull_request(
 def test_low_quality_holds_a_pull_request_back(
     script: ModuleType,
     github: FakeGitHub,
-    author: dict[str, Any],
     events: list[dict[str, Any]],
     label: set[str],
 ):
-    github.prs = [make_pr(author=author, labels=["low-quality"], events=events)]
+    github.prs = [make_pr(labels=["low-quality"], events=events)]
 
     script.main()
 
@@ -784,7 +777,6 @@ def test_closing_is_explained_once_per_wait(
             },
             id="reminded-before-the-last-answer",
         ),
-        pytest.param({"author": TRUSTED}, id="trusted"),
         pytest.param(
             {
                 "comments": [
@@ -864,22 +856,6 @@ def test_run_needs_a_start_date(script: ModuleType, github: FakeGitHub):
 
     with pytest.raises(SystemExit, match="PR_TRIAGE_SINCE"):
         script.main()
-
-
-@pytest.mark.usefixtures("closing")
-@pytest.mark.parametrize("content", [None, "", "# nobody\n"])
-def test_nothing_is_closed_without_a_trusted_list(
-    script: ModuleType, github: FakeGitHub, content: str | None
-):
-    if content is None:
-        script.TRUSTED.unlink()
-    else:
-        script.TRUSTED.write_text(content, encoding="utf-8")
-    github.prs = [make_waiting_pr()]
-
-    script.main()
-
-    assert not github.is_closed
 
 
 @pytest.mark.usefixtures("closing")

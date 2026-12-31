@@ -17,9 +17,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-GITHUB = Path(__file__).parents[1]
-TEMPLATE = GITHUB / "pull_request_template.md"
-TRUSTED = GITHUB / "trusted-contributors.txt"
+TEMPLATE = Path(__file__).parents[1] / "pull_request_template.md"
 
 NEEDS_AUTHOR = "needs-author"
 APPROVE_CI = "approve-ci"
@@ -142,7 +140,6 @@ class Config:
     repo: str
     since: datetime
     template_since: datetime | None
-    trusted: frozenset[str]
     can_close: bool
     now: datetime
 
@@ -154,7 +151,6 @@ class Verdict:
     held_by: list[str]
     ci: str
     waiting_since: datetime
-    closable: bool
 
 
 def gh(*args: str) -> Any:
@@ -313,7 +309,6 @@ def evaluate(pr: dict[str, Any], config: Config, *, has_competition: bool) -> Ve
     commit = pr["commits"]["nodes"][0]["commit"]
     events = pr["timelineItems"]["nodes"]
     author = get_login(pr["author"])
-    is_trusted = author.lower() in config.trusted
     labels = get_labels(pr)
 
     # GitHub no longer says when a commit was pushed, but its checks start right then
@@ -360,11 +355,7 @@ def evaluate(pr: dict[str, Any], config: Config, *, has_competition: bool) -> Ve
 
     choice = get_human_choice(pr, COMPETING)
     held_by = [COMPETING] if (has_competition if choice is None else choice) else []
-    if (
-        LOW_QUALITY in labels
-        and not is_trusted
-        and get_human_choice(pr, LOW_QUALITY) is not False
-    ):
+    if LOW_QUALITY in labels and get_human_choice(pr, LOW_QUALITY) is not False:
         held_by.append(LOW_QUALITY)
 
     is_reviewed = config.now - datetime.fromisoformat(
@@ -422,7 +413,6 @@ def evaluate(pr: dict[str, Any], config: Config, *, has_competition: bool) -> Ve
         held_by=held_by,
         ci=ci,
         waiting_since=waiting_since,
-        closable=state == NEEDS_AUTHOR and bool(config.trusted) and not is_trusted,
     )
 
 
@@ -440,7 +430,7 @@ def write_comment(verdict: Verdict, rivals: list[int], config: Config) -> str | 
             + ", ".join(f"#{number}" for number in rivals)
             + ". A maintainer will decide which one to continue with."
         )
-    if verdict.closable and config.can_close:
+    if verdict.state == NEEDS_AUTHOR and config.can_close:
         paragraphs.append(
             f"It will be closed after {CLOSE_AFTER.days} days without a push or a "
             "comment from you."
@@ -540,7 +530,7 @@ def triage(
             f"body={body}",
         )
 
-    if verdict.closable:
+    if verdict.state == NEEDS_AUTHOR:
         close_date = get_close_date(pr, verdict, config)
 
         if config.now >= close_date:
@@ -551,7 +541,7 @@ def triage(
                 latest = fetch(config.repo, number)
                 if latest["state"] == "OPEN" and is_in_scope(latest, config):
                     verdict = evaluate(latest, config, has_competition=bool(rivals))
-                    if verdict.closable and config.now >= get_close_date(
+                    if verdict.state == NEEDS_AUTHOR and config.now >= get_close_date(
                         latest, verdict, config
                     ):
                         if get_posted_at(latest, verdict, CLOSING_MARKER) is None:
@@ -622,15 +612,6 @@ def main() -> None:
             else min(template_dates)
         ),
         template_since=max(template_dates, default=None),
-        trusted=frozenset(
-            line.strip().lower()
-            for line in (
-                TRUSTED.read_text(encoding="utf-8").splitlines()
-                if TRUSTED.exists()
-                else []
-            )
-            if line.strip() and not line.startswith("#")
-        ),
         can_close=os.environ.get("PR_TRIAGE_CLOSE") == "true",
         now=datetime.now(UTC),
     )

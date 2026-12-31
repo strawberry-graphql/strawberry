@@ -1,4 +1,0 @@
-# One GitHub login per line. These people don't have write access, but automatic
-# triage never closes their pull requests. Nothing is closed while this list is empty.
-RagedPanda
-alexey-pelykh
