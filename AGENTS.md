@@ -23,7 +23,8 @@ plain `uv sync` installs everything needed for local development.
 - **Lint:** `uv run ruff check .`
 - **Format:** `uv run ruff format .`
 - **Check formatting:** `uv run ruff format --check .`
-- **Import and docs checks:** `uv run pytest tests/test_repo_contracts.py`
+- **ast-grep rules:** `uv run pre-commit run ast-grep --all-files`
+- **Docs and test coverage checks:** `uv run pytest tests/test_repo_contracts.py`
 - **Run all pre-commit hooks:** `uv run pre-commit run --all-files`
 
 Run focused tests while iterating, then run the relevant broader test suite.
@@ -47,9 +48,9 @@ The CI test matrix is defined in `noxfile.py`; list its sessions with
 
 - Never edit the version or `CHANGELOG.md` by hand. The release does it.
 - Never use the `major` release type. Strawberry is pre-1.0.
-- Never weaken a check to make it pass. Change the lists in
-  `tests/test_repo_contracts.py`, or the rules in `.ast-grep/rules/`, only when a
-  maintainer agreed to the exception.
+- Never weaken a check to make it pass. Change the import bans in `pyproject.toml` and
+  the `ruff.toml` files, or the rules in `.ast-grep/rules/`, only when a maintainer
+  agreed to the exception.
 - Ask before adding a base dependency, breaking the public API, or going against a
   decision in this file. A new integration dependency is an extra.
 - Keep one concern per PR.
@@ -84,8 +85,9 @@ The CI test matrix is defined in `noxfile.py`; list its sessions with
 
 ## Architecture
 
-`tests/test_repo_contracts.py` checks these imports. An import inside a function or
-under `TYPE_CHECKING` doesn't run when the module loads.
+Ruff checks the imports of integrations and optional packages, and ast-grep the ones
+between layers. An import inside a function or under `TYPE_CHECKING` doesn't run when
+the module loads.
 
 - Core never imports a framework integration, not even inside a function.
 - Integrations share code through `strawberry.http` and `strawberry.subscriptions`,
@@ -158,7 +160,8 @@ separate breaking change.
 - A test must fail without the change it covers.
 - Test through the public API: build a `strawberry.Schema` and execute a query, or
   use the `http_client` fixtures, which run against every integration.
-- Register the client of a new integration in `tests/http/clients/__init__.py`.
+- For a new integration, register its client in `tests/http/clients/__init__.py`, and
+  ban it in `pyproject.toml` and in the `ruff.toml` of the other integrations.
 - Write functions, not classes, in the test file that owns the feature. Use
   `pytest.mark.parametrize` for cases that only differ in their input.
 - Test an error in the user's schema with

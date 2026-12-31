@@ -1,0 +1,107 @@
+id: utils-only-load-utils
+valid:
+  - |
+    import strawberry
+  - |
+    from strawberry import utils
+  - |
+    from strawberry.utils.aio import aclosing
+  - |
+    def f():
+        from strawberry.schema import Schema
+  - |
+    if TYPE_CHECKING:
+        from strawberry.schema import Schema
+  - |
+    if t.TYPE_CHECKING:
+        from strawberry import schema
+invalid:
+  - |
+    from strawberry import utils, types
+  - |
+    import strawberry.utils, strawberry.types as t
+  - |
+    from strawberry.types import field
+  - |
+    from strawberry import field as f
+---
+id: exceptions-only-load-utils
+valid:
+  - |
+    import strawberry
+  - |
+    from strawberry import exceptions, utils
+  - |
+    def f():
+        from strawberry.schema import Schema
+  - |
+    if TYPE_CHECKING:
+        from strawberry.schema import Schema
+  - |
+    if t.TYPE_CHECKING:
+        from strawberry import schema
+invalid:
+  - |
+    from strawberry.types.base import get_object_definition
+  - |
+    from strawberry import utils, schema
+  - |
+    import strawberry.utils, strawberry.types
+---
+id: types-do-not-load-higher-layers
+valid:
+  - |
+    from strawberry import field, types
+  - |
+    from strawberry.schema_directive import Location
+  - |
+    from .schema import Schema
+  - |
+    def f():
+        from strawberry.schema import Schema
+  - |
+    if TYPE_CHECKING:
+        from strawberry.schema import Schema
+  - |
+    if t.TYPE_CHECKING:
+        from strawberry import schema
+invalid:
+  - |
+    from strawberry.schema import Schema
+  - |
+    from strawberry import Schema
+  - |
+    from strawberry import types, relay as r
+  - |
+    import strawberry.relay
+  - |
+    try:
+        from strawberry import schema
+    except ImportError:
+        pass
+  - |
+    if TYPE_CHECKING:
+        pass
+    else:
+        from strawberry import schema
+  - |
+    class A:
+        from strawberry import relay
+---
+id: annotation-does-not-load-higher-layers
+valid:
+  - |
+    from .types import field
+  - |
+    from . import types
+  - |
+    def f():
+        from .schema import Schema
+  - |
+    if TYPE_CHECKING:
+        from .schema import Schema
+invalid:
+  - |
+    from .schema import Schema
+  - |
+    from . import types, relay

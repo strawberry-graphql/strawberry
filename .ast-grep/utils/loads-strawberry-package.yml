@@ -1,0 +1,23 @@
+# Matches every Strawberry name that an import statement loads, one by one
+id: loads-strawberry-package
+language: python
+rule:
+  kind: dotted_name
+  any:
+    - regex: '^strawberry\.'
+      inside: {kind: import_from_statement, field: module_name}
+    - regex: '^strawberry\.'
+      inside: {kind: import_statement, stopBy: end}
+    - not: {inside: {kind: import_from_statement, field: module_name}}
+      inside:
+        kind: import_from_statement
+        stopBy: end
+        has: {field: module_name, regex: '^strawberry$'}
+  not:
+    any:
+      - inside: {kind: function_definition, stopBy: end}
+      - inside:
+          kind: if_statement
+          stopBy: end
+          field: consequence
+          has: {field: condition, regex: '^(\w+\.)?TYPE_CHECKING$'}
