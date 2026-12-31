@@ -1023,3 +1023,36 @@ def test_a_diamond_uses_the_nearest_private_or_public_declaration():
     result = schema.execute_sync("{ secret }", root_value=root)
     assert result.errors
     assert "Cannot query field 'secret'" in result.errors[0].message
+
+
+def test_diamond_preserves_public_input_defaults_when_another_field_is_hidden():
+    @strawberry.input
+    class Base:
+        name: str = "Base"
+        secret: str = "internal"
+
+    @strawberry.input
+    class Left(Base):
+        pass
+
+    @strawberry.input
+    class Right(Base):
+        name: str = "Right"
+        secret: "strawberry.Private[str]" = "hidden"
+
+    @strawberry.input
+    class Both(Left, Right):
+        pass
+
+    @strawberry.type
+    class Query:
+        @strawberry.field
+        def name(self, data: Both) -> str:
+            return data.name
+
+    schema = strawberry.Schema(query=Query)
+    assert 'name: String! = "Base"' in str(schema)
+    assert "secret" not in str(schema)
+    result = schema.execute_sync("{ name(data: {}) }")
+    assert not result.errors
+    assert result.data == {"name": Both().name}

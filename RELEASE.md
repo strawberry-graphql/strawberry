@@ -43,8 +43,10 @@ when building the schema.
 With `strawberry.experimental.pydantic.type(..., all_fields=True)`, fields a
 parent type hides with `strawberry.Private` stay hidden, including private
 annotations written as strings or under `from __future__ import annotations`.
+
 In diamond inheritance, Strawberry uses the nearest declaration to decide
-whether a field is private.
+whether a field is private. Public fields keep the resolvers selected by
+dataclasses, and input defaults now match the dataclass constructor.
 
 A `PermissionExtension(fail_silently=True)` shared by several fields now returns
 `[]` or `None` based on the field being resolved, so a denied nullable object

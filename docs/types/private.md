@@ -69,6 +69,12 @@ type PublicAccount {
 }
 ```
 
+In diamond inheritance, Strawberry uses the nearest declaration in Python's
+method resolution order to decide whether a field is private. If both parents
+expose the field, Strawberry keeps the resolver and default selected by
+dataclasses. Conflicting permissions or extensions still require an explicit
+override.
+
 When Strawberry constructs an input, clients can only provide its public fields.
 Give private input fields a default value or a default factory. If the
 constructor requires a private field, schema construction raises

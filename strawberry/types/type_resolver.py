@@ -99,6 +99,20 @@ def _get_inherited_declarations(
     }, declared_on
 
 
+def _is_private_declaration(cls: type, field: dataclasses.Field) -> bool:
+    # Explicit Strawberry fields cannot be private.
+    if isinstance(field, StrawberryField):
+        return False
+
+    annotation = field.type
+    if isinstance(annotation, str):
+        annotation = _evaluate_annotation(
+            annotation, sys.modules[cls.__module__].__dict__
+        )
+
+    return is_private(annotation)
+
+
 def _get_field_declarations(
     cls: type,
 ) -> Iterator[tuple[type, dataclasses.Field, list[tuple[type, dataclasses.Field]]]]:
@@ -106,8 +120,9 @@ def _get_field_declarations(
 
     Dataclasses copy entire field tables in reverse MRO order. In a diamond
     the first base can therefore supply a grandparent's field even though
-    the second base overrides it. Use the nearest declaration for the
-    schema, and keep both declarations for the guard conflict check.
+    the second base overrides it. Keep the dataclass field for resolvers
+    and defaults, unless the nearest declaration changes its visibility.
+    Check both declarations for conflicting guards in either case.
     """
     inherited, declared_on = _get_inherited_declarations(cls)
 
@@ -117,11 +132,17 @@ def _get_field_declarations(
             yield cls, field, declarations
             continue
 
-        origin, effective = declarations[0]
+        origin = declared_on[id(field)]
         if all(declaration is not field for _, declaration in declarations):
-            declarations = [(declared_on[id(field)], field), *declarations]
+            nearest, override = declarations[0]
+            declarations = [(origin, field), *declarations]
+            if _is_private_declaration(origin, field) != _is_private_declaration(
+                nearest, override
+            ):
+                yield nearest, override, declarations
+                continue
 
-        yield origin, effective, declarations
+        yield origin, field, declarations
 
 
 def _check_guards_agree(
@@ -403,7 +424,9 @@ def _get_fields(
                 origin=declaring_class
                 if has_object_definition(declaring_class)
                 else cls,
-                default=getattr(cls, field.name, dataclasses.MISSING),
+                # Class lookup can find a different base's default than the
+                # one the dataclass constructor uses in a diamond.
+                default=field.default,
             )
 
         field_name = field.python_name
