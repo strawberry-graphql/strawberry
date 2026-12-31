@@ -26,6 +26,7 @@ from .multiple_strawberry_fields import MultipleStrawberryFieldsError
 from .object_is_not_a_class import ObjectIsNotClassError
 from .object_is_not_an_enum import ObjectIsNotAnEnumError
 from .private_strawberry_field import PrivateStrawberryFieldError
+from .required_private_input_field import RequiredPrivateInputFieldError
 from .resolver_field_on_input import ResolverFieldOnInputError
 from .scalar_already_registered import ScalarAlreadyRegisteredError
 from .undecorated_subclass import UndecoratedSubclassError
@@ -66,6 +67,32 @@ class UnallowedReturnTypeForUnion(Exception):
         message = (
             f'The type "{result_type}" of the field "{field_name}" '
             f'is not in the list of the types of the union: "{formatted_allowed_types}"'
+        )
+
+        super().__init__(message)
+
+
+class AmbiguousSpecializationError(Exception):
+    """An instance of a generic type can't be told to be of one of its specializations.
+
+    The values of its generic fields match none of them, like an ORM object
+    returned in place of an instance of the type argument, and several of
+    them are possible types of the field.
+    """
+
+    def __init__(
+        self, field_name: str, generic_type: type, type_names: list[str]
+    ) -> None:
+        formatted_type_names = ", ".join(sorted(type_names))
+
+        message = (
+            f'The object returned for the field "{field_name}" is an instance of '
+            f'the generic type "{generic_type.__name__}", but its values don\'t tell '
+            "which of its specializations it belongs to, and more than one is "
+            f"possible: {formatted_type_names}. Create the object from its "
+            f"specialization, like `{generic_type.__name__}[...](...)`, return "
+            "instances of the type arguments, or cast the values with "
+            "`strawberry.cast`."
         )
 
         super().__init__(message)
@@ -266,6 +293,7 @@ class PermissionReturnedNonBooleanError(Exception):
 
 __all__ = [
     "AmbiguousCastError",
+    "AmbiguousSpecializationError",
     "ConflictingArgumentsError",
     "ConflictingInheritedFieldsError",
     "DuplicatedTypeName",
@@ -295,6 +323,7 @@ __all__ = [
     "PermissionReturnedAwaitableInSyncContextError",
     "PermissionReturnedNonBooleanError",
     "PrivateStrawberryFieldError",
+    "RequiredPrivateInputFieldError",
     "ResolverFieldOnInputError",
     "ScalarAlreadyRegisteredError",
     "StrawberryException",

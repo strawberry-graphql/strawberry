@@ -62,7 +62,9 @@ def test_field_annotation_validation_is_cached(mocker):
 
     assert field.resolve_type() is str
     assert field.resolve_type() is str
-    contains_strawberry_field.assert_called_once_with(str)
+    contains_strawberry_field.assert_called_once_with(
+        str, at_field_annotation_root=False
+    )
 
     field.type_annotation = StrawberryAnnotation(int)
 

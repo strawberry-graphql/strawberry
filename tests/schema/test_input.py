@@ -6,6 +6,7 @@ import pytest
 import strawberry
 from strawberry.exceptions import (
     InvalidSuperclassInterfaceError,
+    RequiredPrivateInputFieldError,
     ResolverFieldOnInputError,
 )
 from strawberry.printer import print_schema
@@ -217,6 +218,12 @@ def test_inherited_resolver_fields_hidden_with_private_are_allowed():
         "hello": "ada/None"
     }
 
+    # the hidden field can't be set by clients
+    result = schema.execute_sync('{ hello(input: {name: "ada", upperName: "X"}) }')
+
+    assert result.errors is not None
+    assert "upperName" in result.errors[0].message
+
 
 @pytest.mark.raises_strawberry_exception(
     InvalidSuperclassInterfaceError,
@@ -305,3 +312,59 @@ def test_nullable_input_field_without_default(query, variables):
 
     assert not result.errors
     assert result.data == {"test": None}
+
+
+@pytest.mark.raises_strawberry_exception(
+    RequiredPrivateInputFieldError,
+    match="Private field `role` on input type `SignupInput` requires a default value",
+)
+def test_required_inherited_private_input_field_fails_at_schema_construction():
+    @strawberry.input
+    class AccountInput:
+        name: str
+        role: str
+
+    @strawberry.input
+    class SignupInput(AccountInput):
+        role: strawberry.Private[str]
+
+    @strawberry.type
+    class Query:
+        @strawberry.field
+        def signup(self, input: SignupInput) -> str:
+            return input.name
+
+    strawberry.Schema(query=Query)
+
+
+@pytest.mark.parametrize("keyword", [False, True])
+def test_private_input_field_can_be_initialized_by_a_variadic_constructor(
+    keyword: bool,
+):
+    @strawberry.input
+    class Input:
+        name: str
+        metadata: strawberry.Private[object]
+
+        if keyword:
+
+            def __init__(self, name: str, **metadata: object) -> None:
+                self.name = name
+                self.metadata = metadata
+        else:
+
+            def __init__(self, name: str, *metadata: object) -> None:
+                self.name = name
+                self.metadata = metadata
+
+    @strawberry.type
+    class Query:
+        @strawberry.field
+        def name(self, input: Input) -> str:
+            return input.name
+
+    result = strawberry.Schema(query=Query).execute_sync(
+        '{ name(input: {name: "Ada"}) }'
+    )
+    assert not result.errors
+    assert result.data == {"name": "Ada"}

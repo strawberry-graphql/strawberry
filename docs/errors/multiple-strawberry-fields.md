@@ -27,9 +27,37 @@ class Query:
 schema = strawberry.Schema(query=Query)
 ```
 
-This happens because Strawberry only allows one `strawberry.field()` per field
-when using the `Annotated` syntax. Having multiple would create ambiguity about
-which field configuration to use.
+Strawberry accepts one field definition per attribute. The same error occurs if
+you put `strawberry.field()` in both the annotation and the assignment.
+
+A resolver decorator already defines a field. Here, `AdminOnly` supplies a
+second field definition in the return annotation. Strawberry raises
+`MultipleStrawberryFieldsError` when `@strawberry.type` processes `User`.
+
+```python
+from typing import Annotated
+
+import strawberry
+from strawberry.permission import BasePermission
+
+
+class IsAdmin(BasePermission):
+    def has_permission(self, source, info, **kwargs) -> bool:
+        return info.context["is_admin"]
+
+
+AdminOnly = Annotated[str, strawberry.field(permission_classes=[IsAdmin])]
+
+
+@strawberry.type  # raises MultipleStrawberryFieldsError
+class User:
+    @strawberry.field
+    def iban(self) -> AdminOnly:
+        return "GB33BUKB20201555555555"
+```
+
+This also applies to mutations, resolvers passed to
+`strawberry.field(resolver=...)`, and aliases passed to `graphql_type`.
 
 ## How to fix this error
 
@@ -55,4 +83,25 @@ class Query:
 
 
 schema = strawberry.Schema(query=Query)
+```
+
+For a resolver, put the permissions on its decorator and use the underlying
+return type. If you pass a resolver to `strawberry.field(resolver=...)`, put the
+permissions on that call.
+
+```python
+import strawberry
+from strawberry.permission import BasePermission
+
+
+class IsAdmin(BasePermission):
+    def has_permission(self, source, info, **kwargs) -> bool:
+        return info.context["is_admin"]
+
+
+@strawberry.type
+class User:
+    @strawberry.field(permission_classes=[IsAdmin])
+    def iban(self) -> str:
+        return "GB33BUKB20201555555555"
 ```

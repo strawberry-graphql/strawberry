@@ -249,7 +249,9 @@ class LibCSTSourceFinder:
             error_column_end=attribute_position.end.column,
         )
 
-    def find_function(self, function: Callable[..., Any]) -> ExceptionSource | None:
+    def find_function(
+        self, function: Callable[..., Any], *, return_annotation: bool = False
+    ) -> ExceptionSource | None:
         source = self.find_source(function.__module__)
 
         if source is None:
@@ -262,23 +264,27 @@ class LibCSTSourceFinder:
 
         position = self._position_metadata[function_def]
 
-        prefix = f"def{function_def.whitespace_after_def.value}"
-
-        if function_def.asynchronous:
-            prefix = f"async{function_def.asynchronous.whitespace_after.value}{prefix}"
-
-        function_prefix = len(prefix)
-        error_column = position.start.column + function_prefix
-        error_column_end = error_column + len(function.__name__)
+        start_line = position.start.line
+        target = self._position_metadata[function_def.name]
+        if return_annotation and function_def.returns is not None:
+            target = self._position_metadata[function_def.returns.annotation]
+            if function_def.decorators:
+                start_line = self._position_metadata[
+                    function_def.decorators[0]
+                ].start.line
 
         return ExceptionSource(
             path=source.path,
             code=source.code,
-            start_line=position.start.line,
-            error_line=position.start.line,
+            start_line=start_line,
+            error_line=target.start.line,
             end_line=position.end.line,
-            error_column=error_column,
-            error_column_end=error_column_end,
+            error_column=target.start.column,
+            error_column_end=(
+                target.end.column
+                if target.start.line == target.end.line
+                else len(source.code.splitlines()[target.start.line - 1])
+            ),
         )
 
     def find_argument(
@@ -700,9 +706,13 @@ class SourceFinder:
         return self.cst.find_class_attribute(cls, attribute_name) if self.cst else None
 
     def find_function_from_object(
-        self, function: Callable[..., Any]
+        self, function: Callable[..., Any], *, return_annotation: bool = False
     ) -> ExceptionSource | None:
-        return self.cst.find_function(function) if self.cst else None
+        return (
+            self.cst.find_function(function, return_annotation=return_annotation)
+            if self.cst
+            else None
+        )
 
     def find_argument_from_object(
         self, function: Callable[..., Any], argument_name: str
