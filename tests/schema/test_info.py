@@ -889,3 +889,52 @@ def test_selected_fields_directives_skipped_field_with_invalid_input_hook():
         "skip": {"if": True},
         "tag": {"options": {"count": "-1"}},
     }
+
+
+def test_selected_fields_directives_reentrant_from_input_does_not_recurse():
+    @strawberry.input
+    class Options:
+        label: str
+
+    from_input_calls = 0
+
+    def from_input(cls: type, value: Any, context: InputContext) -> Any:
+        nonlocal from_input_calls
+        from_input_calls += 1
+        if context.info is not None:
+            _ = context.info.selected_fields
+        return cls(**value)
+
+    get_object_definition(Options, strict=True).from_input = from_input
+
+    @strawberry.directive(locations=[DirectiveLocation.FIELD])
+    def first(value: DirectiveValue[str], options: Options) -> str:
+        return value
+
+    @strawberry.directive(locations=[DirectiveLocation.FIELD])
+    def second(value: DirectiveValue[str], options: Options) -> str:
+        return value
+
+    captured_directives = None
+    calls_during_selected_fields = 0
+
+    @strawberry.type
+    class Query:
+        @strawberry.field
+        def hello(self, info: strawberry.Info) -> str:
+            nonlocal captured_directives, calls_during_selected_fields
+            captured_directives = info.selected_fields[0].directives
+            calls_during_selected_fields = from_input_calls
+            return "ok"
+
+    schema = strawberry.Schema(query=Query, directives=[first, second])
+    result = schema.execute_sync(
+        'query { hello @first(options: { label: "a" }) @second(options: { label: "b" }) }'
+    )
+
+    assert not result.errors
+    assert calls_during_selected_fields == 2
+    assert captured_directives == {
+        "first": {"options": Options(label="a")},
+        "second": {"options": Options(label="b")},
+    }

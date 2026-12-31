@@ -12,6 +12,7 @@ Note Python dicts maintain ordering (for all supported versions).
 from __future__ import annotations
 
 import dataclasses
+from contextvars import ContextVar
 from typing import TYPE_CHECKING, Any, Union
 
 from graphql import get_argument_values
@@ -36,6 +37,10 @@ if TYPE_CHECKING:
 Arguments = dict[str, Any]
 Directives = dict[str, Arguments]
 Selection = Union["SelectedField", "FragmentSpread", "InlineFragment"]
+
+_ACTIVE_DIRECTIVE_CONVERSIONS: ContextVar[frozenset[int]] = ContextVar(
+    "_ACTIVE_DIRECTIVE_CONVERSIONS", default=frozenset()
+)
 
 
 def get_variable_values(info: GraphQLResolveInfo) -> dict[str, Any]:
@@ -95,6 +100,12 @@ def _convert_directive_arguments(
                             {}, variable_values or {}
                         )
 
+                info_id = id(info)
+                active = _ACTIVE_DIRECTIVE_CONVERSIONS.get()
+                if info_id in active:
+                    return convert_arguments(info, node.arguments)
+
+                token = _ACTIVE_DIRECTIVE_CONVERSIONS.set(active | {info_id})
                 try:
                     coerced_arguments = get_argument_values(
                         directive_definition, node, variable_values
@@ -142,6 +153,8 @@ def _convert_directive_arguments(
                     return convert_arguments(info, node.arguments)
                 else:
                     return converted
+                finally:
+                    _ACTIVE_DIRECTIVE_CONVERSIONS.reset(token)
 
     return convert_arguments(info, node.arguments)
 
