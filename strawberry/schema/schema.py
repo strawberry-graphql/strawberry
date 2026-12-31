@@ -22,20 +22,27 @@ from graphql import (
     FragmentDefinitionNode,
     GraphQLBoolean,
     GraphQLDirective,
+    GraphQLEnumType,
     GraphQLError,
     GraphQLField,
+    GraphQLInputObjectType,
+    GraphQLInterfaceType,
     GraphQLNamedType,
     GraphQLNonNull,
     GraphQLObjectType,
     GraphQLOutputType,
     GraphQLSchema,
+    GraphQLUnionType,
     OperationDefinitionNode,
     get_introspection_query,
-    lexicographic_sort_schema,
+    is_introspection_type,
+    is_specified_directive,
+    is_specified_scalar_type,
     parse,
     validate_schema,
 )
 from graphql.execution.middleware import MiddlewareManager
+from graphql.pyutils import natural_comparison_key
 from graphql.type.directives import specified_directives
 from graphql.validation import validate
 
@@ -181,6 +188,63 @@ def _is_specified_one_of_directive(
         and directive.is_repeatable == specified.is_repeatable
         and directive.description in (None, specified.description)
     )
+
+
+def _sort_schema(schema: GraphQLSchema) -> GraphQLSchema:
+    """Sort ``schema`` lexicographically, keeping Strawberry's type objects.
+
+    graphql-core's ``lexicographic_sort_schema`` returns a copy made of new,
+    plain graphql-core types, but Strawberry needs the types it created: enums
+    are ``CustomGraphQLEnumType`` instances that convert Python enum members,
+    and union type resolvers return member types from the schema converter's
+    type map. So the types created for this schema, which no other schema
+    uses, are sorted in place instead.
+
+    As in ``lexicographic_sort_schema``, introspection types, specified scalars
+    and specified directives are left untouched. Other directives are sorted
+    on copies, because some of them are graphql-core objects shared by every
+    schema (e.g. ``@defer`` and ``@stream``).
+    """
+
+    def sort_by_name(items: Iterable[Any]) -> tuple[Any, ...]:
+        return tuple(sorted(items, key=lambda item: natural_comparison_key(item.name)))
+
+    def sort_map(map_: dict[str, Any]) -> dict[str, Any]:
+        return {key: map_[key] for key in sorted(map_, key=natural_comparison_key)}
+
+    for type_ in schema.type_map.values():
+        if is_introspection_type(type_) or is_specified_scalar_type(type_):
+            continue
+
+        if isinstance(type_, (GraphQLObjectType, GraphQLInterfaceType)):
+            type_.interfaces = sort_by_name(type_.interfaces)
+            type_.fields = sort_map(type_.fields)
+            for field in type_.fields.values():
+                field.args = sort_map(field.args)
+        elif isinstance(type_, GraphQLInputObjectType):
+            type_.fields = sort_map(type_.fields)
+        elif isinstance(type_, GraphQLEnumType):
+            type_.values = sort_map(type_.values)
+        elif isinstance(type_, GraphQLUnionType):
+            type_.types = sort_by_name(type_.types)
+
+    directives: list[GraphQLDirective] = []
+    for directive in schema.directives:
+        if is_specified_directive(directive):
+            directives.append(directive)
+            continue
+
+        directive_kwargs = directive.to_kwargs()
+        directive_kwargs["args"] = sort_map(directive.args)
+        directive_kwargs["locations"] = sort_by_name(directive.locations)
+        directives.append(GraphQLDirective(**directive_kwargs))
+
+    # A new GraphQLSchema collects its type map and interface implementations
+    # in the sorted order.
+    schema_kwargs = schema.to_kwargs()
+    schema_kwargs["types"] = sort_by_name(schema.type_map.values())
+    schema_kwargs["directives"] = sort_by_name(directives)
+    return GraphQLSchema(**schema_kwargs)
 
 
 # TODO: merge with below
@@ -486,9 +550,9 @@ class Schema(BaseSchema):
         self._extend_introspection()
 
         if self.config.sort_schema:
-            self._schema = lexicographic_sort_schema(self._schema)
-            # lexicographic_sort_schema builds a new GraphQLSchema instance, so
-            # re-attach the reference used during execution (e.g. info.schema).
+            self._schema = _sort_schema(self._schema)
+            # _sort_schema builds a new GraphQLSchema instance, so re-attach
+            # the reference used during execution (e.g. info.schema).
             self._schema._strawberry_schema = self  # type: ignore
 
         # Validate schema early because we want developers to know about
