@@ -14,7 +14,7 @@ from __future__ import annotations
 import dataclasses
 from typing import TYPE_CHECKING, Any, Union
 
-from graphql import GraphQLError, get_argument_values
+from graphql import get_argument_values
 from graphql.language import FieldNode as GQLFieldNode
 from graphql.language import FragmentSpreadNode as GQLFragmentSpreadNode
 from graphql.language import InlineFragmentNode as GQLInlineFragmentNode
@@ -99,47 +99,49 @@ def _convert_directive_arguments(
                     coerced_arguments = get_argument_values(
                         directive_definition, node, variable_values
                     )
-                except GraphQLError:
-                    return convert_arguments(info, node.arguments)
 
-                strawberry_info = None
-                is_current_field_directive = any(
-                    directive is node
-                    for field_node in info.field_nodes
-                    for directive in field_node.directives or ()
-                )
-                if (
-                    coerced_arguments
-                    and is_current_field_directive
-                    and info.parent_type is not None
-                    and _has_input_object_arguments(strawberry_directive)
-                ):
-                    field = schema.get_field_for_type(
-                        field_name=info.field_name,
-                        type_name=info.parent_type.name,
+                    strawberry_info = None
+                    is_current_field_directive = any(
+                        directive is node
+                        for field_node in info.field_nodes
+                        for directive in field_node.directives or ()
                     )
-                    if field is not None:
-                        strawberry_info = schema.config.info_class(
-                            _raw_info=info, _field=field
-                        )
-
-                return {
-                    graphql_name: convert_argument(
-                        value=coerced_arguments[graphql_name],
-                        type_=argument.type,
-                        scalar_registry=schema.schema_converter.scalar_registry,
-                        config=schema.config,
-                        info=strawberry_info,
-                        path=(graphql_name,),
-                    )
-                    for argument in strawberry_directive.arguments
                     if (
-                        graphql_name := schema.config.name_converter.from_argument(
-                            argument
+                        coerced_arguments
+                        and is_current_field_directive
+                        and info.parent_type is not None
+                        and _has_input_object_arguments(strawberry_directive)
+                    ):
+                        field = schema.get_field_for_type(
+                            field_name=info.field_name,
+                            type_name=info.parent_type.name,
                         )
-                    )
-                    in coerced_arguments
-                }
+                        if field is not None:
+                            strawberry_info = schema.config.info_class(
+                                _raw_info=info, _field=field
+                            )
+
+                    converted = {
+                        graphql_name: convert_argument(
+                            value=coerced_arguments[graphql_name],
+                            type_=argument.type,
+                            scalar_registry=schema.schema_converter.scalar_registry,
+                            config=schema.config,
+                            info=strawberry_info,
+                            path=(graphql_name,),
+                        )
+                        for argument in strawberry_directive.arguments
+                        if (
+                            graphql_name := schema.config.name_converter.from_argument(
+                                argument
+                            )
+                        )
+                        in coerced_arguments
+                    }
+                except Exception:  # noqa: BLE001
+                    return convert_arguments(info, node.arguments)
+                else:
+                    return converted
 
     return convert_arguments(info, node.arguments)
 

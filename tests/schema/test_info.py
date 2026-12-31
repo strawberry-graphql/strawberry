@@ -846,3 +846,46 @@ def test_selected_fields_directives_skipped_field_with_null_variable():
         "skip": {"if": True},
         "tag": {"count": None},
     }
+
+
+def test_selected_fields_directives_skipped_field_with_invalid_input_hook():
+    @strawberry.input
+    class Options:
+        count: int
+
+        def __post_init__(self) -> None:
+            if self.count < 0:
+                raise ValueError("count must be non-negative")
+
+    @strawberry.directive(locations=[DirectiveLocation.FIELD])
+    def tag(value: DirectiveValue[str], options: Options) -> str:
+        return value
+
+    captured_fields = None
+
+    @strawberry.type
+    class Item:
+        name: str
+
+    @strawberry.type
+    class Query:
+        @strawberry.field
+        def item(self, info: strawberry.Info) -> Item:
+            nonlocal captured_fields
+            captured_fields = info.selected_fields
+            return Item(name="jam")
+
+    schema = strawberry.Schema(query=Query, directives=[tag])
+    result = schema.execute_sync(
+        "query { item { name @skip(if: true) @tag(options: { count: -1 }) } }"
+    )
+
+    assert not result.errors
+    assert captured_fields is not None
+    (item_field,) = captured_fields
+    (name_field,) = item_field.selections
+    assert isinstance(name_field, SelectedField)
+    assert name_field.directives == {
+        "skip": {"if": True},
+        "tag": {"options": {"count": "-1"}},
+    }
