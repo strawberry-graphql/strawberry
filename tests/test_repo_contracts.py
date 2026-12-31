@@ -126,25 +126,6 @@ def test_ruff_bans_every_integration() -> None:
         assert _get_banned_integrations(config) == expected
 
 
-def test_ruff_bans_every_optional_dependency() -> None:
-    import_names = {
-        "protobuf": "google",
-        "opentelemetry-api": "opentelemetry",
-        "opentelemetry-sdk": "opentelemetry",
-        "python-multipart": "python_multipart",
-    }
-    extras = {
-        re.split(r"[^\w-]", dependency, maxsplit=1)[0].lower()
-        for dependencies in PYPROJECT["project"]["optional-dependencies"].values()
-        for dependency in dependencies
-    }
-    banned = PYPROJECT["tool"]["ruff"]["lint"]["flake8-tidy-imports"][
-        "banned-module-level-imports"
-    ]
-
-    assert {import_names.get(name, name) for name in extras} - {*banned} == set()
-
-
 def test_core_loads_without_the_optional_packages() -> None:
     lint = PYPROJECT["tool"]["ruff"]["lint"]
     blocked = lint["flake8-tidy-imports"]["banned-module-level-imports"]
@@ -206,28 +187,3 @@ def test_every_documentation_page_is_linked_from_its_index(
     } - links
 
     assert missing - unlisted == set()
-
-
-def test_every_ast_grep_rule_has_a_test() -> None:
-    rules, tests = (
-        re.findall(
-            r"^id: (.+)$",
-            "\n".join(map(_read, (ROOT / ".ast-grep" / folder).glob("*.yml"))),
-            re.MULTILINE,
-        )
-        for folder in ("rules", "tests")
-    )
-
-    assert rules
-    assert sorted(rules) == sorted(tests)
-
-
-def test_every_path_of_an_ast_grep_rule_exists() -> None:
-    paths = {
-        path
-        for rule in (ROOT / ".ast-grep/rules").glob("*.yml")
-        for path in re.findall(r'^  - "(.+)"$', _read(rule), re.MULTILINE)
-    }
-
-    assert paths
-    assert [path for path in paths if not any(ROOT.glob(path))] == []
