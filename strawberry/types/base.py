@@ -497,7 +497,10 @@ class StrawberryObjectDefinition(StrawberryType):
 
         type_definition = root.__strawberry_definition__
 
-        if type_definition is self:
+        if type_definition is self or (
+            # the schema's own copy of a type that has extensions
+            type_definition.origin is self.origin and not self.type_var_map
+        ):
             # No generics involved. Exact type match
             return True
 

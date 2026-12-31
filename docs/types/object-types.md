@@ -215,6 +215,55 @@ names: list[Annotated[str, strawberry.field(description="A name")]]
 names: Annotated[list[str], strawberry.field(description="The names")]
 ```
 
+## Extending types
+
+A type can get fields from a class in another module, for example one that is
+only installed in some projects. Give that class the same name, `extend=True`,
+and pass it to the schema's `types`:
+
+<CodeGrid>
+
+```python
+import strawberry
+
+
+@strawberry.type
+class Book:
+    title: str
+
+
+@strawberry.type(name="Book", extend=True)
+class BookReviews:
+    @strawberry.field
+    def rating(self) -> int:
+        return 5
+
+
+@strawberry.type
+class Query:
+    book: Book
+
+
+schema = strawberry.Schema(query=Query, types=[BookReviews])
+```
+
+```graphql
+type Book {
+  title: String!
+  rating: Int!
+}
+
+type Query {
+  book: Book!
+}
+```
+
+</CodeGrid>
+
+The resolvers of the extension get the same object as those of the type, so
+`self` is a `Book` here. An extension can also implement interfaces and add
+directives. Adding a field the type already has raises a `TypeError`.
+
 ## API
 
 `@strawberry.type(name: str = None, description: str = None)`

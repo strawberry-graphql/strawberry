@@ -575,6 +575,7 @@ def input(
     description: str | None = None,
     directives: Sequence[object] | None = (),
     print_definition: bool = True,
+    extend: bool = False,
 ) -> T: ...
 
 
@@ -589,6 +590,7 @@ def input(
     description: str | None = None,
     directives: Sequence[object] | None = (),
     print_definition: bool = True,
+    extend: bool = False,
 ) -> Callable[[T], T]: ...
 
 
@@ -603,6 +605,7 @@ def input(
     description: str | None = None,
     directives: Sequence[object] | None = (),
     print_definition: bool = True,
+    extend: bool = False,
 ):
     """Annotates a class as a GraphQL Input type.
 
@@ -614,6 +617,7 @@ def input(
         description: The description of the GraphQL input type.
         directives: The directives of the GraphQL input type.
         one_of: Whether the input type is a `oneOf` type.
+        extend: Whether the class adds fields to the input type with the same name.
         print_definition: Whether the type is printed in the SDL. It stays part of the schema, available to introspection and execution, when it is False.
 
     Returns:
@@ -645,6 +649,7 @@ def input(
         name=name,
         description=description,
         directives=directives,
+        extend=extend,
         is_input=True,
         print_definition=print_definition,
     )

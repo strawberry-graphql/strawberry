@@ -64,7 +64,11 @@ from strawberry.schema.types.scalar import (
     DEFAULT_SCALAR_REGISTRY,
     _make_scalar_type,
 )
-from strawberry.types.arguments import StrawberryArgument, convert_arguments
+from strawberry.types.arguments import (
+    ExtendedInputValue,
+    StrawberryArgument,
+    convert_arguments,
+)
 from strawberry.types.base import (
     StrawberryList,
     StrawberryMaybe,
@@ -80,6 +84,7 @@ from strawberry.types.enum import StrawberryEnumDefinition, has_enum_definition
 from strawberry.types.field import UNRESOLVED
 from strawberry.types.lazy_type import LazyType
 from strawberry.types.maybe import Some
+from strawberry.types.object_type import _wrap_dataclass
 from strawberry.types.private import is_private
 from strawberry.types.scalar import ScalarWrapper, scalar
 from strawberry.types.union import StrawberryUnion
@@ -417,6 +422,10 @@ class GraphQLCoreConverter:
         exception_handlers: Iterable[ExceptionHandler[Any]] = (),
     ) -> None:
         self.type_map: dict[str, ConcreteType] = {}
+        self.type_extensions: dict[str, list[StrawberryObjectDefinition]] = {}
+        self._extended_types: dict[
+            str, tuple[StrawberryObjectDefinition, StrawberryObjectDefinition]
+        ] = {}
         self.config = config
         self.scalar_registry = self._get_scalar_registry(scalar_overrides, scalar_map)
         self.get_fields = get_fields
@@ -737,6 +746,10 @@ class GraphQLCoreConverter:
     def _to_input_object_value(
         self, value: Any, type_definition: StrawberryObjectDefinition
     ) -> dict[str, Any]:
+        base_definition = type_definition
+        type_definition = self._extend(
+            self.config.name_converter.from_type(base_definition), base_definition
+        )
         python_values: Mapping[str, Any] | None = None
 
         # e.g. only the fields that were set on the instance
@@ -785,6 +798,9 @@ class GraphQLCoreConverter:
                     continue
 
             input_value[graphql_name] = self._to_input_value(field_value, field_type)
+
+        if type_definition is not base_definition:
+            return ExtendedInputValue(input_value, type_definition)
 
         return input_value
 
@@ -839,6 +855,8 @@ class GraphQLCoreConverter:
         type_definition = object_type.__strawberry_definition__  # type: ignore
 
         type_name = self.config.name_converter.from_type(type_definition)
+        base_definition = type_definition
+        type_definition = self._extend(type_name, base_definition)
 
         # Don't reevaluate known types
         cached_type = self.type_map.get(type_name, None)
@@ -871,6 +889,14 @@ class GraphQLCoreConverter:
             if type_definition.is_input and type_definition.is_one_of
             else None
         )
+
+        if type_definition is not base_definition:
+            check_value = out_type
+
+            def out_type(value: dict[str, Any]) -> ExtendedInputValue:
+                if check_value:
+                    check_value(value)
+                return ExtendedInputValue(value, type_definition)
 
         graphql_object_type = GraphQLInputObjectType(
             name=type_name,
@@ -1022,9 +1048,89 @@ class GraphQLCoreConverter:
 
         return GraphQLList(of_type)
 
+    def add_type_extension(self, extension: StrawberryObjectDefinition) -> None:
+        name = self.config.name_converter.from_type(extension)
+        self.type_extensions.setdefault(name, []).append(extension)
+
+    def get_unused_type_extensions(self) -> list[StrawberryObjectDefinition]:
+        """Return the extensions of types this schema doesn't define."""
+        return [
+            extension
+            for name, extensions in self.type_extensions.items()
+            if name not in self._extended_types
+            for extension in extensions
+        ]
+
+    def _extend(
+        self, name: str, object_type: StrawberryObjectDefinition
+    ) -> StrawberryObjectDefinition:
+        """Return the type with the fields of its extensions, for this schema only."""
+        if object_type.extend or name not in self.type_extensions:
+            return object_type
+
+        if name in self._extended_types:
+            base, extended = self._extended_types[name]
+            return extended if base == object_type else object_type
+
+        get_name = self.config.name_converter.from_field
+        fields = {get_name(field): field for field in self.get_fields(object_type)}
+        interfaces = list(object_type.interfaces)
+        directives = list(object_type.directives or ())
+
+        for extension in self.type_extensions[name]:
+            if extension.is_input != object_type.is_input:
+                raise TypeError(
+                    f"{extension.origin.__name__} can't extend {name}: "
+                    "one is an input and the other isn't"
+                )
+
+            # an extension that implements an interface inherits fields the type
+            # can already have, like `id`
+            inherited = [
+                field
+                for interface in extension.interfaces
+                for field in self.get_fields(interface)
+            ]
+            for field in self.get_fields(extension):
+                field_name = get_name(field)
+                existing = fields.get(field_name)
+                if object_type.is_input and existing is None:
+                    # both would set the same attribute
+                    existing = next(
+                        (f for f in fields.values() if f.name == field.name), None
+                    )
+
+                if existing is None or is_private(existing.type):
+                    fields[field_name] = field
+                elif not is_private(field.type) and not any(
+                    field.origin is f.origin and field.name == f.name for f in inherited
+                ):
+                    raise TypeError(
+                        f"{extension.origin.__name__} can't add the field "
+                        f"'{field_name}' to {name}, which already has it"
+                    )
+
+            interfaces += [i for i in extension.interfaces if i not in interfaces]
+            directives += extension.directives or ()
+
+        extended = dataclasses.replace(
+            object_type,
+            fields=list(fields.values()),
+            interfaces=interfaces,
+            directives=directives,
+        )
+        if object_type.is_input:
+            origins = (e.origin for e in self.type_extensions[name])
+            extended.origin = _wrap_dataclass(
+                type(object_type.origin.__name__, (object_type.origin, *origins), {})
+            )
+        self._extended_types[name] = object_type, extended
+        return extended
+
     def from_object(self, object_type: StrawberryObjectDefinition) -> GraphQLObjectType:
         # TODO: Use StrawberryObjectType when it's implemented in another PR
         object_type_name = self.config.name_converter.from_type(object_type)
+        object_type = self._extend(object_type_name, object_type)
 
         # Don't reevaluate known types
         cached_type = self.type_map.get(object_type_name, None)
