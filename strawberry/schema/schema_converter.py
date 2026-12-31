@@ -213,7 +213,11 @@ def _is_same_default(first: object, second: object) -> bool:
 
     if isinstance(first, FunctionType):
         assert isinstance(second, FunctionType)
-        return first.__code__ == second.__code__
+        # Distinct captured functions can have identical code but different state.
+        return (
+            not (first.__closure__ or second.__closure__)
+            and first.__code__ == second.__code__
+        )
 
     if isinstance(first, Enum):
         return first.name == second.name  # type: ignore[attr-defined]
@@ -257,6 +261,9 @@ def _keeps_state_in_dict(cls: type) -> bool:
     leave `__eq__` to `object`, unlike built-in ones, like `functools.partial`,
     which keep their values elsewhere.
     """
+    if cls is object:
+        return False
+
     return cls.__eq__ is object.__eq__ and all(
         base is object
         or (base.__flags__ & _HEAP_TYPE and "__slots__" not in vars(base))
@@ -318,17 +325,18 @@ def _is_same_guard(first: object, second: object) -> bool:
             and all(_is_same_guard(a, b) for a, b in zip(first, second, strict=True))
         )
 
+    if type(first) is object:
+        return type(second) is object
+
     if isinstance(first, FunctionType):
         return _is_same_function(first, second)
 
     if not isinstance(first, (BasePermission, FieldExtension)):
         return _is_same_default(first, second)
 
-    if (
-        isinstance(first, BasePermission)
-        and isinstance(second, BasePermission)
-        and not _is_same_function(first.has_permission, second.has_permission)
-    ):
+    # A factory can create distinct guards with identical qualified names
+    # but different class attributes or closures. Only share the same class.
+    if type(first) is not type(second) and "<locals>" in type(first).__qualname__:
         return False
 
     if _get_type_signature(type(first)) != _get_type_signature(type(second)):

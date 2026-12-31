@@ -42,6 +42,7 @@ if TYPE_CHECKING:
     )
 
     from strawberry.schema.types.concrete_type import TypeMap
+    from strawberry.utils.await_maybe import AwaitableOrValue
 
 
 class StrawberryUnion(StrawberryType):
@@ -180,7 +181,7 @@ class StrawberryUnion(StrawberryType):
     def get_type_resolver(self, type_map: TypeMap) -> GraphQLTypeResolver:
         def _resolve_union_type(
             root: Any, info: GraphQLResolveInfo, type_: GraphQLAbstractType
-        ) -> str:
+        ) -> AwaitableOrValue[str | None]:
             assert isinstance(type_, GraphQLUnionType)
 
             # objects cast with `strawberry.cast` resolve to the type they're cast

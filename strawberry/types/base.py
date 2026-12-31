@@ -3,6 +3,7 @@ from __future__ import annotations
 import dataclasses
 from abc import ABC, abstractmethod
 from collections.abc import AsyncIterable, AsyncIterator, Iterable, Iterator, Mapping
+from inspect import isawaitable
 from typing import (
     TYPE_CHECKING,
     Annotated,
@@ -24,6 +25,7 @@ from uuid import UUID
 
 from strawberry.scalars import ID, JSON
 from strawberry.types.lazy_type import LazyType
+from strawberry.utils.await_maybe import AwaitableOrValue, await_maybe
 from strawberry.utils.inspect import (
     get_generic_arguments,
     get_specialized_type_var_map,
@@ -32,7 +34,7 @@ from strawberry.utils.typing import is_concrete_generic
 from strawberry.utils.typing import is_generic as is_type_generic
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Sequence
+    from collections.abc import Awaitable, Callable, Sequence
 
     from graphql import GraphQLAbstractType, GraphQLObjectType, GraphQLResolveInfo
 
@@ -385,7 +387,7 @@ def _match_type_argument(
             return None
         if not isinstance(value, (list, tuple)):
             # Don't consume iterators to choose a type.
-            return _UNKNOWN if isinstance(value, (Iterable, AsyncIterable)) else None
+            return _FALLBACK if isinstance(value, (Iterable, AsyncIterable)) else None
 
         # All items must fit, regardless of their order.
         weakest = None
@@ -441,7 +443,7 @@ def _match_type_argument(
 
 def resolve_specialization(
     root: Any, candidates: Sequence[ConcreteType], info: GraphQLResolveInfo
-) -> str | None:
+) -> AwaitableOrValue[str | None]:
     """Pick the best match, requiring a unique candidate for untyped rows."""
     from strawberry.exceptions import AmbiguousSpecializationError
 
@@ -476,9 +478,23 @@ def resolve_specialization(
             raise AmbiguousSpecializationError(info.field_name, type(root), names)
         return names[0]
 
-    for obj in custom:
-        if obj.is_type_of and obj.is_type_of(root, info):
-            return obj.name
+    predicates = (
+        (obj.name, obj.is_type_of(root, info)) for obj in custom if obj.is_type_of
+    )
+
+    async def finish(name: str, result: Awaitable[bool]) -> str | None:
+        if await result:
+            return name
+        for other_name, other in predicates:
+            if await await_maybe(other):
+                return other_name
+        return None
+
+    for name, result in predicates:
+        if isawaitable(result):
+            return finish(name, result)
+        if result:
+            return name
     return None
 
 

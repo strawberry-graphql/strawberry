@@ -8,6 +8,7 @@ import pytest
 
 import strawberry
 from strawberry.exceptions import DuplicatedTypeName
+from strawberry.extensions import FieldExtension
 from strawberry.permission import BasePermission, PermissionExtension
 from strawberry.scalars import JSON
 from strawberry.schema.config import StrawberryConfig
@@ -502,7 +503,33 @@ class PredicatePermission(BasePermission):
         return self.check()
 
 
+def role_extension(role: str) -> FieldExtension:
+    class CheckRole(FieldExtension):
+        def resolve(
+            self,
+            next_: Callable[..., Any],
+            source: Any,
+            info: strawberry.Info,
+            **kwargs: Any,
+        ) -> Any:
+            if info.context["role"] != role:
+                raise PermissionError
+            return next_(source, info, **kwargs)
+
+    return CheckRole()
+
+
+class WithSentinel(FieldExtension):
+    def __init__(self) -> None:
+        self.missing = object()
+
+
 GUARDED_ACCOUNTS = [
+    pytest.param(
+        lambda: make_account(extensions=[role_extension("viewer")]),
+        lambda: make_account(extensions=[role_extension("admin")]),
+        id="extension-closure",
+    ),
     pytest.param(
         lambda: make_account(permission_classes=[permission_for_role("viewer")]),
         lambda: make_account(permission_classes=[permission_for_role("admin")]),
@@ -574,8 +601,15 @@ def test_same_named_classes_guarded_differently_are_duplicated_types(
         lambda: make_account(extensions=[PermissionExtension([HasRole("admin")])]),
         lambda: make_account(directives=[Sensitive(reason="pii")]),
         lambda: make_account_with_resolver("redacted"),
+        lambda: make_account(extensions=[WithSentinel()]),
     ],
-    ids=["permission-classes", "permission-extension", "directives", "resolver"],
+    ids=[
+        "permission-classes",
+        "permission-extension",
+        "directives",
+        "resolver",
+        "sentinel",
+    ],
 )
 def test_same_named_classes_guarded_in_the_same_way_are_the_same_type(
     make: Callable[[], type],

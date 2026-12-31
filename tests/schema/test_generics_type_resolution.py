@@ -1465,3 +1465,50 @@ def test_nested_list_and_optional_are_distinct_specializations():
             "box": {"__typename": "ArticleListBox", "value": [{"body": "hello"}]}
         }
     }
+
+
+@pytest.mark.parametrize("field", ["union", "interface"])
+def test_untyped_iterator_cannot_choose_between_list_specializations(field: str):
+    values = (item for item in [Memo(body="secret")])
+    result = _resolve_box(
+        values,
+        list[Article],
+        list[Memo],
+        field,
+        selection="... on ArticleListBox { value { body } }",
+    )
+    assert result.data is None
+    assert result.errors
+    assert "more than one is possible" in result.errors[0].message
+    assert next(values).body == "secret"
+
+
+@pytest.mark.parametrize("field", ["union", "interface"])
+async def test_generic_row_awaits_custom_predicates(field: str):
+    @strawberry.type
+    class Rejected(Result):
+        @classmethod
+        async def is_type_of(cls, obj: Any, info: Any) -> bool:
+            return False
+
+    @strawberry.type
+    class Accepted(Result):
+        @classmethod
+        def is_type_of(cls, obj: Any, info: Any) -> bool:
+            return isinstance(obj, Box)
+
+    @strawberry.type
+    class Query:
+        @strawberry.field
+        def union(self) -> Rejected | Accepted:
+            return Box(value="Ada")  # type: ignore[return-value]
+
+        @strawberry.field
+        def interface(self) -> Result:
+            return Box(value="Ada")
+
+    result = await strawberry.Schema(query=Query).execute(
+        f"{{ {field} {{ __typename }} }}"
+    )
+    assert not result.errors
+    assert result.data == {field: {"__typename": "Accepted"}}
