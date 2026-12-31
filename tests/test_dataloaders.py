@@ -8,7 +8,12 @@ from typing import Any, Optional, cast
 import pytest
 from pytest_mock import MockerFixture
 
-from strawberry.dataloader import AbstractCache, DataLoader, DefaultCache
+from strawberry.dataloader import (
+    AbstractCache,
+    AbstractValueCache,
+    DataLoader,
+    DefaultCache,
+)
 from strawberry.exceptions import WrongNumberOfResultsReturned
 
 IDXType = Callable[[list[int]], Awaitable[list[int]]]
@@ -631,6 +636,139 @@ async def test_cache_override():
 
     data = await loader.load((1, 2, 3))  # type: ignore
     assert await custom_cache.get((1, 2, 3)) == data  # type: ignore
+
+
+@pytest.mark.asyncio
+async def test_value_cache_stores_resolved_values():
+    class ValueCache(AbstractValueCache[int, int]):
+        def __init__(self):
+            self.cache: dict[int, int] = {}
+
+        def get(self, key: int) -> int | None:
+            return self.cache.get(key)
+
+        def set(self, key: int, value: int) -> None:
+            self.cache[key] = value
+
+        def delete(self, key: int) -> None:
+            del self.cache[key]
+
+        def clear(self) -> None:
+            self.cache.clear()
+
+    calls: list[list[int]] = []
+
+    async def load(keys: list[int]) -> list[int]:
+        calls.append(keys)
+        return keys
+
+    cache = ValueCache()
+    loader = DataLoader(load_fn=load, cache_map=cache)
+
+    assert await loader.load(1) == 1
+    assert cache.cache == {1: 1}
+    assert await loader.load(1) == 1
+    assert calls == [[1]]
+
+    assert await loader.load_many([1, 2, 1]) == [1, 2, 1]
+    assert cache.cache == {1: 1, 2: 2}
+    assert calls == [[1], [2]]
+
+    loader.clear(1)
+    assert cache.cache == {2: 2}
+    loader.clear_many([2])
+    assert cache.cache == {}
+
+    loader.prime(3, 30)
+    assert cache.cache == {3: 30}
+    assert await loader.load(3) == 30
+    assert calls == [[1], [2]]
+
+    loader.clear_all()
+    assert cache.cache == {}
+    assert await loader.load(3) == 3
+    assert calls == [[1], [2], [3]]
+
+
+@pytest.mark.asyncio
+async def test_value_cache_does_not_store_failed_loads():
+    class ValueCache(AbstractValueCache[int, int]):
+        def __init__(self):
+            self.cache: dict[int, int] = {}
+
+        def get(self, key: int) -> int | None:
+            return self.cache.get(key)
+
+        def set(self, key: int, value: int) -> None:
+            self.cache[key] = value
+
+        def delete(self, key: int) -> None:
+            del self.cache[key]
+
+        def clear(self) -> None:
+            self.cache.clear()
+
+    calls: list[list[int]] = []
+
+    async def load(keys: list[int]) -> list[int | BaseException]:
+        calls.append(keys)
+        return [ValueError("boom")]
+
+    cache = ValueCache()
+    loader = DataLoader(load_fn=load, cache_map=cache)
+
+    with pytest.raises(ValueError, match="boom"):
+        await loader.load(1)
+
+    assert cache.cache == {}
+    with pytest.raises(ValueError, match="boom"):
+        await loader.load(1)
+
+    assert calls == [[1], [1]]
+
+
+@pytest.mark.asyncio
+async def test_value_cache_clear_pending_load_is_not_cached_afterwards():
+    class ValueCache(AbstractValueCache[int, int]):
+        def __init__(self):
+            self.cache: dict[int, int] = {}
+
+        def get(self, key: int) -> int | None:
+            return self.cache.get(key)
+
+        def set(self, key: int, value: int) -> None:
+            self.cache[key] = value
+
+        def delete(self, key: int) -> None:
+            del self.cache[key]
+
+        def clear(self) -> None:
+            self.cache.clear()
+
+    started = asyncio.Event()
+    finish = asyncio.Event()
+    calls: list[list[int]] = []
+
+    async def load(keys: list[int]) -> list[int]:
+        calls.append(keys)
+        started.set()
+        await finish.wait()
+        return keys
+
+    cache = ValueCache()
+    loader = DataLoader(load_fn=load, cache_map=cache)
+
+    first = loader.load(1)
+    second = loader.load(1)
+    await started.wait()
+
+    loader.clear(1)
+    finish.set()
+
+    assert await asyncio.gather(first, second) == [1, 1]
+    assert cache.cache == {}
+    assert await loader.load(1) == 1
+    assert calls == [[1], [1]]
 
 
 @pytest.mark.asyncio

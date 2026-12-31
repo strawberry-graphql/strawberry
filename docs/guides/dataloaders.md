@@ -248,8 +248,12 @@ distributed cache. DataLoader let you override the custom caching logic, which
 can get data from other persistent caches (e.g Redis)
 
 `DataLoader` provides an argument `cache_map`. It takes an instance of a class
-which implements an abstract interface `AbstractCache`. The interface methods
-are `get`, `set`, `delete` and `clear`
+which implements an abstract interface `AbstractCache` or `AbstractValueCache`.
+The interface methods are `get`, `set`, `delete` and `clear`.
+
+`AbstractCache` stores pending futures and is useful when the cache needs to
+deduplicate in-flight loads. `AbstractValueCache` stores resolved values and is
+the right choice for persistent caches such as Redis.
 
 The `cache_map` parameter overrides the `cache_key_fn` if both arguments are
 provided.
@@ -259,14 +263,14 @@ from typing import List, Union, Any, Optional
 
 import strawberry
 from strawberry.asgi import GraphQL
-from strawberry.dataloader import DataLoader, AbstractCache
+from strawberry.dataloader import DataLoader, AbstractValueCache
 
 from starlette.requests import Request
 from starlette.websockets import WebSocket
 from starlette.responses import Response
 
 
-class UserCache(AbstractCache):
+class UserCache(AbstractValueCache):
     def __init__(self):
         self.cache = {}
 
