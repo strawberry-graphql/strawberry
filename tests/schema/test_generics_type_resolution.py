@@ -638,6 +638,31 @@ def test_a_single_specialization_accepts_alike_objects(field: str):
     assert result.data == {field: {"__typename": "MemoHit"}}
 
 
+def test_single_union_specialization_precedes_schema_wide_matches():
+    @strawberry.type
+    class Change(Result, Generic[A, B]):
+        actor: A
+        subject: B
+
+    @strawberry.type
+    class Failure:
+        message: str
+
+    @strawberry.type
+    class Query:
+        other: Change[User, JSON]
+
+        @strawberry.field
+        def change(self) -> Change[User, Memo] | Failure:
+            return Change(actor=User(name="Ada"), subject=MemoRow(body="secret"))
+
+    schema = strawberry.Schema(query=Query)
+    result = schema.execute_sync("{ change { __typename } }")
+
+    assert not result.errors
+    assert result.data == {"change": {"__typename": "UserMemoChange"}}
+
+
 def test_fields_typed_with_a_specialization_accept_alike_objects():
     @strawberry.type
     class Query:

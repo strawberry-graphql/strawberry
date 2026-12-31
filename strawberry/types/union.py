@@ -211,7 +211,7 @@ class StrawberryUnion(StrawberryType):
             # generic object matches against more than one type.
             concrete_type = get_implemented_type(
                 root, (type_map[x.name] for x in type_.types)
-            ) or get_implemented_type(root, type_map.values())
+            )
 
             return_type: GraphQLType | None = (
                 concrete_type.implementation if concrete_type is not None else None
@@ -234,6 +234,9 @@ class StrawberryUnion(StrawberryType):
                         cast("GraphQLObjectType", x.implementation)
                         for x in specializations
                     ]
+                elif concrete_type := get_implemented_type(root, type_map.values()):
+                    return_type = concrete_type.implementation
+                    possible_types = ()
 
                 for inner_type in possible_types:
                     if inner_type.is_type_of is not None and inner_type.is_type_of(
