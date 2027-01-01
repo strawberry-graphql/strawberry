@@ -10,3 +10,6 @@ mixins. Plain overrides that would drop guards and conflicting declarations
 from unrelated bases raise the existing schema errors. Computed-field overrides
 retain inherited extensions when supported; overrides that change a resolver
 must explicitly specify their extensions.
+
+Guard resolution also avoids exponential ancestor traversal in deep override
+chains during schema construction.

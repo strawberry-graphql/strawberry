@@ -4,6 +4,7 @@ from typing import Annotated, Any, Literal
 
 import pydantic
 import pytest
+from pytest_mock import MockerFixture
 
 import strawberry
 from strawberry.exceptions import (
@@ -16,6 +17,7 @@ from strawberry.extensions.field_extension import (
     SyncExtensionResolver,
 )
 from strawberry.permission import BasePermission
+from strawberry.pydantic import fields as pydantic_fields
 
 
 class IsStaff(BasePermission):
@@ -537,3 +539,35 @@ def test_independently_declared_extensions_conflict_even_with_the_same_class(
     @strawberry.pydantic.type
     class Child(first, second, pydantic.BaseModel):
         pass
+
+
+@pytest.mark.parametrize("base_kind", UNDECORATED_BASE_KINDS)
+@pytest.mark.parametrize("guarded", [False, True])
+def test_deep_undecorated_override_chains_have_bounded_work(
+    base_kind: BaseKind, guarded: bool, mocker: MockerFixture
+) -> None:
+    base = _base_with_guards(
+        base_kind, permission_classes=[IsStaff] if guarded else None
+    )
+    declarations = [base]
+    for _ in range(12):
+        base = _declare_label(
+            "computed" if base_kind == "computed" else "resolver", (base,)
+        )
+        declarations.append(base)
+
+    lookup = mocker.spy(pydantic_fields, "get_resolver_field")
+    label_ids = {id(vars(declaration)["label"]) for declaration in declarations}
+
+    @strawberry.pydantic.type
+    class Child(base, pydantic.BaseModel):
+        pass
+
+    assert _query(Child, "label") == (
+        "Staff only" if guarded else {"value": {"label": "value"}}
+    )
+
+    # Allow the normal MRO attribute scans without relying on wall-clock timing.
+    # Each declaration must take bounded work, including unguarded declarations.
+    label_lookups = sum(id(call.args[0]) in label_ids for call in lookup.call_args_list)
+    assert label_lookups <= 8 * len(declarations)
