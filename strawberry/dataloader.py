@@ -158,7 +158,7 @@ class Batch(Generic[K, T]):
         self._live_tasks = len(tasks)
 
     def _abandon(self) -> None:
-        """Give up on the batch, as no caller is waiting for any of its keys.
+        """Give up on a batch that can no longer deliver results.
 
         The batch is closed to new loads and its futures are cancelled, so
         that new loads of its keys start a new batch instead of waiting for
@@ -451,6 +451,11 @@ async def dispatch_batch(loader: DataLoader, batch: Batch) -> None:
                 task.future.set_exception(value)
             else:
                 task.future.set_result(value)
+    except asyncio.CancelledError:
+        # Cancelling the last cached future would otherwise cancel this task again.
+        batch._dispatch_task = None
+        batch._abandon()
+        raise
     except Exception as e:  # noqa: BLE001
         for task in batch.tasks:
             if task.future.cancelled():

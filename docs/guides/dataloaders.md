@@ -126,6 +126,9 @@ the list for each incorrect key. A call with `keys == [1, 3]` returns
 directly. If the `load_users` function raises an exception, even `load`s with an
 otherwise valid key, like `await loader.load(1)`, will raise that exception.
 
+If `load_fn` is cancelled, all pending loads in that batch are cancelled too.
+You can retry any of those keys without clearing the cache first.
+
 ### Overriding Cache Key
 
 By default, the input is used as cache key. In the above examples, the cache key

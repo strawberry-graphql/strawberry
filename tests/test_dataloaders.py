@@ -541,6 +541,33 @@ async def test_cancelled_futures_cancel_running_dispatch(cache: bool):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("cache", [False, True])
+async def test_cancelled_load_fn_cancels_pending_loads_and_allows_retry(cache: bool):
+    started = asyncio.Event()
+    upstream: Future[list[int]] = asyncio.get_running_loop().create_future()
+
+    async def load(keys: list[int]) -> list[int]:
+        if not started.is_set():
+            started.set()
+            return await upstream
+        return keys
+
+    loader = DataLoader(load_fn=load, cache=cache)
+    callers = [asyncio.ensure_future(loader.load(key)) for key in (1, 1, 2)]
+    await asyncio.wait_for(started.wait(), timeout=1)
+    assert loader.batch is not None
+    dispatch_task = loader.batch._dispatch_task
+    assert dispatch_task is not None
+
+    upstream.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await asyncio.wait_for(dispatch_task, timeout=1)
+
+    assert all(caller.cancelled() for caller in callers)
+    assert await asyncio.wait_for(loader.load_many([1, 2]), timeout=1) == [1, 2]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("cache", [False, True])
 async def test_partial_cancellation_still_dispatches(cache: bool):
     """When only some futures in a batch are cancelled, the batch should
     still dispatch and deliver results for the non-cancelled futures.
