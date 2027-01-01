@@ -1,3 +1,5 @@
+from typing import Annotated
+
 import pytest
 
 import strawberry
@@ -151,5 +153,38 @@ def test_raises_error_on_connection_resolver_wrong_annotation():
     class Query:
         @relay.connection(relay.Connection[Fruit])  # type: ignore
         def custom_resolver(self): ...  # pragma: no cover
+
+    strawberry.Schema(query=Query)
+
+
+@pytest.mark.parametrize(
+    "bad_annotation",
+    [
+        int | str,
+        list[int] | int,
+        list[int] | int | None,
+        None,
+        Annotated[None, "meta"] | None,
+    ],
+)
+@pytest.mark.raises_strawberry_exception(
+    RelayWrongResolverAnnotationError,
+    match=(
+        'Wrong annotation used on "fruits" resolver. '
+        "It should be return an iterable or async iterable object."
+    ),
+)
+def test_raises_error_on_connection_resolver_wrong_union_annotation(bad_annotation):
+    @strawberry.type
+    class Fruit(relay.Node):
+        pk: relay.NodeID[str]
+
+    def custom_resolver(): ...  # pragma: no cover
+
+    custom_resolver.__annotations__["return"] = bad_annotation
+
+    @strawberry.type
+    class Query:
+        fruits: relay.Connection[Fruit] = relay.connection(resolver=custom_resolver)
 
     strawberry.Schema(query=Query)

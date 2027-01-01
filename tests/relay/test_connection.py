@@ -1,12 +1,12 @@
 from collections.abc import AsyncIterator, Iterable, Iterator
-from typing import Annotated, Any, Optional, Self
+from typing import Annotated, Any, Optional, Self, Union
 
 import pytest
 
 import strawberry
 from strawberry.permission import BasePermission
 from strawberry.relay import Connection, Node, PageInfo, to_base64
-from strawberry.relay.types import Edge, ListConnection
+from strawberry.relay.types import Edge, ListConnection, NodeIterableType
 from strawberry.schema.config import StrawberryConfig
 
 
@@ -183,6 +183,119 @@ def test_nullable_connection_with_pipe():
     """
 
     result = schema.execute_sync(query)
+    assert result.data == {"users": None}
+    assert not result.errors
+
+
+@pytest.mark.parametrize(
+    "return_annotation",
+    [
+        None | list[User],
+        Union[None, list[User]],
+        Annotated[None | list[User], "meta"],  # noqa: RUF036
+        None | Annotated[list[User], "meta"],
+        list[User] | Annotated[None, "meta"],
+    ],
+)
+def test_nullable_connection_with_none_first_resolver_annotation(
+    return_annotation: Any,
+):
+    def users_resolver() -> Any:
+        return None
+
+    users_resolver.__annotations__["return"] = return_annotation
+
+    @strawberry.type
+    class Query:
+        users: None | EmptyUserConnection = strawberry.relay.connection(  # noqa: RUF036
+            resolver=users_resolver
+        )
+
+    schema = strawberry.Schema(query=Query)
+    result = schema.execute_sync("""
+        query {
+            users {
+                edges {
+                    node {
+                        name
+                    }
+                }
+            }
+        }
+    """)
+    assert result.data == {"users": None}
+    assert not result.errors
+
+
+def test_connection_with_iterable_union_resolver_annotations():
+    @strawberry.type
+    class Item(Node):
+        id: strawberry.relay.NodeID[str]
+
+    @strawberry.type
+    class Query:
+        @strawberry.relay.connection(ListConnection[Item])
+        def items_union(self) -> list[Item] | Iterator[Item]:
+            return [Item(id="1"), Item(id="2")]
+
+        @strawberry.relay.connection(ListConnection[Item])
+        def items_node_iterable_type(self) -> NodeIterableType[Item]:
+            return iter([Item(id="3")])
+
+    schema = strawberry.Schema(query=Query)
+    result = schema.execute_sync("""
+        query {
+            itemsUnion {
+                edges {
+                    node {
+                        id
+                    }
+                }
+            }
+            itemsNodeIterableType {
+                edges {
+                    node {
+                        id
+                    }
+                }
+            }
+        }
+    """)
+    assert result.errors is None
+    assert result.data == {
+        "itemsUnion": {
+            "edges": [
+                {"node": {"id": to_base64("Item", "1")}},
+                {"node": {"id": to_base64("Item", "2")}},
+            ]
+        },
+        "itemsNodeIterableType": {
+            "edges": [
+                {"node": {"id": to_base64("Item", "3")}},
+            ]
+        },
+    }
+
+
+async def test_nullable_connection_with_async_none_first_resolver_annotation():
+    @strawberry.type
+    class Query:
+        @strawberry.relay.connection(None | EmptyUserConnection)
+        async def users(self) -> None | AsyncIterator[User]:  # noqa: RUF036
+            return None
+
+    schema = strawberry.Schema(query=Query)
+    result = await schema.execute("""
+        query {
+            users {
+                edges {
+                    node {
+                        name
+                    }
+                }
+            }
+        }
+    """)
     assert result.data == {"users": None}
     assert not result.errors
 
