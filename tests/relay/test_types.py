@@ -52,6 +52,78 @@ def test_global_id_resolve_type():
     assert type_ is Fruit
 
 
+def test_global_id_resolve_type_lazy_origin(monkeypatch):
+    from strawberry.types.base import StrawberryObjectDefinition
+    from strawberry.types.lazy_type import LazyType
+
+    lazy_fruit_def = StrawberryObjectDefinition(
+        name="LazyFruit",
+        is_input=False,
+        is_interface=False,
+        origin=LazyType("Fruit", Fruit.__module__),  # type: ignore[arg-type]
+        description=None,
+        interfaces=[],
+        extend=False,
+        directives=(),
+        is_type_of=None,
+        resolve_type=None,
+        fields=[],
+        concrete_of=None,
+        type_var_map={},
+    )
+    lazy_non_node_def = StrawberryObjectDefinition(
+        name="LazyNotNode",
+        is_input=False,
+        is_interface=False,
+        origin=LazyType("FakeInfo", FakeInfo.__module__),  # type: ignore[arg-type]
+        description=None,
+        interfaces=[],
+        extend=False,
+        directives=(),
+        is_type_of=None,
+        resolve_type=None,
+        fields=[],
+        concrete_of=None,
+        type_var_map={},
+    )
+    lazy_non_type_def = StrawberryObjectDefinition(
+        name="LazyInstance",
+        is_input=False,
+        is_interface=False,
+        origin=LazyType("fake_info", FakeInfo.__module__),  # type: ignore[arg-type]
+        description=None,
+        interfaces=[],
+        extend=False,
+        directives=(),
+        is_type_of=None,
+        resolve_type=None,
+        fields=[],
+        concrete_of=None,
+        type_var_map={},
+    )
+    orig_get = schema.get_type_by_name
+
+    def fake_get_type_by_name(name: str):
+        if name == "LazyFruit":
+            return lazy_fruit_def
+        if name == "LazyNotNode":
+            return lazy_non_node_def
+        if name == "LazyInstance":
+            return lazy_non_type_def
+        return orig_get(name)
+
+    monkeypatch.setattr(schema, "get_type_by_name", fake_get_type_by_name)
+
+    assert (
+        relay.GlobalID(type_name="LazyFruit", node_id="1").resolve_type(fake_info)
+        is Fruit
+    )
+    with pytest.raises(relay.GlobalIDValueError, match="GraphQL Node type"):
+        relay.GlobalID(type_name="LazyNotNode", node_id="1").resolve_type(fake_info)
+    with pytest.raises(relay.GlobalIDValueError, match="GraphQL Node type"):
+        relay.GlobalID(type_name="LazyInstance", node_id="1").resolve_type(fake_info)
+
+
 def test_global_id_resolve_node_sync():
     gid = relay.GlobalID(type_name="Fruit", node_id="1")
     fruit = gid.resolve_node_sync(fake_info)
@@ -92,13 +164,53 @@ def test_global_id_resolve_node_sync_ensure_type_with_union():
     assert fruit.id == 1
     assert fruit.name == "Banana"
 
+    fruit_pep604 = gid.resolve_node_sync(fake_info, ensure_type=Fruit | Foo)
+    assert isinstance(fruit_pep604, Fruit)
+
 
 def test_global_id_resolve_node_sync_ensure_type_wrong_type():
     class Foo: ...
 
+    class Bar: ...
+
     gid = relay.GlobalID(type_name="Fruit", node_id="1")
     with pytest.raises(TypeError):
         gid.resolve_node_sync(fake_info, ensure_type=Foo)
+
+    with pytest.raises(TypeError):
+        gid.resolve_node_sync(fake_info, ensure_type=Union[Foo, Bar])
+
+    with pytest.raises(TypeError):
+        gid.resolve_node_sync(fake_info, ensure_type=Foo | Bar)
+
+
+def test_global_id_resolve_node_sync_ensure_type_none():
+    @strawberry.type
+    class NullableNode(relay.Node):
+        id: relay.NodeID[str]
+
+        @classmethod
+        def resolve_nodes(cls, *, info, node_ids, required=False) -> list[Any]:
+            return [None for _ in node_ids]
+
+    @strawberry.type
+    class Query:
+        node: NullableNode | None = None
+
+    local_schema = strawberry.Schema(query=Query)
+    local_info = cast("Info", MagicMock(schema=local_schema))
+    gid = relay.GlobalID(type_name="NullableNode", node_id="missing")
+
+    with pytest.raises(TypeError, match="received None"):
+        gid.resolve_node_sync(local_info, ensure_type=NullableNode)
+
+    assert gid.resolve_node_sync(local_info, ensure_type=Optional[NullableNode]) is None
+    assert gid.resolve_node_sync(local_info, ensure_type=NullableNode | None) is None
+
+    # Resolvers that honor required=True still raise before ensure_type runs.
+    missing_fruit = relay.GlobalID(type_name="Fruit", node_id="999")
+    with pytest.raises(KeyError):
+        missing_fruit.resolve_node_sync(fake_info, ensure_type=Optional[Fruit])
 
 
 async def test_global_id_resolve_node():
@@ -142,13 +254,58 @@ async def test_global_id_resolve_node_ensure_type_with_union():
     assert fruit.id == 1
     assert fruit.name == "Banana"
 
+    fruit_pep604 = await gid.resolve_node(fake_info, ensure_type=FruitAsync | Foo)
+    assert isinstance(fruit_pep604, FruitAsync)
+
 
 async def test_global_id_resolve_node_ensure_type_wrong_type():
     class Foo: ...
 
+    class Bar: ...
+
     gid = relay.GlobalID(type_name="FruitAsync", node_id="1")
     with pytest.raises(TypeError):
         await gid.resolve_node(fake_info, ensure_type=Foo)
+
+    with pytest.raises(TypeError):
+        await gid.resolve_node(fake_info, ensure_type=Union[Foo, Bar])
+
+    with pytest.raises(TypeError):
+        await gid.resolve_node(fake_info, ensure_type=Foo | Bar)
+
+
+async def test_global_id_resolve_node_ensure_type_none():
+    @strawberry.type
+    class NullableAsyncNode(relay.Node):
+        id: relay.NodeID[str]
+
+        @classmethod
+        async def resolve_nodes(cls, *, info, node_ids, required=False) -> list[Any]:
+            return [None for _ in node_ids]
+
+    @strawberry.type
+    class Query:
+        node: NullableAsyncNode | None = None
+
+    local_schema = strawberry.Schema(query=Query)
+    local_info = cast("Info", MagicMock(schema=local_schema))
+    gid = relay.GlobalID(type_name="NullableAsyncNode", node_id="missing")
+
+    with pytest.raises(TypeError, match="received None"):
+        await gid.resolve_node(local_info, ensure_type=NullableAsyncNode)
+
+    assert (
+        await gid.resolve_node(local_info, ensure_type=Optional[NullableAsyncNode])
+        is None
+    )
+    assert (
+        await gid.resolve_node(local_info, ensure_type=NullableAsyncNode | None) is None
+    )
+
+    # Resolvers that honor required=True still raise before ensure_type runs.
+    missing_fruit = relay.GlobalID(type_name="FruitAsync", node_id="999")
+    with pytest.raises(KeyError):
+        await missing_fruit.resolve_node(fake_info, ensure_type=Optional[FruitAsync])
 
 
 async def test_resolve_async_list_connection():

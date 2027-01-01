@@ -210,16 +210,7 @@ class GlobalID:
             node = await node
 
         if ensure_type is not None:
-            origin = get_origin(ensure_type)
-            if origin and origin is Union:
-                ensure_type = tuple(get_args(ensure_type))
-
-            if not isinstance(node, ensure_type):
-                msg = (
-                    f"Cannot resolve. GlobalID requires {ensure_type}, received {node!r}. "
-                    "Verify that the supplied ID is intended for this Query/Mutation/Subscription."
-                )
-                raise TypeError(msg)
+            _ensure_node_type(node, ensure_type)
 
         return node
 
@@ -242,11 +233,11 @@ class GlobalID:
             )
 
         origin = (
-            type_def.origin.resolve_type
+            type_def.origin.resolve_type()
             if isinstance(type_def.origin, LazyType)
             else type_def.origin
         )
-        if not issubclass(origin, Node):
+        if not isinstance(origin, type) or not issubclass(origin, Node):
             raise GlobalIDValueError(
                 f"Cannot resolve. GlobalID requires a GraphQL Node type, "
                 f"received `{self.type_name}`."
@@ -313,19 +304,23 @@ class GlobalID:
             required=required or ensure_type is not None,
         )
 
-        if node is not None and ensure_type is not None:
-            origin = get_origin(ensure_type)
-            if origin and origin is Union:
-                ensure_type = tuple(get_args(ensure_type))
-
-            if not isinstance(node, ensure_type):
-                msg = (
-                    f"Cannot resolve. GlobalID requires {ensure_type}, received {node!r}. "
-                    "Verify that the supplied ID is intended for this Query/Mutation/Subscription."
-                )
-                raise TypeError(msg)
+        if ensure_type is not None:
+            _ensure_node_type(node, ensure_type)
 
         return node
+
+
+def _ensure_node_type(node: Any, ensure_type: Any) -> None:
+    origin = get_origin(ensure_type)
+    if origin is Union:
+        ensure_type = tuple(get_args(ensure_type))
+
+    if not isinstance(node, ensure_type):
+        msg = (
+            f"Cannot resolve. GlobalID requires {ensure_type}, received {node!r}. "
+            "Verify that the supplied ID is intended for this Query/Mutation/Subscription."
+        )
+        raise TypeError(msg)
 
 
 class NodeIDPrivate(StrawberryPrivate):
