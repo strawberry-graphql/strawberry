@@ -1281,6 +1281,27 @@ silently ignored; Pydantic does not use that metadata to construct the model.
 Customizations declared on a base model or on an interface are inherited by its
 subclasses and implementations.
 
+Overrides using `strawberry.field()` or `@strawberry.pydantic.field` keep the
+inherited `permission_classes`, unless they explicitly pass their own (including
+`permission_classes=[]` to remove them). This also applies to resolver fields
+from undecorated base models and plain mixins, and to Pydantic computed fields.
+A plain annotation, or a computed field without `strawberry.field()` in its
+return annotation, can't replace a field with permissions or extensions: it
+raises [`GuardedFieldOverrideError`](../errors/guarded-field-override.md).
+
+Field extensions are also inherited, but they can depend on the resolver. When
+an override replaces a field with a resolver, or replaces a resolver with a
+computed field, it must explicitly pass `extensions`, or `extensions=[]` to
+remove them, if the inherited field has extensions. Otherwise it raises
+`GuardedFieldOverrideError`. Computed-field overrides can keep the extensions of
+an inherited computed field because both use attribute resolution.
+
+When unrelated bases declare the same field with different permission classes or
+extensions, Strawberry raises
+[`ConflictingInheritedFieldsError`](../errors/conflicting-inherited-fields.md)
+regardless of their order. Override the field and explicitly pass the
+conflicting options to resolve the ambiguity.
+
 #### Input Types with Directives
 
 Field directives work with input types too:
