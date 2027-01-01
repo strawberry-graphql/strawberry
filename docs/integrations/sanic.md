@@ -82,6 +82,21 @@ called `"example"`.
 Then we can use the context in a resolver. In this case the resolver will return
 `1`.
 
+You can also use the `response` (`TemporalResponse`) parameter to set one or
+more `Set-Cookie` headers with `response.set_cookie(...)`:
+
+```python
+from sanic.request import Request
+from strawberry.http.temporal_response import TemporalResponse
+from strawberry.sanic.views import GraphQLView
+
+
+class CookieGraphQLView(GraphQLView):
+    async def get_context(self, request: Request, response: TemporalResponse):
+        response.set_cookie("session", "abc", httponly=True, secure=True)
+        return {"request": request, "response": response}
+```
+
 ### get_root_value
 
 By overriding `GraphQLView.get_root_value` you can provide a custom root value

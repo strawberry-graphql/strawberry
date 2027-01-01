@@ -559,6 +559,24 @@ following keys by default:
   - `status_code`: The status code of the response, if there are no execution
     errors (defaults to `200`)
   - `headers`: Any additional headers that should be send with the response
+  - `cookies`: List of formatted `Set-Cookie` header values to send with the
+    response
+  - `set_cookie(key, value="", ...)`: Append a `Set-Cookie` header without
+    overwriting entries in `headers` (for example,
+    `response.set_cookie("session", "abc", httponly=True, secure=True)`)
+
+For example, to set a cookie from `get_context`:
+
+```python
+from strawberry.channels import ChannelsRequest, GraphQLHTTPConsumer
+from strawberry.http.temporal_response import TemporalResponse
+
+
+class CookieGraphQLHTTPConsumer(GraphQLHTTPConsumer):
+    async def get_context(self, request: ChannelsRequest, response: TemporalResponse):
+        response.set_cookie("session", "abc", httponly=True, secure=True)
+        return {"request": request, "response": response}
+```
 
 #### render_graphql_ide
 
