@@ -52,7 +52,6 @@ from strawberry.exceptions import (
     MissingTypesForGenericError,
     RequiredPrivateInputFieldError,
     ScalarAlreadyRegisteredError,
-    StrawberryInputCoercionError,
     UnresolvedFieldTypeError,
 )
 from strawberry.extensions.field_extension import (
@@ -1176,27 +1175,6 @@ class GraphQLCoreConverter:
         if type_definition.is_input and type_definition.is_one_of:
             self.validate_one_of_fields(type_definition, type_name)
 
-        def check_one_of(value: dict[str, Any]) -> dict[str, Any]:
-            if len(value) != 1:
-                raise StrawberryInputCoercionError(
-                    f"OneOf Input Object '{type_name}' must specify exactly one key."
-                )
-
-            first_key, first_value = next(iter(value.items()))
-
-            if first_value is None or first_value is UNSET:
-                raise StrawberryInputCoercionError(
-                    f"Value for member field '{first_key}' must be non-null"
-                )
-
-            return value
-
-        out_type = (
-            check_one_of
-            if type_definition.is_input and type_definition.is_one_of
-            else None
-        )
-
         graphql_object_type = GraphQLInputObjectType(
             name=type_name,
             fields=lambda: self.get_graphql_input_fields(type_definition),
@@ -1204,7 +1182,7 @@ class GraphQLCoreConverter:
             extensions={
                 GraphQLCoreConverter.DEFINITION_BACKREF: type_definition,
             },
-            out_type=out_type,
+            is_one_of=type_definition.is_input and type_definition.is_one_of,
         )
 
         self.type_map[type_name] = ConcreteType(

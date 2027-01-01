@@ -1,12 +1,17 @@
 from typing import Any, Optional
 
 import pytest
-from graphql import build_schema, validate_schema
+from graphql import (
+    GraphQLError,
+    GraphQLInputObjectType,
+    build_schema,
+    print_schema,
+    validate_schema,
+)
 
 import strawberry
 from strawberry.exceptions import (
     InvalidOneOfInputFieldError,
-    StrawberryInputCoercionError,
     UnresolvedFieldTypeError,
 )
 from strawberry.schema_directives import OneOf
@@ -82,12 +87,12 @@ def test_must_specify_at_least_one_key_default(
 
     assert result.errors
     assert len(result.errors) == 1
-    assert isinstance(result.errors[0], StrawberryInputCoercionError)
+    assert isinstance(result.errors[0], GraphQLError)
     assert result.errors[0].extensions == {}
     assert (
-        result.errors[0].message
-        == f"OneOf Input Object '{expected_input_name}' must specify exactly one key."
+        f"OneOf Input Object type '{expected_input_name}'" in result.errors[0].message
     )
+    assert "exactly one field must be specified" in result.errors[0].message
 
 
 @pytest.mark.parametrize(
@@ -146,12 +151,10 @@ def test_must_specify_at_least_one_key_literal(
     assert result.errors
     assert len(result.errors) == 1
     error = result.errors[0]
-    assert isinstance(error, StrawberryInputCoercionError)
+    assert isinstance(error, GraphQLError)
     assert error.extensions == {}
-    assert (
-        error.message
-        == f"OneOf Input Object '{input_name}' must specify exactly one key."
-    )
+    assert "OneOf Input Object" in error.message
+    assert input_name in error.message
 
 
 @pytest.mark.parametrize(
@@ -167,9 +170,10 @@ def test_value_must_be_non_null_input(query: str):
     assert result.errors
     assert len(result.errors) == 1
     error = result.errors[0]
-    assert isinstance(error, StrawberryInputCoercionError)
+    assert isinstance(error, GraphQLError)
     assert error.extensions == {}
-    assert error.message == "Value for member field 'a' must be non-null"
+    assert "OneOf Input Object" in error.message
+    assert "value for that field must be non-null" in error.message
 
 
 @pytest.mark.parametrize(
@@ -184,11 +188,12 @@ def test_value_must_be_non_null_literal(query: str, expected_input_name: str):
 
     assert result.errors
     assert len(result.errors) == 1
-    assert isinstance(result.errors[0], StrawberryInputCoercionError)
+    assert isinstance(result.errors[0], GraphQLError)
     assert result.errors[0].extensions == {}
     assert (
-        result.errors[0].message == f"Field '{expected_input_name}.a' must be non-null."
+        f"OneOf Input Object type '{expected_input_name}'" in result.errors[0].message
     )
+    assert "value for that field must be non-null" in result.errors[0].message
 
 
 @pytest.mark.parametrize(
@@ -206,11 +211,13 @@ def test_value_must_be_non_null_variable(query: str, expected_input_name: str):
 
     assert result.errors
     assert len(result.errors) == 1
-    assert isinstance(result.errors[0], StrawberryInputCoercionError)
+    assert isinstance(result.errors[0], GraphQLError)
     assert result.errors[0].extensions == {}
+    # graphql-core 3.3 catches a nullable variable supplied to a OneOf field at
+    # input coercion time rather than at document validation time.
+    assert "$b" in result.errors[0].message
     assert (
-        result.errors[0].message
-        == f"Variable 'b' must be non-nullable to be used for OneOf Input Object '{expected_input_name}'."
+        f"OneOf Input Object type '{expected_input_name}'" in result.errors[0].message
     )
 
 
@@ -345,6 +352,44 @@ def test_introspection_builtin():
     assert not result.errors
 
     assert result.data == {"__type": {"name": "String", "isOneOf": False}}
+
+
+def test_graphql_core_type_is_one_of_is_true():
+    # The graphql-core input object must carry is_one_of=True so that tools
+    # that read the underlying schema directly (schema export, custom code
+    # generators) see the marker. See #3508.
+    graphql_type = schema._schema.type_map["MaybeOneOfInput"]
+    assert isinstance(graphql_type, GraphQLInputObjectType)
+    assert graphql_type.is_one_of is True
+
+    graphql_type = schema._schema.type_map["NullableOneOfInput"]
+    assert isinstance(graphql_type, GraphQLInputObjectType)
+    assert graphql_type.is_one_of is True
+
+
+def test_graphql_core_type_is_one_of_is_false_for_regular_input():
+    @strawberry.input
+    class RegularInput:
+        a: str | None = strawberry.UNSET
+
+    @strawberry.type
+    class Q:
+        @strawberry.field
+        def find(self, by: RegularInput) -> str:
+            return "ok"
+
+    regular_schema = strawberry.Schema(query=Q)
+    graphql_type = regular_schema._schema.type_map["RegularInput"]
+    assert isinstance(graphql_type, GraphQLInputObjectType)
+    assert graphql_type.is_one_of is False
+
+
+def test_graphql_core_print_schema_renders_one_of_directive():
+    # print_schema in graphql-core reads is_one_of from the input type, so it
+    # must appear in the printed output alongside strawberry's own printer.
+    rendered = print_schema(schema._schema)
+    assert "input MaybeOneOfInput @oneOf" in rendered
+    assert "input NullableOneOfInput @oneOf" in rendered
 
 
 def _schema_with(input_type: type) -> strawberry.Schema:
