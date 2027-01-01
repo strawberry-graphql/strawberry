@@ -192,6 +192,19 @@ Every integration that supports WebSockets accepts the same option. Your CORS
 configuration doesn't apply to WebSockets, so origins allowed there need to be
 listed here too.
 
+An origin consists of a scheme, a hostname and an optional port, for example
+`https://app.example.com:8443`. The built-in origin comparisons reject
+credentials, paths, query strings, fragments and embedded ASCII whitespace or
+control characters, including empty `?` or `#` markers. Surrounding ASCII spaces
+are ignored. Invalid entries in `allowed_origins` raise `ValueError` when the
+view is created. For convenience, a trailing `/` is accepted in configuration,
+so `https://app.example.com/` is equivalent to `https://app.example.com`.
+
+Hostnames are compared without regard to case. Default ports are normalized:
+`https://app.example.com:443` matches `https://app.example.com`, while port `0`
+is compared literally and never treated as a default port. IPv6 addresses must
+be enclosed in brackets, for example `http://[::1]:8000`.
+
 For rules a list can't express, override `is_websocket_origin_allowed`. It's
 only called for cross-origin handshakes:
 

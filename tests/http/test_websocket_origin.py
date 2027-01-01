@@ -135,6 +135,7 @@ def test_normalize_allowed_origins_rejects_a_bare_string():
         ("https://example.com", "example.com#x", False),
         ("https://example.com", "http://example.com", False),
         (" https://example.com ", "example.com", True),
+        ("https://example.com", " example.com ", True),
         # Empty query/fragment markers and control characters must be rejected
         ("https://example.com?", "example.com", False),
         ("https://example.com#", "example.com", False),

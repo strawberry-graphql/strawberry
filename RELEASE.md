@@ -2,6 +2,11 @@
 release type: patch
 ---
 
-This release fixes WebSocket origin validation edge cases in `normalize_origin`, `normalize_allowed_origins`, and `is_same_origin`.
+This release fixes WebSocket origin comparisons accepting malformed origins and
+`Host` headers, and treating explicit port `0` as a default port.
 
-Previously, `normalize_origin` and `is_same_origin` accepted origins or `Host` headers containing extra URL components (userinfo, path, query, or fragment) or embedded control characters, `normalize_allowed_origins` accepted password-only or empty userinfo (such as `https://:pass@example.com`) and empty query/fragment markers, and `is_same_origin` matched scheme-less origins (`//example.com`) and treated port `0` as the scheme's default port. Malformed origins and `Host` values are now rejected consistently and explicit port `0` is compared literally.
+The built-in same-host and allowlist origin comparisons now reject missing
+schemes, credentials, paths, query strings, fragments and embedded ASCII control
+characters, including empty query or fragment markers. Invalid `allowed_origins`
+entries raise `ValueError` when the view is created. A trailing `/` is still
+accepted in configuration, and surrounding ASCII spaces are still ignored.
