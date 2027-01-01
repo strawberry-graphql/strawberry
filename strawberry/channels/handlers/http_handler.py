@@ -47,6 +47,7 @@ class ChannelsResponse:
     status: int = 200
     content_type: str = "application/json"
     headers: dict[bytes, bytes] = dataclasses.field(default_factory=dict)
+    cookies: list[str] = dataclasses.field(default_factory=list)
 
 
 @dataclasses.dataclass
@@ -55,6 +56,17 @@ class MultipartChannelsResponse:
     status: int = 200
     content_type: str = "multipart/mixed;boundary=graphql;subscriptionSpec=1.0"
     headers: dict[bytes, bytes] = dataclasses.field(default_factory=dict)
+    cookies: list[str] = dataclasses.field(default_factory=list)
+
+
+def _build_response_headers(
+    response: ChannelsResponse | MultipartChannelsResponse,
+) -> list[tuple[bytes, bytes]]:
+    headers = list(response.headers.items())
+    headers.extend(
+        (b"set-cookie", cookie.encode("latin-1")) for cookie in response.cookies
+    )
+    return headers
 
 
 @dataclasses.dataclass
@@ -245,6 +257,7 @@ class BaseGraphQLHTTPConsumer(
             content=content.encode() if isinstance(content, str) else content,
             status=sub_response.status_code,
             headers={k.encode(): v.encode() for k, v in sub_response.headers.items()},
+            cookies=list(sub_response.cookies),
         )
 
     async def handle(self, body: bytes) -> None:
@@ -261,7 +274,7 @@ class BaseGraphQLHTTPConsumer(
                 await self.send_response(
                     response.status,
                     response.content,
-                    headers=response.headers,
+                    headers=_build_response_headers(response),
                 )
             else:
                 assert_never(response)
@@ -275,7 +288,7 @@ class BaseGraphQLHTTPConsumer(
     async def _send_stream(self, response: MultipartChannelsResponse) -> None:
         async def send_chunks() -> None:
             response.headers[b"Transfer-Encoding"] = b"chunked"
-            await self.send_headers(headers=response.headers)
+            await self.send_headers(headers=_build_response_headers(response))
             async with aclosing(response.stream()) as chunks:
                 async for chunk in chunks:
                     await self.send_body(chunk.encode("utf-8"), more_body=True)
@@ -369,7 +382,10 @@ class GraphQLHTTPConsumer(
         response_headers.update({k.encode(): v.encode() for k, v in headers.items()})
 
         return MultipartChannelsResponse(
-            stream=stream, status=status, headers=response_headers
+            stream=stream,
+            status=status,
+            headers=response_headers,
+            cookies=list(sub_response.cookies),
         )
 
     async def render_graphql_ide(self, request: ChannelsRequest) -> ChannelsResponse:

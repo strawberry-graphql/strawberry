@@ -6,6 +6,7 @@ from typing import (
 )
 
 from cross_web import HTTPException, SanicHTTPRequestAdapter
+from sanic.compat import Header
 from sanic.request import Request
 from sanic.response import HTTPResponse, html
 from sanic.views import HTTPMethodView
@@ -99,12 +100,15 @@ class GraphQLView(
 
         data = self.encode_json(response_data)
 
-        return HTTPResponse(
+        response = HTTPResponse(
             data,
             status=status_code,
             content_type="application/json",
             headers=sub_response.headers,
         )
+        for cookie in sub_response.cookies:
+            response.headers.add("Set-Cookie", cookie)
+        return response
 
     async def post(self, request: Request) -> HTTPResponse:
         self.request = request
@@ -133,12 +137,12 @@ class GraphQLView(
         sub_response: TemporalResponse,
         headers: Mapping[str, str],
     ) -> HTTPResponse:
+        response_headers = Header({**sub_response.headers, **headers})
+        for cookie in sub_response.cookies:
+            response_headers.add("Set-Cookie", cookie)
         response = await self.request.respond(
             status=sub_response.status_code,
-            headers={
-                **sub_response.headers,
-                **headers,
-            },
+            headers=response_headers,
         )
 
         async for chunk in stream():
