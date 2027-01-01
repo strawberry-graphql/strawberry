@@ -45,6 +45,12 @@ def _make_scalar_definition(scalar_type: GraphQLScalarType) -> ScalarDefinition:
     )
 
 
+def _parse_base64(value: str) -> bytes:
+    # Whitespace is allowed because encoders often wrap long lines. `b64decode`
+    # drops any other invalid character by default, which corrupts the data.
+    return base64_lib.b64decode("".join(value.split()), validate=True)
+
+
 DEFAULT_SCALAR_REGISTRY: dict[object, ScalarDefinition] = {
     type(None): base_scalars.VoidDefinition,
     None: base_scalars.VoidDefinition,
@@ -95,7 +101,7 @@ DEFAULT_SCALAR_REGISTRY: dict[object, ScalarDefinition] = {
         ),
         specified_by_url="https://datatracker.ietf.org/doc/html/rfc4648.html#section-4",
         serialize=lambda v: base64_lib.b64encode(v).decode("utf-8"),
-        parse_value=lambda v: base64_lib.b64decode(v.encode("utf-8")),
+        parse_value=_parse_base64,
     ),
 }
 

@@ -332,6 +332,55 @@ def test_base16():
     }
 
 
+@strawberry.type
+class Base64Query:
+    @strawberry.field
+    def decode(self, data: Base64) -> str:
+        return data.hex()
+
+
+@pytest.mark.parametrize(
+    "data",
+    [
+        pytest.param("+//+AQID", id="standard-alphabet"),
+        pytest.param("+//+\nAQID\n", id="line-wrapped"),
+        pytest.param("+//+\r\nAQID\r\n", id="line-wrapped-crlf"),
+    ],
+)
+def test_base64_decodes_valid_input(data: str):
+    schema = strawberry.Schema(query=Base64Query)
+
+    result = schema.execute_sync(
+        "query ($data: Base64!) { decode(data: $data) }",
+        variable_values={"data": data},
+    )
+
+    assert not result.errors
+    assert result.data == {"decode": "fbfffe010203"}
+
+
+@pytest.mark.parametrize(
+    "data",
+    [
+        pytest.param("-__-AQID", id="url-safe-alphabet"),
+        pytest.param("+//+!AQID", id="invalid-character"),
+        pytest.param("!!!!", id="only-invalid-characters"),
+        pytest.param("+//+\u00e9AQID", id="non-ascii"),
+    ],
+)
+def test_base64_rejects_characters_outside_the_alphabet(data: str):
+    schema = strawberry.Schema(query=Base64Query)
+
+    result = schema.execute_sync(
+        "query ($data: Base64!) { decode(data: $data) }",
+        variable_values={"data": data},
+    )
+
+    assert result.data is None
+    assert result.errors is not None
+    assert "Expected value of type 'Base64'" in result.errors[0].message
+
+
 def test_override_built_in_scalars():
     EpochDateTime = strawberry.scalar(
         datetime,
