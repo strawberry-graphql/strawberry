@@ -23,9 +23,9 @@ See "Pull requests" in CONTRIBUTING.md for what happens after you open it.
 
 <!-- Write "none" if you didn't use any. -->
 
-## Do you use Strawberry in production?
+## Do you use Strawberry at work or in a personal project?
 
-<!-- We like to know who uses it, and for what. "No" is fine too. -->
+<!-- We like to know who uses it, for what, and if it runs in production. "No" is fine too. -->
 
 ## Before you submit
 

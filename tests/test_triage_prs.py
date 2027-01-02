@@ -46,7 +46,7 @@ I ran the example
 ## Which AI tools did you use, and for what?
 none
 
-## Do you use Strawberry in production?
+## Do you use Strawberry at work or in a personal project?
 Yes
 
 ## Before you submit
