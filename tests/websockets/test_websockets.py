@@ -1,4 +1,5 @@
 import asyncio
+import json
 import math
 import sys
 import threading
@@ -17,20 +18,42 @@ from tests.http.clients.base import HttpClient
 from tests.views.schema import Query, schema
 
 
+@pytest.fixture
+def deeply_nested_message() -> str:
+    # C decoder limits differ from Python's recursion limit and between threads.
+    # Keep the payload bounded (2,000,001 bytes) while exceeding both limits.
+    depth = 1_000_000
+    return "[" * depth + "0" + "]" * depth
+
+
+@pytest.mark.parametrize("in_worker_thread", [False, True])
+async def test_nested_message_reaches_decoder_limit(
+    deeply_nested_message: str, in_worker_thread: bool
+):
+    # This runs in the core Python matrix too, without an optional integration.
+    def decode() -> None:
+        with pytest.raises(RecursionError):
+            json.loads(deeply_nested_message)
+
+    if in_worker_thread:
+        await asyncio.wait_for(asyncio.to_thread(decode), timeout=5)
+    else:
+        decode()
+
+
 @pytest.fixture(
     params=["integer", "nesting", "custom-value-error", "custom-recursion-error"]
 )
-def undecodable_message(request, monkeypatch: pytest.MonkeyPatch) -> str:
+def undecodable_message(
+    request, monkeypatch: pytest.MonkeyPatch, deeply_nested_message: str
+) -> str:
     if request.param == "integer":
         limit = sys.get_int_max_str_digits()
         if limit == 0 or limit > 10_000:
             pytest.skip("Integer digit limit disabled or too high for a bounded test")
         return '{"ignored":' + "1" * (limit + 1) + "}"
     if request.param == "nesting":
-        depth = sys.getrecursionlimit() + 100
-        if depth > 10_000:
-            pytest.skip("Recursion limit too high for a bounded test")
-        return "[" * depth + "0" + "]" * depth
+        return deeply_nested_message
 
     error = ValueError if request.param == "custom-value-error" else RecursionError
     original_decode_json = AsyncBaseHTTPView.decode_json
