@@ -259,6 +259,48 @@ async def test_extra_form_data_fields_are_ignored(enabled_http_client: HttpClien
     assert response.json["data"] == {"readText": "strawberry"}
 
 
+async def test_upload_rejects_literal_and_list_for_single_upload(
+    enabled_http_client: HttpClient,
+):
+    f = BytesIO(b"strawberry")
+
+    list_literal_response = await enabled_http_client.query(
+        "mutation($textFile: Upload!) { readText(textFile: [$textFile]) }",
+        variables={"textFile": None},
+        files={"textFile": f},
+    )
+    assert list_literal_response.status_code == 200
+    assert list_literal_response.json.get("data") is None
+    assert list_literal_response.json["errors"] == [
+        {
+            "locations": [{"column": 51, "line": 1}],
+            "message": "Upload scalar cannot be specified as a literal, found: [$textFile].",
+        }
+    ]
+
+    int_literal_fields = {
+        "operations": json.dumps({"query": "mutation { readText(textFile: 1) }"}),
+        "map": json.dumps({}),
+    }
+    data, header = _encode_multipart_formdata(int_literal_fields)
+    int_literal_response = await enabled_http_client.post(
+        url="/graphql",
+        data=data,
+        headers={
+            "content-type": header,
+            "content-length": f"{len(data)}",
+        },
+    )
+    assert int_literal_response.status_code == 200
+    assert int_literal_response.json.get("data") is None
+    assert int_literal_response.json["errors"] == [
+        {
+            "locations": [{"column": 31, "line": 1}],
+            "message": "Upload scalar cannot be specified as a literal, found: 1.",
+        }
+    ]
+
+
 async def test_sending_invalid_form_data(enabled_http_client: HttpClient):
     headers = {"content-type": "multipart/form-data; boundary=----fake"}
     response = await enabled_http_client.post("/graphql", headers=headers)
