@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 from datetime import timedelta
-from json import JSONDecodeError
 from typing import (
     TYPE_CHECKING,
     TypeGuard,
@@ -64,12 +63,14 @@ class ASGIWebSocketAdapter(AsyncWebSocketAdapter):
             while self.ws.application_state != WebSocketState.DISCONNECTED:
                 try:
                     text = await self.ws.receive_text()
-                    yield self.view.decode_json(text)
-                except JSONDecodeError as e:
+                except KeyError as e:
+                    raise NonTextMessageReceived from e
+
+                try:
+                    yield self._decode_json(text)
+                except NonJsonMessageReceived:
                     if not ignore_parsing_errors:
-                        raise NonJsonMessageReceived from e
-        except KeyError as e:
-            raise NonTextMessageReceived from e
+                        raise
         except WebSocketDisconnect:  # pragma: no cover
             pass
 

@@ -78,52 +78,104 @@ async def test_simple_subscription(ws: WebSocketClient):
     assert complete_message["id"] == "demo"
 
 
-async def test_a_malformed_start_reusing_an_active_id_leaves_it_running(
-    ws: WebSocketClient,
+@pytest.mark.parametrize(
+    "message",
+    [
+        {"type": "start", "id": "demo"},
+        {"type": "start", "id": "demo", "payload": []},
+        {"type": "start", "id": "demo", "payload": {"query": 1}},
+        {
+            "type": "start",
+            "id": "demo",
+            "payload": {"query": "subscription { listener }", "variables": ["nope"]},
+        },
+        {
+            "type": "start",
+            "id": "demo",
+            "payload": {"query": "subscription { listener }", "operationName": False},
+        },
+        {
+            "type": "start",
+            "id": "new",
+            "payload": {"query": "subscription { listener }", "variables": 0},
+        },
+        {"type": "stop", "id": ["demo"]},
+    ],
+)
+async def test_malformed_messages_leave_active_operations_running_at_the_limit(
+    http_client_class: type[HttpClient], message: dict[str, object]
 ):
-    await ws.send_legacy_message(
-        {
-            "type": "start",
-            "id": "demo",
-            "payload": {"query": 'subscription { yieldOnceAndWait(message: "Hi") }'},
-        }
-    )
-    data_message: DataMessage = await ws.receive_json()
-    assert (data_message["type"], data_message["id"]) == ("data", "demo")
-    assert Subscription.active_infinity_subscriptions == 1
+    test_client = http_client_class(schema, max_subscriptions_per_connection=2)
+    async with test_client.ws_connect(
+        "/graphql", protocols=[GRAPHQL_WS_PROTOCOL]
+    ) as ws:
+        await ws.send_legacy_message({"type": "connection_init"})
+        assert await ws.receive_json(timeout=2) == {"type": "connection_ack"}
+        for id in ("demo", "other"):
+            await ws.send_legacy_message(
+                {
+                    "type": "start",
+                    "id": id,
+                    "payload": {
+                        "query": 'subscription { yieldOnceAndWait(message: "Hi") }'
+                    },
+                }
+            )
+            data_message = await ws.receive_json(timeout=2)
+            assert (data_message["type"], data_message["id"]) == ("data", id)
 
-    # Same id, malformed variables: ignored, without cancelling the running one.
-    await ws.send_legacy_message(
-        {
-            "type": "start",
-            "id": "demo",
-            "payload": {
-                "query": 'subscription { yieldOnceAndWait(message: "Again") }',
-                "variables": ["nope"],
-            },
+        await ws.send_json(message)
+        # This response is a barrier. The malformed message must neither respond
+        # with a limit error nor cancel either of the existing operations.
+        await ws.send_legacy_message(
+            {
+                "type": "start",
+                "id": "control",
+                "payload": {"query": "subscription { listener }"},
+            }
+        )
+        assert await ws.receive_json(timeout=2) == {
+            "type": "error",
+            "id": "control",
+            "payload": {"message": "Subscription limit reached"},
         }
-    )
-    await asyncio.sleep(0.2)
-    assert Subscription.active_infinity_subscriptions == 1, (
-        "the malformed start cancelled the active subscription"
-    )
+        assert Subscription.active_infinity_subscriptions == 2
 
-    await ws.send_legacy_message({"type": "stop", "id": "demo"})
-    complete_message: CompleteMessage = await ws.receive_json()
-    assert (complete_message["type"], complete_message["id"]) == ("complete", "demo")
-    await asyncio.sleep(0.2)
-    assert Subscription.active_infinity_subscriptions == 0
+        for id in ("demo", "other"):
+            await ws.send_legacy_message({"type": "stop", "id": id})
+            assert await ws.receive_json(timeout=2) == {"type": "complete", "id": id}
+        assert Subscription.active_infinity_subscriptions == 0
+
+        await ws.send_legacy_message(
+            {
+                "type": "start",
+                "id": "demo",
+                "payload": {"query": 'subscription { echo(message: "reused") }'},
+            }
+        )
+        message = await ws.receive_json(timeout=2)
+        assert message["payload"]["data"] == {"echo": "reused"}
+        assert await ws.receive_json(timeout=2) == {"type": "complete", "id": "demo"}
 
 
 @pytest.mark.parametrize(
     "message",
     [
         [],
+        "start",
+        1,
+        True,
+        None,
         {},
+        {"type": None},
         {"type": ["start"]},
         {"type": "start", "id": "1"},
+        {"type": "start", "payload": {"query": "{ hello }"}},
+        {"type": "start", "id": False, "payload": {"query": "{ hello }"}},
         {"type": "start", "id": ["1"], "payload": {"query": "{ hello }"}},
         {"type": "start", "id": "1", "payload": "{ hello }"},
+        {"type": "start", "id": "1", "payload": None},
+        {"type": "start", "id": "1", "payload": {"query": None}},
         {
             "type": "start",
             "id": "1",
@@ -140,18 +192,36 @@ async def test_a_malformed_start_reusing_an_active_id_leaves_it_running(
             "payload": {"query": "{ hello }", "operationName": ["nope"]},
         },
         {"type": "stop"},
+        {"type": "stop", "id": None},
+        {"type": "stop", "id": False},
         {"type": "stop", "id": ["1"]},
     ],
 )
-async def test_malformed_messages_are_ignored(ws: WebSocketClient, message):
+@pytest.mark.parametrize("initialized", [False, True])
+async def test_malformed_messages_are_ignored(
+    ws_raw: WebSocketClient, message: object, initialized: bool
+):
+    ws = ws_raw
+    if initialized:
+        await ws.send_legacy_message({"type": "connection_init"})
+        assert await ws.receive_json(timeout=2) == {"type": "connection_ack"}
+
     await ws.send_text(json.dumps(message))
+
+    if not initialized:
+        await ws.send_legacy_message({"type": "connection_init"})
+        assert await ws.receive_json(timeout=2) == {"type": "connection_ack"}
 
     # the handler survived: a valid operation still works
     await ws.send_legacy_message(
         {
             "type": "start",
             "id": "demo",
-            "payload": {"query": 'subscription { echo(message: "Hi") }'},
+            "payload": {
+                "query": 'subscription { echo(message: "Hi") }',
+                "variables": None,
+                "operationName": None,
+            },
         }
     )
 

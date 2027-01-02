@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import asyncio
 import datetime as dt
-import json
 from typing import (
     TYPE_CHECKING,
     TypedDict,
@@ -47,10 +46,10 @@ class ChannelsWebSocketAdapter(AsyncWebSocketAdapter):
                 raise NonTextMessageReceived
 
             try:
-                yield self.view.decode_json(message["message"])
-            except json.JSONDecodeError as e:
+                yield self._decode_json(message["message"])
+            except NonJsonMessageReceived:
                 if not ignore_parsing_errors:
-                    raise NonJsonMessageReceived from e
+                    raise
 
     async def send_json(self, message: Mapping[str, object]) -> None:
         serialized_message = self.view.encode_json(message)

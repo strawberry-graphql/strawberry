@@ -45,6 +45,7 @@ from strawberry.types.graphql import OperationType
 from strawberry.types.unset import UNSET, UnsetType
 
 from .base import BaseView
+from .exceptions import NonJsonMessageReceived
 from .parse_content_type import parse_content_type
 from .streaming import (
     AsyncTextStream,
@@ -69,6 +70,15 @@ logger = logging.getLogger("strawberry.ws")
 class AsyncWebSocketAdapter(abc.ABC):
     def __init__(self, view: "AsyncBaseHTTPView") -> None:
         self.view = view
+
+    def _decode_json(self, data: str) -> object:
+        try:
+            return self.view.decode_json(data)
+        except (ValueError, RecursionError) as exc:
+            # JSONDecodeError is a ValueError. The standard decoder also raises
+            # ValueError for its integer digit limit and RecursionError for
+            # excessive nesting. Only normalize errors from the decoder itself.
+            raise NonJsonMessageReceived from exc
 
     @abc.abstractmethod
     def iter_json(

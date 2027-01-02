@@ -66,6 +66,32 @@ This is a very short example of what is possible. Like with queries and
 mutations the subscription can return any GraphQL type, not only scalars as
 demonstrated here.
 
+## Malformed WebSocket messages
+
+Strawberry validates incoming WebSocket messages before starting or stopping an
+operation. Operation IDs and queries must be strings. Operation payloads and
+variables must be JSON objects, and `operationName` must be a string when it is
+provided. Variables and `operationName` may also be omitted or `null`.
+
+With `graphql-transport-ws`, malformed messages close the connection with code
+`4400`. This includes invalid JSON, messages that are not objects, incorrectly
+typed operation fields, and invalid ping or pong payloads. Operation
+`extensions` and ping or pong payloads may be omitted, `null`, or JSON objects.
+A malformed-message close ends message processing and cleans up active
+operations on that connection.
+
+The legacy `graphql-ws` protocol ignores unrecognised or malformed operation
+messages. Ignored messages leave active operations running and the connection
+available for valid messages. Connection initialisation errors and binary frames
+still follow the protocol's existing error and close behavior.
+
+JSON decoder errors caused by Python's integer digit limit or excessive nesting
+follow the same behavior as invalid JSON: `graphql-transport-ws` closes with
+`4400`, and `graphql-ws` ignores the frame. This applies across the supported
+WebSocket integrations and to parsing errors raised as `ValueError` or
+`RecursionError` by an overridden `decode_json` method. Strawberry does not
+change Python's limits.
+
 ## Authenticating Subscriptions
 
 Without going into detail on [why](https://github.com/websockets/ws/issues/467),
