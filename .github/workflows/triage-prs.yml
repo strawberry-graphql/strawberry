@@ -1,0 +1,51 @@
+name: 🧹 Triage pull requests
+
+# There is no pull request trigger on purpose: this job has write access, so it must
+# only run code from the default branch.
+on:
+  schedule:
+    - cron: "17 * * * *"
+  workflow_dispatch:
+    inputs:
+      dry-run:
+        description: Only print what would change
+        type: boolean
+        default: true
+
+permissions: {}
+
+concurrency:
+  group: triage-prs
+  cancel-in-progress: false
+
+jobs:
+  triage:
+    name: Triage
+    # A manual run can pick any branch
+    if: >-
+      github.repository_owner == 'strawberry-graphql'
+      && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      pull-requests: write
+      issues: write
+      actions: read
+      checks: read
+      statuses: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Triage
+        run: python3 .github/scripts/triage_prs.py
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_TRIAGE_DRY_RUN: ${{ inputs.dry-run || false }}
+          # Set the repository variable to `false` to stop closing pull requests
+          PR_TRIAGE_CLOSE: ${{ vars.PR_TRIAGE_CLOSE || 'true' }}
+          # Skip pull requests opened before this date. Defaults to the day the
+          # pull request template was added.
+          PR_TRIAGE_SINCE: ${{ vars.PR_TRIAGE_SINCE }}

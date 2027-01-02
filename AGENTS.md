@@ -176,6 +176,14 @@ separate breaking change.
 - Link a new page from `docs/README.md`, or from `docs/breaking-changes.md` for a
   breaking change. Error and extension pages need no link.
 
+## Pull Requests
+
+Fill in every section of `.github/pull_request_template.md` and keep its headings,
+because a script checks them. `gh pr create --body` skips the template, so copy it into
+the body yourself. Say what you ran and saw, not what you expect to happen. Leave the
+checkbox for the person who submits the pull request: they confirm that they read the
+diff.
+
 ## Release file (RELEASE.md)
 
 Merging a `RELEASE.md` publishes to PyPI. Include it when the PR changes what users

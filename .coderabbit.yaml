@@ -1,0 +1,31 @@
+# yaml-language-server: $schema=https://www.coderabbit.ai/integrations/schema.v2.json
+
+# Settings that aren't in this file come from CodeRabbit's web interface
+inheritance: true
+# Slop detection needs early access
+early_access: true
+
+reviews:
+  slop_detection:
+    enabled: true
+    label: low-quality
+    # Without this, everyone who already has a merged pull request is skipped
+    include_all_authors: true
+
+  pre_merge_checks:
+    # .github/scripts/triage_prs.py checks the pull request template
+    description:
+      mode: "off"
+    custom_checks:
+      - name: Description matches the diff
+        mode: warning
+        instructions: |
+          Fail when the pull request description claims a change, a test or a result
+          that the diff doesn't contain, or when it leaves out a change in behavior
+          that the diff makes. Name the claim or the change. Pass otherwise.
+      - name: Bug fix has a test
+        mode: warning
+        instructions: |
+          Applies when the pull request fixes a bug in `strawberry/**`. Fail when no
+          test in the diff would fail without the fix. Pass when there is such a test,
+          or when the pull request doesn't fix a bug in `strawberry/**`.

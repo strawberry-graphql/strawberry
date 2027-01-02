@@ -146,6 +146,34 @@ present, your code will not be merged.
   update the documentation.
 - Follow the conventions in `AGENTS.md`. They apply to people as well as agents.
 
+##### What happens after you open it
+
+Every hour a script checks the open pull requests of everyone without write access, and
+adds a label that says who has to act next:
+
+| Label | Meaning |
+| --- | --- |
+| `needs-author` | You have to do something first. A comment lists what is missing |
+| `approve-ci` | A maintainer has to start the tests |
+| `ready-for-review` | The checks pass, and a maintainer can review it |
+
+You get `needs-author` when:
+
+- a section of the pull request template is empty, or its checkbox isn't ticked
+- a review comment by a bot has no answer. If the bot is wrong, reply with the reason
+- `Required CI` or `pre-commit.ci` fails
+- the branch conflicts with `main`
+- a maintainer asked for changes, and you haven't pushed since
+
+Two more labels hold a pull request back until a maintainer looks at it:
+`competing-pr`, when another open pull request closes the same issue, and `low-quality`,
+when CodeRabbit thinks that nobody checked the change.
+
+A pull request that has `needs-author` for 14 days without a push or a comment from you
+is closed. You get a reminder at least 3 days before. To continue later, push your
+changes and ask for a reopen in a comment. Drafts are not checked, so convert yours to
+a draft if you need more time.
+
 ##### AI-assisted contributions
 
 You are welcome to use AI and other automated tools when contributing. However,
