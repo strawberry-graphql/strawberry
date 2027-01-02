@@ -66,6 +66,25 @@ async def test_calls_handle_errors(
     assert call_args[1] == response_data
 
 
+@pytest.mark.parametrize(
+    ("method", "reason"),
+    [
+        ("post", "subscriptions are not allowed when using POST"),
+        ("get", "subscriptions are not allowed when using GET"),
+    ],
+)
+async def test_subscriptions_are_not_allowed_over_http(
+    method: Literal["get", "post"], reason: str, http_client: HttpClient
+):
+    response = await http_client.query(
+        method=method,
+        query='subscription { echo(message: "Hello world") }',
+    )
+
+    assert response.status_code == 400
+    assert reason in response.text
+
+
 @pytest.mark.parametrize("method", ["get", "post"])
 async def test_graphql_can_pass_variables(
     method: Literal["get", "post"], http_client: HttpClient
