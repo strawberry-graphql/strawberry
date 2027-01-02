@@ -1,0 +1,413 @@
+{
+  "number": 4911,
+  "closingIssuesReferences": {
+    "nodes": []
+  },
+  "state": "OPEN",
+  "body": "",
+  "createdAt": "2026-12-21T18:14:08Z",
+  "isDraft": false,
+  "baseRefName": "main",
+  "headRefOid": "c98e516395e630ef415e3080f54c2140c71aa2f0",
+  "mergeable": "MERGEABLE",
+  "author": {
+    "__typename": "User",
+    "login": "author"
+  },
+  "labels": {
+    "nodes": []
+  },
+  "latestOpinionatedReviews": {
+    "nodes": []
+  },
+  "reviews": {
+    "nodes": [
+      {
+        "createdAt": "2026-12-21T18:22:53Z",
+        "author": {
+          "__typename": "Bot",
+          "login": "coderabbitai"
+        }
+      },
+      {
+        "createdAt": "2026-12-22T04:30:47Z",
+        "author": {
+          "__typename": "Bot",
+          "login": "coderabbitai"
+        }
+      },
+      {
+        "createdAt": "2026-12-22T05:06:42Z",
+        "author": {
+          "__typename": "Bot",
+          "login": "coderabbitai"
+        }
+      },
+      {
+        "createdAt": "2026-12-31T04:47:09Z",
+        "author": {
+          "__typename": "Bot",
+          "login": "coderabbitai"
+        }
+      },
+      {
+        "createdAt": "2027-01-02T11:02:03Z",
+        "author": {
+          "__typename": "Bot",
+          "login": "coderabbitai"
+        }
+      }
+    ]
+  },
+  "reviewThreads": {
+    "nodes": [
+      {
+        "isResolved": true,
+        "isOutdated": true,
+        "first": {
+          "nodes": [
+            {
+              "url": "https://github.com/strawberry-graphql/strawberry/pull/4911#discussion_r5005939586",
+              "author": {
+                "__typename": "Bot",
+                "login": "coderabbitai"
+              }
+            }
+          ]
+        },
+        "comments": {
+          "nodes": [
+            {
+              "createdAt": "2026-12-21T18:22:53Z",
+              "author": {
+                "__typename": "Bot",
+                "login": "coderabbitai"
+              }
+            }
+          ]
+        }
+      },
+      {
+        "isResolved": true,
+        "isOutdated": true,
+        "first": {
+          "nodes": [
+            {
+              "url": "https://github.com/strawberry-graphql/strawberry/pull/4911#discussion_r5011729268",
+              "author": {
+                "__typename": "Bot",
+                "login": "coderabbitai"
+              }
+            }
+          ]
+        },
+        "comments": {
+          "nodes": [
+            {
+              "createdAt": "2026-12-22T04:30:47Z",
+              "author": {
+                "__typename": "Bot",
+                "login": "coderabbitai"
+              }
+            }
+          ]
+        }
+      },
+      {
+        "isResolved": false,
+        "isOutdated": false,
+        "first": {
+          "nodes": [
+            {
+              "url": "https://github.com/strawberry-graphql/strawberry/pull/4911#discussion_r5011994031",
+              "author": {
+                "__typename": "Bot",
+                "login": "coderabbitai"
+              }
+            }
+          ]
+        },
+        "comments": {
+          "nodes": [
+            {
+              "createdAt": "2026-12-22T05:06:42Z",
+              "author": {
+                "__typename": "Bot",
+                "login": "coderabbitai"
+              }
+            }
+          ]
+        }
+      },
+      {
+        "isResolved": true,
+        "isOutdated": false,
+        "first": {
+          "nodes": [
+            {
+              "url": "https://github.com/strawberry-graphql/strawberry/pull/4911#discussion_r5106133442",
+              "author": {
+                "__typename": "Bot",
+                "login": "coderabbitai"
+              }
+            }
+          ]
+        },
+        "comments": {
+          "nodes": [
+            {
+              "createdAt": "2026-12-31T04:47:09Z",
+              "author": {
+                "__typename": "Bot",
+                "login": "coderabbitai"
+              }
+            }
+          ]
+        }
+      },
+      {
+        "isResolved": false,
+        "isOutdated": false,
+        "first": {
+          "nodes": [
+            {
+              "url": "https://github.com/strawberry-graphql/strawberry/pull/4911#discussion_r5122047203",
+              "author": {
+                "__typename": "Bot",
+                "login": "coderabbitai"
+              }
+            }
+          ]
+        },
+        "comments": {
+          "nodes": [
+            {
+              "createdAt": "2027-01-02T11:02:03Z",
+              "author": {
+                "__typename": "Bot",
+                "login": "coderabbitai"
+              }
+            }
+          ]
+        }
+      }
+    ]
+  },
+  "comments": {
+    "nodes": [
+      {
+        "databaseId": 7922026269,
+        "body": "",
+        "createdAt": "2026-12-21T18:14:21Z",
+        "author": {
+          "__typename": "Bot",
+          "login": "coderabbitai"
+        }
+      },
+      {
+        "databaseId": 7922212323,
+        "body": "",
+        "createdAt": "2026-12-21T18:21:11Z",
+        "author": {
+          "__typename": "Bot",
+          "login": "codspeed"
+        }
+      },
+      {
+        "databaseId": 7936976145,
+        "body": "",
+        "createdAt": "2026-12-22T04:24:33Z",
+        "author": {
+          "__typename": "User",
+          "login": "author"
+        }
+      },
+      {
+        "databaseId": 8244415457,
+        "body": "",
+        "createdAt": "2026-12-31T04:41:00Z",
+        "author": {
+          "__typename": "User",
+          "login": "author"
+        }
+      }
+    ]
+  },
+  "timelineItems": {
+    "nodes": [
+      {
+        "__typename": "HeadRefForcePushedEvent",
+        "createdAt": "2026-12-31T04:40:36Z"
+      }
+    ]
+  },
+  "commits": {
+    "nodes": [
+      {
+        "commit": {
+          "status": {
+            "context": {
+              "state": "SUCCESS"
+            }
+          },
+          "checkSuites": {
+            "nodes": [
+              {
+                "createdAt": "2027-01-02T11:25:51Z",
+                "status": "COMPLETED",
+                "conclusion": "STARTUP_FAILURE",
+                "workflowRun": {
+                  "workflow": {
+                    "name": "🆙 Release file check"
+                  }
+                },
+                "required": {
+                  "nodes": []
+                },
+                "coderabbit": {
+                  "nodes": []
+                }
+              },
+              {
+                "createdAt": "2027-01-02T11:25:52Z",
+                "status": "COMPLETED",
+                "conclusion": "SUCCESS",
+                "workflowRun": {
+                  "workflow": {
+                    "name": "🎭 E2E Tests"
+                  }
+                },
+                "required": {
+                  "nodes": []
+                },
+                "coderabbit": {
+                  "nodes": []
+                }
+              },
+              {
+                "createdAt": "2027-01-02T11:25:52Z",
+                "status": "COMPLETED",
+                "conclusion": "SUCCESS",
+                "workflowRun": {
+                  "workflow": {
+                    "name": "🔂 Unit tests"
+                  }
+                },
+                "required": {
+                  "nodes": [
+                    {
+                      "conclusion": "SUCCESS"
+                    }
+                  ]
+                },
+                "coderabbit": {
+                  "nodes": []
+                }
+              },
+              {
+                "createdAt": "2027-01-02T11:25:52Z",
+                "status": "COMPLETED",
+                "conclusion": "SUCCESS",
+                "workflowRun": {
+                  "workflow": {
+                    "name": "🔐 CodeQL"
+                  }
+                },
+                "required": {
+                  "nodes": []
+                },
+                "coderabbit": {
+                  "nodes": []
+                }
+              },
+              {
+                "createdAt": "2027-01-02T11:25:52Z",
+                "status": "COMPLETED",
+                "conclusion": "SUCCESS",
+                "workflowRun": {
+                  "workflow": {
+                    "name": "🌈 zizmor"
+                  }
+                },
+                "required": {
+                  "nodes": []
+                },
+                "coderabbit": {
+                  "nodes": []
+                }
+              },
+              {
+                "createdAt": "2027-01-02T11:25:52Z",
+                "status": "COMPLETED",
+                "conclusion": "SUCCESS",
+                "workflowRun": {
+                  "workflow": {
+                    "name": "Strawberry Django compatibility"
+                  }
+                },
+                "required": {
+                  "nodes": []
+                },
+                "coderabbit": {
+                  "nodes": []
+                }
+              },
+              {
+                "createdAt": "2027-01-02T11:26:05Z",
+                "status": "COMPLETED",
+                "conclusion": "SUCCESS",
+                "workflowRun": null,
+                "required": {
+                  "nodes": []
+                },
+                "coderabbit": {
+                  "nodes": []
+                }
+              },
+              {
+                "createdAt": "2027-01-02T11:26:06Z",
+                "status": "COMPLETED",
+                "conclusion": "SUCCESS",
+                "workflowRun": null,
+                "required": {
+                  "nodes": []
+                },
+                "coderabbit": {
+                  "nodes": []
+                }
+              },
+              {
+                "createdAt": "2027-01-02T11:26:07Z",
+                "status": "COMPLETED",
+                "conclusion": "SKIPPED",
+                "workflowRun": null,
+                "required": {
+                  "nodes": []
+                },
+                "coderabbit": {
+                  "nodes": [
+                    {
+                      "conclusion": "SKIPPED"
+                    }
+                  ]
+                }
+              },
+              {
+                "createdAt": "2027-01-02T11:34:50Z",
+                "status": "COMPLETED",
+                "conclusion": "SUCCESS",
+                "workflowRun": null,
+                "required": {
+                  "nodes": []
+                },
+                "coderabbit": {
+                  "nodes": []
+                }
+              }
+            ]
+          }
+        }
+      }
+    ]
+  }
+}

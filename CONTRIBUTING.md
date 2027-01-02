@@ -170,7 +170,7 @@ Two more labels hold a pull request back until a maintainer looks at it:
 when CodeRabbit thinks that nobody checked the change.
 
 A pull request that has `needs-author` for 14 days without a push or a comment from you
-may be closed. You get a reminder at least 3 days before. To continue later, push your
+is closed. You get a reminder at least 3 days before. To continue later, push your
 changes and ask for a reopen in a comment. Drafts are not checked, so convert yours to
 a draft if you need more time.
 

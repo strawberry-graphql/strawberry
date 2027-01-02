@@ -85,9 +85,8 @@ query($owner: String!, $name: String!, $number: Int!) {
         nodes {
           isResolved
           isOutdated
-          comments(first: 20) {
-            nodes { url createdAt author { __typename login } }
-          }
+          first: comments(first: 1) { nodes { url author { __typename login } } }
+          comments(last: 100) { nodes { createdAt author { __typename login } } }
         }
       }
       comments(last: 100) {
@@ -110,7 +109,6 @@ query($owner: String!, $name: String!, $number: Int!) {
       commits(last: 1) {
         nodes {
           commit {
-            committedDate
             status { context(name: "pre-commit.ci - pr") { state } }
             checkSuites(first: 50) {
               nodes {
@@ -150,6 +148,8 @@ class Verdict:
     problems: list[str]
     held_by: list[str]
     ci: str
+    head: str
+    head_since: datetime
     waiting_since: datetime
 
 
@@ -209,7 +209,6 @@ def is_in_scope(pr: dict[str, Any], config: Config) -> bool:
     return (
         pr["baseRefName"] == "main"
         and datetime.fromisoformat(pr["createdAt"]) >= config.since
-        and not pr["isDraft"]
         and not is_bot(pr["author"])
         and not is_maintainer(config.repo, get_login(pr["author"]))
     )
@@ -222,17 +221,19 @@ def find_unanswered_sections(body: str) -> list[str]:
 
         return dict(zip(parts[1::2], parts[2::2], strict=True))
 
-    answers = parse(body)
+    def get_words(text: str) -> str:
+        return " ".join(re.findall(r"\[[x ]?\]|\w+", text.lower()))
 
-    return [
-        heading
-        for heading, content in parse(TEMPLATE.read_text(encoding="utf-8")).items()
-        if not (
-            re.search(r"^\s*[-*] \[[xX]\]", answers.get(heading, ""), re.MULTILINE)
-            if "- [ ]" in content
-            else answers.get(heading, "").strip()
-        )
-    ]
+    answers = parse(body)
+    sections = []
+
+    for heading, content in parse(TEMPLATE.read_text(encoding="utf-8")).items():
+        answer = answers.get(heading, "")
+        checkbox = content.replace("[ ]", "[x]")
+        if not answer.strip() or get_words(checkbox) not in get_words(answer):
+            sections.append(heading)
+
+    return sections
 
 
 def get_ci(commit: dict[str, Any]) -> str:
@@ -275,14 +276,14 @@ def find_unanswered_threads(pr: dict[str, Any], config: Config) -> list[str]:
     urls = []
 
     for thread in pr["reviewThreads"]["nodes"]:
-        first, *replies = thread["comments"]["nodes"]
+        first = thread["first"]["nodes"][0]
         if thread["isResolved"] or thread["isOutdated"] or not is_bot(first["author"]):
             continue
 
         people = {
-            get_login(reply["author"])
-            for reply in replies
-            if not is_bot(reply["author"])
+            get_login(comment["author"])
+            for comment in thread["comments"]["nodes"]
+            if not is_bot(comment["author"])
         }
         if author not in people and not any(
             is_maintainer(config.repo, login) for login in people
@@ -310,20 +311,6 @@ def evaluate(pr: dict[str, Any], config: Config, *, has_competition: bool) -> Ve
     events = pr["timelineItems"]["nodes"]
     author = get_login(pr["author"])
     labels = get_labels(pr)
-
-    # GitHub no longer says when a commit was pushed, but its checks start right then
-    pushed_at = max(
-        min(
-            (suite["createdAt"] for suite in commit["checkSuites"]["nodes"]),
-            default=commit["committedDate"],
-        ),
-        *(
-            event["createdAt"]
-            for event in events
-            if event["__typename"] == "HeadRefForcePushedEvent"
-        ),
-        "",
-    )
 
     problems = []
     if (
@@ -358,21 +345,42 @@ def evaluate(pr: dict[str, Any], config: Config, *, has_competition: bool) -> Ve
     if LOW_QUALITY in labels and get_human_choice(pr, LOW_QUALITY) is not False:
         held_by.append(LOW_QUALITY)
 
-    is_reviewed = config.now - datetime.fromisoformat(
-        pushed_at
-    ) >= CODERABBIT_TIMEOUT or any(
-        run["conclusion"] == "SUCCESS"
-        for suite in commit["checkSuites"]["nodes"]
-        for run in suite["coderabbit"]["nodes"]
-    )
     state = None
     if problems:
         state = NEEDS_AUTHOR
     elif not held_by:
         if ci == "stopped":
             state = APPROVE_CI
-        elif ci == "passed" and is_reviewed:
-            state = READY
+        elif ci == "passed":
+            suites = commit["checkSuites"]["nodes"]
+            # GitHub no longer says when a commit was pushed. Its first check is closest,
+            # except after a force push to a commit that was checked before
+            pushed_at = max(
+                [
+                    min(suite["createdAt"] for suite in suites),
+                    *(
+                        event["createdAt"]
+                        for event in events
+                        if event["__typename"] == "HeadRefForcePushedEvent"
+                    ),
+                ]
+            )
+            if config.now - datetime.fromisoformat(
+                pushed_at
+            ) >= CODERABBIT_TIMEOUT or any(
+                run["conclusion"] == "SUCCESS"
+                for suite in suites
+                for run in suite["coderabbit"]["nodes"]
+            ):
+                state = READY
+
+    # Commit and check dates can be older than the push, so the comment records when
+    # this script first saw the commit
+    comment = find_comment(pr, COMMENT_MARKER)
+    seen = comment and re.search(
+        rf"<!-- head {pr['headRefOid']} since (\S+) -->", comment["body"]
+    )
+    head_since = datetime.fromisoformat(seen[1]) if seen else config.now
 
     labeled_at = [
         event["createdAt"]
@@ -382,36 +390,40 @@ def evaluate(pr: dict[str, Any], config: Config, *, has_competition: bool) -> Ve
     ]
     waiting_since = config.now
     if NEEDS_AUTHOR in labels and labeled_at:
-        waiting_since = datetime.fromisoformat(
+        answered_at = datetime.fromisoformat(
             max(
-                labeled_at[-1],
-                pushed_at,
-                *(
-                    comment["createdAt"]
-                    for comments in (
-                        pr["comments"],
-                        pr["reviews"],
-                        *(
-                            thread["comments"]
-                            for thread in pr["reviewThreads"]["nodes"]
-                        ),
-                    )
-                    for comment in comments["nodes"]
-                    if get_login(comment["author"]) == author
-                ),
-                *(
-                    event["createdAt"]
-                    for event in events
-                    if event["__typename"] == "ReopenedEvent"
-                ),
+                [
+                    labeled_at[-1],
+                    *(
+                        comment["createdAt"]
+                        for comments in (
+                            pr["comments"],
+                            pr["reviews"],
+                            *(
+                                thread["comments"]
+                                for thread in pr["reviewThreads"]["nodes"]
+                            ),
+                        )
+                        for comment in comments["nodes"]
+                        if get_login(comment["author"]) == author
+                    ),
+                    *(
+                        event["createdAt"]
+                        for event in events
+                        if event["__typename"] == "ReopenedEvent"
+                    ),
+                ]
             )
         )
+        waiting_since = max(head_since, answered_at)
 
     return Verdict(
         state=state,
         problems=problems,
         held_by=held_by,
         ci=ci,
+        head=pr["headRefOid"],
+        head_since=head_since,
         waiting_since=waiting_since,
     )
 
@@ -424,6 +436,9 @@ def write_comment(verdict: Verdict, rivals: list[int], config: Config) -> str | 
             "looks at it:"
         )
         paragraphs.append("\n".join(f"- {problem}" for problem in verdict.problems))
+        paragraphs.append(
+            f"<!-- head {verdict.head} since {verdict.head_since:%Y-%m-%dT%H:%M:%SZ} -->"
+        )
     if COMPETING in verdict.held_by and rivals:
         paragraphs.append(
             "Another open pull request closes the same issue: "
@@ -492,10 +507,9 @@ def triage(
         pr = fetch(config.repo, number)
     if pr["state"] != "OPEN" or not is_in_scope(pr, config):
         return [f"#{number}", "", "", "", "changed during the run, skipped"]
-    if pr["mergeable"] == "UNKNOWN":
-        return [f"#{number}", "", "", "", "conflicts unknown, skipped"]
 
-    verdict = evaluate(pr, config, has_competition=bool(rivals))
+    labels = get_labels(pr)
+    comment = find_comment(pr, COMMENT_MARKER)
     actions = []
     api = f"repos/{config.repo}/issues"
 
@@ -504,31 +518,42 @@ def triage(
         if not is_dry_run:
             gh(*args)
 
-    labels = get_labels(pr)
-    wanted = {verdict.state} if verdict.state else set()
-    if COMPETING in verdict.held_by:
-        wanted.add(COMPETING)
+    def update(wanted: set[str], body: str | None, idle_text: str) -> None:
+        if comment and body is None:
+            body = f"{COMMENT_MARKER}\n\n{idle_text}"
+        if body and comment is None:
+            write("comment", f"{api}/{number}/comments", "-f", f"body={body}")
+        elif body and comment and comment["body"] != body:
+            write(
+                "update comment",
+                "-X",
+                "PATCH",
+                f"{api}/comments/{comment['databaseId']}",
+                "-f",
+                f"body={body}",
+            )
 
-    for label in sorted(((STATES | {COMPETING}) & labels) - wanted):
-        write(f"remove {label}", "-X", "DELETE", f"{api}/{number}/labels/{label}")
-    for label in sorted(wanted - labels):
-        write(f"add {label}", f"{api}/{number}/labels", "-f", f"labels[]={label}")
+        for label in sorted(((STATES | {COMPETING}) & labels) - wanted):
+            write(f"remove {label}", "-X", "DELETE", f"{api}/{number}/labels/{label}")
+        for label in sorted(wanted - labels):
+            write(f"add {label}", f"{api}/{number}/labels", "-f", f"labels[]={label}")
 
-    comment = find_comment(pr, COMMENT_MARKER)
-    body = write_comment(verdict, rivals, config)
-    if comment and body is None:
-        body = f"{COMMENT_MARKER}\n\nNothing is missing from you right now."
-    if body and comment is None:
-        write("comment", f"{api}/{number}/comments", "-f", f"body={body}")
-    elif body and comment and comment["body"] != body:
-        write(
-            "update comment",
-            "-X",
-            "PATCH",
-            f"{api}/comments/{comment['databaseId']}",
-            "-f",
-            f"body={body}",
-        )
+    if pr["isDraft"]:
+        # The label goes last, because drafts without one are not read again
+        update({COMPETING} & labels, None, "Drafts are not checked.")
+        return [f"#{number}", "draft", "", "", "<br>".join(actions)]
+    if pr["mergeable"] == "UNKNOWN":
+        return [f"#{number}", "", "", "", "conflicts unknown, skipped"]
+
+    verdict = evaluate(pr, config, has_competition=bool(rivals))
+    update(
+        {
+            *([verdict.state] if verdict.state else []),
+            *({COMPETING} & set(verdict.held_by)),
+        },
+        write_comment(verdict, rivals, config),
+        "Nothing is missing from you right now.",
+    )
 
     if verdict.state == NEEDS_AUTHOR:
         close_date = get_close_date(pr, verdict, config)
@@ -539,7 +564,11 @@ def triage(
             else:
                 # Read it again, because the author may have answered since
                 latest = fetch(config.repo, number)
-                if latest["state"] == "OPEN" and is_in_scope(latest, config):
+                if (
+                    latest["state"] == "OPEN"
+                    and not latest["isDraft"]
+                    and is_in_scope(latest, config)
+                ):
                     verdict = evaluate(latest, config, has_competition=bool(rivals))
                     if verdict.state == NEEDS_AUTHOR and config.now >= get_close_date(
                         latest, verdict, config
@@ -600,17 +629,18 @@ def main() -> None:
             "history"
         ]["nodes"]
     ]
-    since = os.environ.get("PR_TRIAGE_SINCE")
-    if not since and not template_dates:
+    if value := os.environ.get("PR_TRIAGE_SINCE"):
+        since = datetime.fromisoformat(value)
+        if since.tzinfo is None:
+            since = since.replace(tzinfo=UTC)
+    elif template_dates:
+        since = min(template_dates)
+    else:
         sys.exit("Set PR_TRIAGE_SINCE: the template isn't on the default branch yet")
 
     config = Config(
         repo=repo,
-        since=(
-            datetime.fromisoformat(since).replace(tzinfo=UTC)
-            if since
-            else min(template_dates)
-        ),
+        since=since,
         template_since=max(template_dates, default=None),
         can_close=os.environ.get("PR_TRIAGE_CLOSE") == "true",
         now=datetime.now(UTC),
@@ -622,52 +652,47 @@ def main() -> None:
         for pr in page["data"]["repository"]["pullRequests"]["nodes"]
     ]
     rows = []
+    failed = []
 
-    try:
-        for pr in prs:
-            number = pr["number"]
-
-            if pr["isDraft"]:
-                for label in sorted(STATES & get_labels(pr)):
-                    rows.append([f"#{number}", "draft", "", "", f"remove {label}"])
-                    if not is_dry_run:
-                        gh(
-                            "-X",
-                            "DELETE",
-                            f"repos/{repo}/issues/{number}/labels/{label}",
-                        )
-            elif is_in_scope(pr, config):
-                issues = {
-                    issue["url"] for issue in pr["closingIssuesReferences"]["nodes"]
-                }
-                rivals = sorted(
-                    other["number"]
-                    for other in prs
-                    if other["number"] != number
-                    and issues
-                    & {
-                        issue["url"]
-                        for issue in other["closingIssuesReferences"]["nodes"]
-                    }
-                )
-                rows.append(triage(number, rivals, config, is_dry_run=is_dry_run))
-    finally:
-        summary = "\n".join(
-            [
-                (
-                    f"{'Dry run' if is_dry_run else 'Triage'} of {len(rows)} pull requests, "
-                    f"closing is {'on' if config.can_close else 'off'}"
-                ),
-                "",
-                "| PR | State | CI | Missing | Actions |",
-                "| --- | --- | --- | --- | --- |",
-                *(f"| {' | '.join(row)} |" for row in rows),
-            ]
+    for pr in prs:
+        number = pr["number"]
+        issues = {issue["url"] for issue in pr["closingIssuesReferences"]["nodes"]}
+        rivals = sorted(
+            other["number"]
+            for other in prs
+            if other["number"] != number
+            and issues
+            & {issue["url"] for issue in other["closingIssuesReferences"]["nodes"]}
         )
-        print(summary)
-        if path := os.environ.get("GITHUB_STEP_SUMMARY"):
-            with Path(path).open("a", encoding="utf-8") as file:
-                file.write(summary + "\n")
+
+        try:
+            if is_in_scope(pr, config) and (
+                not pr["isDraft"] or STATES & get_labels(pr)
+            ):
+                rows.append(triage(number, rivals, config, is_dry_run=is_dry_run))
+        except subprocess.CalledProcessError:
+            failed.append(f"#{number}")
+            rows.append([f"#{number}", "", "", "", "failed, see the log"])
+
+    summary = "\n".join(
+        [
+            (
+                f"{'Dry run' if is_dry_run else 'Triage'} of {len(rows)} pull requests, "
+                f"closing is {'on' if config.can_close else 'off'}"
+            ),
+            "",
+            "| PR | State | CI | Missing | Actions |",
+            "| --- | --- | --- | --- | --- |",
+            *(f"| {' | '.join(row)} |" for row in rows),
+        ]
+    )
+    print(summary)
+    if path := os.environ.get("GITHUB_STEP_SUMMARY"):
+        with Path(path).open("a", encoding="utf-8") as file:
+            file.write(summary + "\n")
+
+    if failed:
+        sys.exit(f"GitHub calls failed for {', '.join(failed)}")
 
 
 if __name__ == "__main__":

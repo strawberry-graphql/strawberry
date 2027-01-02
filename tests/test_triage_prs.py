@@ -1,4 +1,6 @@
 import importlib.util
+import json
+import re
 import subprocess
 import sys
 from collections.abc import Callable
@@ -8,10 +10,17 @@ from types import ModuleType
 from typing import Any
 
 import pytest
-from graphql import FieldNode, InlineFragmentNode, OperationDefinitionNode, parse
+from graphql import (
+    FieldNode,
+    InlineFragmentNode,
+    IntValueNode,
+    OperationDefinitionNode,
+    parse,
+)
 from graphql.language import SelectionSetNode
 
 SCRIPT = Path(__file__).parents[1] / ".github" / "scripts" / "triage_prs.py"
+RECORDED_PR = Path(__file__).parent / "fixtures" / "triage_pull_request.json"
 REPO = "strawberry-graphql/strawberry"
 
 AUTHOR = {"__typename": "User", "login": "author"}
@@ -36,6 +45,9 @@ I ran the example
 
 ## Which AI tools did you use, and for what?
 none
+
+## Do you use Strawberry in production?
+Yes
 
 ## Before you submit
 
@@ -90,7 +102,6 @@ def make_pr(
     **fields: Any,
 ) -> dict[str, Any]:
     commit = {
-        "committedDate": ago(days=30),
         "status": {"context": {"state": pre_commit}} if pre_commit else None,
         "checkSuites": {"nodes": [GREEN] if suites is None else suites},
     }
@@ -166,7 +177,17 @@ def select(data: Any, selections: SelectionSetNode | None) -> Any:
                 result |= select(data, node.selection_set)
         elif isinstance(node, FieldNode):
             name = (node.alias or node.name).value
-            result[name] = select(data[name], node.selection_set)
+            value = data[name] if name in data else data[node.name.value]
+            limits = {
+                argument.name.value: int(argument.value.value)
+                for argument in node.arguments or []
+                if isinstance(argument.value, IntValueNode)
+            }
+            if "first" in limits:
+                value = {**value, "nodes": value["nodes"][: limits["first"]]}
+            if "last" in limits:
+                value = {**value, "nodes": value["nodes"][-limits["last"] :]}
+            result[name] = select(value, node.selection_set)
 
     return result
 
@@ -353,6 +374,28 @@ def test_recent_push_waits_for_coderabbit(
     assert github.added == label
 
 
+def test_force_push_to_a_checked_commit_waits_for_coderabbit(
+    script: ModuleType, github: FakeGitHub
+):
+    event = {"__typename": "HeadRefForcePushedEvent", "createdAt": ago(hours=1)}
+    github.prs = [make_pr(events=[event])]
+
+    script.main()
+
+    assert github.added == set()
+
+
+def test_check_that_ran_again_does_not_restart_the_wait_for_coderabbit(
+    script: ModuleType, github: FakeGitHub
+):
+    rerun = make_suite(None, created_at=ago(hours=1))
+    github.prs = [make_pr(suites=[GREEN, rerun])]
+
+    script.main()
+
+    assert github.added == {"ready-for-review"}
+
+
 @pytest.mark.parametrize(
     ("body", "missing"),
     [
@@ -362,6 +405,23 @@ def test_recent_push_waits_for_coderabbit(
             id="only-a-comment",
         ),
         pytest.param(BODY.replace("[x]", "[ ]"), '"Before you submit"', id="unticked"),
+        pytest.param(
+            BODY.replace("[x]", "[ ]").replace(
+                "## Summary", "- [x] Docs updated\n\n## Summary"
+            ),
+            '"Before you submit"',
+            id="other-checkbox-ticked",
+        ),
+        pytest.param(
+            BODY.replace("- [x]", "- [x]\n- [ ]"),
+            '"Before you submit"',
+            id="empty-checkbox-ticked-above",
+        ),
+        pytest.param(
+            BODY.replace("- [x]", "- [x] 👍\n- [ ]"),
+            '"Before you submit"',
+            id="emoji-checkbox-ticked-above",
+        ),
         pytest.param(
             BODY.replace("## What happens before and after?\n", ""),
             '"What happens before and after?"',
@@ -381,10 +441,24 @@ def test_incomplete_template_needs_author(
     assert missing in github.bodies[0]
 
 
-def test_template_with_windows_line_endings_is_complete(
-    script: ModuleType, github: FakeGitHub
+@pytest.mark.parametrize(
+    "body",
+    [
+        pytest.param(BODY.replace("\n", "\r\n"), id="windows-line-endings"),
+        pytest.param(BODY.replace("[x]", "[X]"), id="capital-x"),
+        pytest.param(BODY.replace("- [x]", "* [x]"), id="other-bullet"),
+        pytest.param(BODY.replace("and will", "and\n  will"), id="wrapped-line"),
+        pytest.param(
+            BODY.replace("`AGENTS.md`", "AGENTS.md").replace("comment.", "comment"),
+            id="other-punctuation",
+        ),
+        pytest.param(BODY.replace("Yes", "👍"), id="emoji-answer"),
+    ],
+)
+def test_template_written_differently_is_complete(
+    script: ModuleType, github: FakeGitHub, body: str
 ):
-    github.prs = [make_pr(body=BODY.replace("\n", "\r\n"))]
+    github.prs = [make_pr(body=body)]
 
     script.main()
 
@@ -413,6 +487,11 @@ def test_template_changed_after_opening_is_not_required(
             make_thread(CODERABBIT, AUTHOR, CODERABBIT),
             "ready-for-review",
             id="answered-by-author",
+        ),
+        pytest.param(
+            make_thread(CODERABBIT, *[STRANGER] * 150, AUTHOR),
+            "ready-for-review",
+            id="answered-late-in-a-long-thread",
         ),
         pytest.param(
             make_thread(CODERABBIT, MAINTAINER),
@@ -513,12 +592,71 @@ def test_pull_request_that_changes_during_the_run_is_left_alone(
     assert github.writes == []
 
 
-def test_draft_loses_its_state_label(script: ModuleType, github: FakeGitHub):
-    github.prs = [make_pr(isDraft=True, labels=["needs-author", "bug"])]
+@pytest.mark.parametrize(
+    "fields",
+    [
+        pytest.param({"author": MAINTAINER}, id="maintainer"),
+        pytest.param({"baseRefName": "feature"}, id="other-base"),
+        pytest.param({"createdAt": ago(days=90)}, id="before-the-template"),
+    ],
+)
+def test_out_of_scope_draft_keeps_its_labels(
+    script: ModuleType, github: FakeGitHub, fields: dict[str, Any]
+):
+    github.prs = [make_pr(isDraft=True, labels=["ready-for-review"], **fields)]
+
+    script.main()
+
+    assert github.writes == []
+
+
+def test_draft_loses_its_state_label_and_closing_warning(
+    script: ModuleType, github: FakeGitHub
+):
+    comment = {
+        "databaseId": 5,
+        "body": "<!-- pr-triage -->\n\nIt will be closed",
+        "createdAt": ago(days=1),
+        "author": ACTIONS,
+    }
+    github.prs = [
+        make_pr(
+            isDraft=True,
+            labels=["needs-author", "competing-pr", "bug"],
+            comments=[comment],
+        )
+    ]
 
     script.main()
 
     assert github.removed == {"needs-author"}
+    assert github.added == set()
+    assert github.bodies == ["<!-- pr-triage -->\n\nDrafts are not checked."]
+
+
+@pytest.mark.parametrize(
+    ("since", "is_checked"),
+    [
+        ("2026-06-01", True),
+        ("2026-06-02", False),
+        ("2026-06-01T12:00:00", False),
+        ("2026-06-01T12:00:00+02:00", True),
+        ("2026-06-01T12:00:00+00:00", False),
+    ],
+)
+def test_since_variable_respects_its_time_zone(
+    script: ModuleType,
+    github: FakeGitHub,
+    monkeypatch: pytest.MonkeyPatch,
+    since: str,
+    is_checked: bool,
+):
+    monkeypatch.setenv("PR_TRIAGE_SINCE", since)
+    github.prs = [make_pr(createdAt="2026-06-01T11:00:00Z")]
+
+    script.main()
+
+    assert bool(github.added) == is_checked
 
 
 def test_unknown_conflicts_are_read_again_and_then_left_alone(
@@ -692,12 +830,19 @@ def make_waiting_pr(
         "createdAt": ago(days=reminded_days_ago or 0),
         "author": ACTIONS,
     }
+    comment = {
+        "databaseId": 5,
+        "body": f"<!-- pr-triage -->\n\n<!-- head head since {ago(days=days)} -->",
+        "createdAt": ago(days=days),
+        "author": ACTIONS,
+    }
 
     return make_pr(
         **{
             "suites": [RED],
             "labels": ["needs-author"],
             "comments": [
+                comment,
                 *([reminder] if reminded_days_ago is not None else []),
                 *(comments or []),
             ],
@@ -806,24 +951,6 @@ def test_closing_is_explained_once_per_wait(
             id="reopened",
         ),
         pytest.param(
-            {
-                "events": [
-                    {"__typename": "HeadRefForcePushedEvent", "createdAt": ago(days=4)}
-                ]
-            },
-            id="force-pushed",
-        ),
-        pytest.param(
-            {
-                "suites": [
-                    make_suite(
-                        conclusion="FAILURE", required="FAILURE", created_at=ago(days=4)
-                    )
-                ]
-            },
-            id="pushed",
-        ),
-        pytest.param(
             {"suites": [GREEN], "labels": ["needs-author", "low-quality"]},
             id="only-flagged",
         ),
@@ -840,15 +967,16 @@ def test_pull_request_is_not_closed(
 
 
 @pytest.mark.usefixtures("closing")
-def test_check_that_ran_again_does_not_count_as_a_push(
-    script: ModuleType, github: FakeGitHub
-):
-    rerun = make_suite(None, created_at=ago(days=1))
-    github.prs = [make_waiting_pr(suites=[RED, rerun])]
+def test_push_restarts_the_wait_and_is_recorded(script: ModuleType, github: FakeGitHub):
+    github.prs = [make_waiting_pr(headRefOid="new")]
+    started_at = ago()
 
     script.main()
 
-    assert github.is_closed
+    (body,) = github.bodies
+    recorded = re.search(r"<!-- head new since (\S+) -->", body)
+    assert recorded
+    assert recorded[1] >= started_at
 
 
 def test_run_needs_a_start_date(script: ModuleType, github: FakeGitHub):
@@ -859,7 +987,15 @@ def test_run_needs_a_start_date(script: ModuleType, github: FakeGitHub):
 
 
 @pytest.mark.usefixtures("closing")
-@pytest.mark.parametrize("change", [{"suites": [GREEN]}, {"state": "MERGED"}])
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"suites": [GREEN]},
+        {"state": "MERGED"},
+        {"isDraft": True},
+        {"headRefOid": "new"},
+    ],
+)
 def test_pull_request_that_changes_right_before_closing_is_not_closed(
     script: ModuleType, github: FakeGitHub, change: dict[str, Any]
 ):
@@ -915,19 +1051,37 @@ def test_closing_is_off_by_default(
 
 
 @pytest.mark.usefixtures("closing")
-def test_api_failure_stops_the_run_and_still_prints_the_summary(
-    script: ModuleType, github: FakeGitHub, capsys: pytest.CaptureFixture[str]
+@pytest.mark.parametrize("failing_read", [1, 2], ids=["first-read", "before-closing"])
+def test_api_failure_skips_only_that_pull_request(
+    script: ModuleType,
+    github: FakeGitHub,
+    capsys: pytest.CaptureFixture[str],
+    failing_read: int,
 ):
     def fail(pr: dict[str, Any]) -> dict[str, Any]:
-        if pr["number"] == 2:
+        if github.reads == [1] * failing_read:
             raise subprocess.CalledProcessError(1, "gh")
         return pr
 
-    github.prs = [make_pr(1, labels=["ready-for-review"]), make_waiting_pr(number=2)]
+    github.prs = [make_waiting_pr(number=1), make_pr(2)]
     github.on_read = fail
 
-    with pytest.raises(subprocess.CalledProcessError):
+    with pytest.raises(SystemExit, match="#1"):
         script.main()
 
-    assert github.writes == []
-    assert "| #1 | ready-for-review |" in capsys.readouterr().out
+    assert not github.is_closed
+    assert github.added == {"ready-for-review"}
+    assert "| #2 | ready-for-review |" in capsys.readouterr().out
+
+
+def test_response_recorded_from_github(script: ModuleType, github: FakeGitHub):
+    recorded = json.loads(RECORDED_PR.read_text(encoding="utf-8"))
+    github.template_dates = ["2026-01-01T00:00:00Z"]
+    github.prs = [recorded]
+
+    script.main()
+
+    assert github.added == {"needs-author"}
+    assert "#discussion_r5011994031, " in github.bodies[0]
+    assert "#discussion_r5122047203" in github.bodies[0]
+    assert "Fix the failing checks" not in github.bodies[0]

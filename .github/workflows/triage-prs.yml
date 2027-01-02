@@ -21,7 +21,10 @@ concurrency:
 jobs:
   triage:
     name: Triage
-    if: github.repository_owner == 'strawberry-graphql'
+    # A manual run can pick any branch
+    if: >-
+      github.repository_owner == 'strawberry-graphql'
+      && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
@@ -41,8 +44,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           PR_TRIAGE_DRY_RUN: ${{ inputs.dry-run || false }}
-          # Close pull requests that wait too long for their author
-          PR_TRIAGE_CLOSE: ${{ vars.PR_TRIAGE_CLOSE }}
+          # Set the repository variable to `false` to stop closing pull requests
+          PR_TRIAGE_CLOSE: ${{ vars.PR_TRIAGE_CLOSE || 'true' }}
           # Skip pull requests opened before this date. Defaults to the day the
           # pull request template was added.
           PR_TRIAGE_SINCE: ${{ vars.PR_TRIAGE_SINCE }}

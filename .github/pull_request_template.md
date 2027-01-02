@@ -23,6 +23,10 @@ See "Pull requests" in CONTRIBUTING.md for what happens after you open it.
 
 <!-- Write "none" if you didn't use any. -->
 
+## Do you use Strawberry in production?
+
+<!-- We like to know who uses it, and for what. "No" is fine too. -->
+
 ## Before you submit
 
 - [ ] I read the whole diff, followed `AGENTS.md`, and will fix or answer every review comment.
