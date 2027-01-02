@@ -62,6 +62,12 @@ class Book:
         return Book(id=id, title="My Book")
 ```
 
+`resolve_reference` can also return a plain Python object (such as an ORM model
+or `SimpleNamespace`) instead of an instance of the Strawberry entity class.
+Strawberry uses the entity representation's `__typename` to resolve it as that
+entity and resolves its fields using `default_resolver` and any inline field
+resolvers, as with regular fields.
+
 Strawberry provides a default implementation of `resolve_reference` that
 instantiates the object type using the data coming from the key. This means that
 you can omit the `resolve_reference` method if you don't need to fetch any
