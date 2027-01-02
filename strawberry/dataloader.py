@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import dataclasses
 from abc import ABC, abstractmethod
 from asyncio import create_task, gather, get_event_loop
@@ -202,6 +203,167 @@ class AbstractCache(ABC, Generic[K, T]):
         pass
 
 
+class AbstractValueCache(ABC, Generic[K, T]):
+    """A cache storing resolved values instead of pending futures.
+
+    Use this when the cache is backed by a persistent store such as Redis.
+    `get` returns `None` on a cache miss.
+    """
+
+    @abstractmethod
+    def get(self, key: K) -> T | None:
+        pass
+
+    @abstractmethod
+    def set(self, key: K, value: T) -> None:
+        pass
+
+    @abstractmethod
+    def delete(self, key: K) -> None:
+        pass
+
+    @abstractmethod
+    def clear(self) -> None:
+        pass
+
+    def cache_key(self, key: K) -> Hashable:
+        """Return the canonical identity used to track `key` in memory.
+
+        Override when the backing cache normalizes keys (for example storing
+        strings lowercased), so pending loads are tracked under the same
+        identity as the stored entries.
+        """
+        return key
+
+
+_MAPPING_KEY_TAG = object()
+_LIST_KEY_TAG = object()
+_TUPLE_KEY_TAG = object()
+_SET_KEY_TAG = object()
+_FROZENSET_KEY_TAG = object()
+
+
+class _EqualityKey:
+    """Hashable wrapper that preserves equality for unhashable keys."""
+
+    __slots__ = ("value",)
+
+    def __init__(self, value: Any) -> None:
+        self.value = value
+
+    def __hash__(self) -> int:
+        return 0
+
+    def __eq__(self, other: object) -> bool:
+        if not isinstance(other, _EqualityKey):
+            return NotImplemented
+        result = self.value == other.value
+        if result is NotImplemented:
+            return False
+        return bool(result)
+
+
+def _freeze_cache_key(value: Any) -> Hashable:
+    try:
+        hash(value)
+    except TypeError:
+        pass
+    else:
+        return value
+
+    value_type = type(value)
+    if value_type is dict:
+        return (
+            _MAPPING_KEY_TAG,
+            frozenset(
+                (_freeze_cache_key(key), _freeze_cache_key(item))
+                for key, item in value.items()
+            ),
+        )
+    if value_type is list or (
+        isinstance(value, list) and value_type.__eq__ is list.__eq__
+    ):
+        return (_LIST_KEY_TAG, tuple(_freeze_cache_key(item) for item in value))
+    if value_type is tuple:
+        return (_TUPLE_KEY_TAG, tuple(_freeze_cache_key(item) for item in value))
+    if value_type is set:
+        return frozenset(_freeze_cache_key(item) for item in value)
+    if value_type is frozenset:
+        return (
+            _FROZENSET_KEY_TAG,
+            frozenset(_freeze_cache_key(item) for item in value),
+        )
+
+    return _EqualityKey(value)
+
+
+class _ValueCacheAdapter(AbstractCache[K, T]):
+    """Adapt a value-based cache to the future-based internal cache contract."""
+
+    def __init__(
+        self,
+        cache_map: AbstractValueCache[K, T],
+        get_loop: Callable[[], AbstractEventLoop],
+    ) -> None:
+        self.cache_map = cache_map
+        self._get_loop = get_loop
+        self._pending: dict[Hashable, Future[T]] = {}
+
+    def _pending_key(self, key: K) -> Hashable:
+        return _freeze_cache_key(self.cache_map.cache_key(key))
+
+    def get(self, key: K) -> Future[T] | None:
+        pending_key = self._pending_key(key)
+        pending = self._pending.get(pending_key)
+        if pending is not None:
+            if not pending.done():
+                return pending
+            if pending.cancelled() or pending.exception() is not None:
+                self._pending.pop(pending_key, None)
+            else:
+                return pending
+
+        value = self.cache_map.get(key)
+        if value is None:
+            return None
+
+        future: Future[T] = self._get_loop().create_future()
+        future.set_result(value)
+        return future
+
+    def set(self, key: K, value: Future[T]) -> None:
+        pending_key = self._pending_key(key)
+        if value.done():
+            self._pending.pop(pending_key, None)
+            self._store_result(key, value)
+            return
+
+        self._pending[pending_key] = value
+
+        def _on_done(future: Future[T]) -> None:
+            if self._pending.get(pending_key) is not future:
+                return
+            self._pending.pop(pending_key, None)
+            self._store_result(key, future)
+
+        value.add_done_callback(_on_done)
+
+    def _store_result(self, key: K, future: Future[T]) -> None:
+        if future.cancelled() or future.exception() is not None:
+            return
+        self.cache_map.set(key, future.result())
+
+    def delete(self, key: K) -> None:
+        pending_key = self._pending_key(key)
+        self._pending.pop(pending_key, None)
+        with contextlib.suppress(KeyError):
+            self.cache_map.delete(key)
+
+    def clear(self) -> None:
+        self._pending.clear()
+        self.cache_map.clear()
+
+
 class DefaultCache(AbstractCache[K, T]):
     def __init__(self, cache_key_fn: Callable[[K], Hashable] | None = None) -> None:
         self.cache_key_fn: Callable[[K], Hashable] = (
@@ -235,7 +397,7 @@ class DataLoader(Generic[K, T]):
         max_batch_size: int | None = None,
         cache: bool = True,
         loop: AbstractEventLoop | None = None,
-        cache_map: AbstractCache[K, T] | None = None,
+        cache_map: AbstractCache[K, T] | AbstractValueCache[K, T] | None = None,
         cache_key_fn: Callable[[K], Hashable] | None = None,
     ) -> None: ...
 
@@ -247,7 +409,7 @@ class DataLoader(Generic[K, T]):
         max_batch_size: int | None = None,
         cache: bool = True,
         loop: AbstractEventLoop | None = None,
-        cache_map: AbstractCache[K, T] | None = None,
+        cache_map: AbstractCache[K, T] | AbstractValueCache[K, T] | None = None,
         cache_key_fn: Callable[[K], Hashable] | None = None,
     ) -> None: ...
 
@@ -257,7 +419,7 @@ class DataLoader(Generic[K, T]):
         max_batch_size: int | None = None,
         cache: bool = True,
         loop: AbstractEventLoop | None = None,
-        cache_map: AbstractCache[K, T] | None = None,
+        cache_map: AbstractCache[K, T] | AbstractValueCache[K, T] | None = None,
         cache_key_fn: Callable[[K], Hashable] | None = None,
     ):
         self.load_fn = load_fn
@@ -268,9 +430,12 @@ class DataLoader(Generic[K, T]):
         self.cache = cache
 
         if self.cache:
-            self.cache_map = (
-                DefaultCache(cache_key_fn) if cache_map is None else cache_map
-            )
+            if cache_map is None:
+                self.cache_map = DefaultCache(cache_key_fn)
+            elif isinstance(cache_map, AbstractValueCache):
+                self.cache_map = _ValueCacheAdapter(cache_map, lambda: self.loop)
+            else:
+                self.cache_map = cache_map
 
     @property
     def loop(self) -> AbstractEventLoop:
@@ -460,6 +625,7 @@ async def dispatch_batch(loader: DataLoader, batch: Batch) -> None:
 
 __all__ = [
     "AbstractCache",
+    "AbstractValueCache",
     "Batch",
     "DataLoader",
     "DefaultCache",

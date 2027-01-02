@@ -3,12 +3,18 @@ import gc
 import weakref
 from asyncio.futures import Future
 from collections.abc import Awaitable, Callable
+from dataclasses import dataclass, field
 from typing import Any, Optional, cast
 
 import pytest
 from pytest_mock import MockerFixture
 
-from strawberry.dataloader import AbstractCache, DataLoader, DefaultCache
+from strawberry.dataloader import (
+    AbstractCache,
+    AbstractValueCache,
+    DataLoader,
+    DefaultCache,
+)
 from strawberry.exceptions import WrongNumberOfResultsReturned
 
 IDXType = Callable[[list[int]], Awaitable[list[int]]]
@@ -631,6 +637,315 @@ async def test_cache_override():
 
     data = await loader.load((1, 2, 3))  # type: ignore
     assert await custom_cache.get((1, 2, 3)) == data  # type: ignore
+
+
+@pytest.mark.asyncio
+async def test_value_cache_stores_resolved_values():
+    class ValueCache(AbstractValueCache[int, int]):
+        def __init__(self):
+            self.cache: dict[int, int] = {}
+
+        def get(self, key: int) -> int | None:
+            return self.cache.get(key)
+
+        def set(self, key: int, value: int) -> None:
+            self.cache[key] = value
+
+        def delete(self, key: int) -> None:
+            del self.cache[key]
+
+        def clear(self) -> None:
+            self.cache.clear()
+
+    calls: list[list[int]] = []
+
+    async def load(keys: list[int]) -> list[int]:
+        calls.append(keys)
+        return keys
+
+    cache = ValueCache()
+    loader = DataLoader(load_fn=load, cache_map=cache)
+
+    assert await loader.load(1) == 1
+    assert cache.cache == {1: 1}
+    assert await loader.load(1) == 1
+    assert calls == [[1]]
+
+    assert await loader.load_many([1, 2, 1]) == [1, 2, 1]
+    assert cache.cache == {1: 1, 2: 2}
+    assert calls == [[1], [2]]
+
+    loader.clear(1)
+    assert cache.cache == {2: 2}
+    loader.clear_many([2])
+    assert cache.cache == {}
+
+    loader.prime(3, 30)
+    assert cache.cache == {3: 30}
+    assert await loader.load(3) == 30
+    assert calls == [[1], [2]]
+
+    loader.clear_all()
+    assert cache.cache == {}
+    assert await loader.load(3) == 3
+    assert calls == [[1], [2], [3]]
+
+
+@pytest.mark.asyncio
+async def test_value_cache_does_not_store_failed_loads():
+    class ValueCache(AbstractValueCache[int, int]):
+        def __init__(self):
+            self.cache: dict[int, int] = {}
+
+        def get(self, key: int) -> int | None:
+            return self.cache.get(key)
+
+        def set(self, key: int, value: int) -> None:
+            self.cache[key] = value
+
+        def delete(self, key: int) -> None:
+            del self.cache[key]
+
+        def clear(self) -> None:
+            self.cache.clear()
+
+    calls: list[list[int]] = []
+
+    async def load(keys: list[int]) -> list[int | BaseException]:
+        calls.append(keys)
+        return [ValueError("boom")]
+
+    cache = ValueCache()
+    loader = DataLoader(load_fn=load, cache_map=cache)
+
+    with pytest.raises(ValueError, match="boom"):
+        await loader.load(1)
+
+    assert cache.cache == {}
+    with pytest.raises(ValueError, match="boom"):
+        await loader.load(1)
+
+    assert calls == [[1], [1]]
+
+
+@pytest.mark.asyncio
+async def test_value_cache_clear_pending_load_is_not_cached_afterwards():
+    class ValueCache(AbstractValueCache[int, int]):
+        def __init__(self):
+            self.cache: dict[int, int] = {}
+
+        def get(self, key: int) -> int | None:
+            return self.cache.get(key)
+
+        def set(self, key: int, value: int) -> None:
+            self.cache[key] = value
+
+        def delete(self, key: int) -> None:
+            del self.cache[key]
+
+        def clear(self) -> None:
+            self.cache.clear()
+
+    started = asyncio.Event()
+    finish = asyncio.Event()
+    calls: list[list[int]] = []
+
+    async def load(keys: list[int]) -> list[int]:
+        calls.append(keys)
+        started.set()
+        await finish.wait()
+        return keys
+
+    cache = ValueCache()
+    loader = DataLoader(load_fn=load, cache_map=cache)
+
+    first = loader.load(1)
+    second = loader.load(1)
+    await started.wait()
+
+    loader.clear(1)
+    finish.set()
+
+    assert await asyncio.gather(first, second) == [1, 1]
+    assert cache.cache == {}
+    assert await loader.load(1) == 1
+    assert calls == [[1], [1]]
+
+
+@pytest.mark.asyncio
+async def test_value_cache_supports_unhashable_keys():
+    class UnhashableValueCache(AbstractValueCache[dict[str, int], int]):
+        def __init__(self):
+            self.cache: dict[tuple[tuple[str, int], ...], int] = {}
+
+        def _k(self, key: dict[str, int]) -> tuple[tuple[str, int], ...]:
+            return tuple(sorted(key.items()))
+
+        def get(self, key: dict[str, int]) -> int | None:
+            return self.cache.get(self._k(key))
+
+        def set(self, key: dict[str, int], value: int) -> None:
+            self.cache[self._k(key)] = value
+
+        def delete(self, key: dict[str, int]) -> None:
+            del self.cache[self._k(key)]
+
+        def clear(self) -> None:
+            self.cache.clear()
+
+    calls: list[list[dict[str, int]]] = []
+
+    async def load(keys: list[dict[str, int]]) -> list[int]:
+        calls.append(keys)
+        return [key["id"] for key in keys]
+
+    loader = DataLoader(load_fn=load, cache_map=UnhashableValueCache())
+
+    assert await loader.load({"id": 1}) == 1
+    assert await loader.load_many([{"id": 1}, {"id": 2}]) == [1, 2]
+    assert calls == [[{"id": 1}], [{"id": 2}]]
+
+
+@pytest.mark.asyncio
+async def test_value_cache_normalizes_pending_key_identity():
+    class LowercaseValueCache(AbstractValueCache[str, str]):
+        def __init__(self):
+            self.cache: dict[str, str] = {}
+
+        def cache_key(self, key: str) -> str:
+            return key.lower()
+
+        def get(self, key: str) -> str | None:
+            return self.cache.get(key.lower())
+
+        def set(self, key: str, value: str) -> None:
+            self.cache[key.lower()] = value
+
+        def delete(self, key: str) -> None:
+            del self.cache[key.lower()]
+
+        def clear(self) -> None:
+            self.cache.clear()
+
+    started = asyncio.Event()
+    finish = asyncio.Event()
+    calls: list[list[str]] = []
+
+    async def load(keys: list[str]) -> list[str]:
+        calls.append(keys)
+        started.set()
+        await finish.wait()
+        return [key.upper() for key in keys]
+
+    cache = LowercaseValueCache()
+    loader = DataLoader(load_fn=load, cache_map=cache)
+
+    first = loader.load("abc")
+    second = loader.load("ABC")
+    await started.wait()
+
+    loader.clear("AbC")
+    finish.set()
+
+    assert await asyncio.gather(first, second) == ["ABC", "ABC"]
+    assert cache.cache == {}
+    assert await loader.load("abc") == "ABC"
+    assert calls == [["abc"], ["abc"]]
+
+
+@pytest.mark.asyncio
+async def test_value_cache_delete_missing_key_after_failed_load():
+    class StrictValueCache(AbstractValueCache[int, int]):
+        def __init__(self):
+            self.cache: dict[int, int] = {}
+
+        def get(self, key: int) -> int | None:
+            return self.cache.get(key)
+
+        def set(self, key: int, value: int) -> None:
+            self.cache[key] = value
+
+        def delete(self, key: int) -> None:
+            del self.cache[key]
+
+        def clear(self) -> None:
+            self.cache.clear()
+
+    async def load(keys: list[int]) -> list[int | BaseException]:
+        return [RuntimeError("fail") for _ in keys]
+
+    loader = DataLoader(load_fn=load, cache_map=StrictValueCache())
+
+    with pytest.raises(RuntimeError, match="fail"):
+        await loader.load(1)
+
+    loader.clear(1)
+    loader.clear(999)
+
+
+@pytest.mark.asyncio
+async def test_value_cache_preserves_custom_container_subclass_identity():
+    class TaggedTuple(tuple):  # noqa: SLOT001
+        def __new__(cls, ns: str, value: int):
+            obj = super().__new__(cls, (value,))
+            obj.ns = ns
+            return obj
+
+        def __hash__(self) -> int:
+            return hash((self.ns, tuple.__getitem__(self, 0)))
+
+        def __eq__(self, other: object) -> bool:
+            return (
+                isinstance(other, TaggedTuple)
+                and self.ns == other.ns
+                and tuple.__eq__(self, other)
+            )
+
+    class TaggedList(list):
+        __hash__ = None
+
+        def __init__(self, ns: str, value: int):
+            super().__init__([value])
+            self.ns = ns
+
+        def __eq__(self, other: object) -> bool:
+            return (
+                isinstance(other, TaggedList)
+                and self.ns == other.ns
+                and list.__eq__(self, other)
+            )
+
+    class EqualityValueCache(AbstractValueCache[object, str]):
+        def __init__(self):
+            self.entries: list[tuple[object, str]] = []
+
+        def get(self, key: object) -> str | None:
+            for stored, val in self.entries:
+                if stored == key:
+                    return val
+            return None
+
+        def set(self, key: object, value: str) -> None:
+            self.entries.append((key, value))
+
+        def delete(self, key: object) -> None:
+            self.entries = [(k, v) for k, v in self.entries if k != key]
+
+        def clear(self) -> None:
+            self.entries.clear()
+
+    async def load(keys: list[object]) -> list[str]:
+        return [key.ns for key in keys]
+
+    loader = DataLoader(load_fn=load, cache_map=EqualityValueCache())
+    assert await loader.load_many([TaggedTuple("A", 1), TaggedTuple("B", 1)]) == [
+        "A",
+        "B",
+    ]
+    assert await loader.load_many([TaggedList("A", 1), TaggedList("B", 1)]) == [
+        "A",
+        "B",
+    ]
 
 
 @pytest.mark.asyncio
@@ -1329,3 +1644,155 @@ async def test_prime_falls_back_to_direct_match_for_overridden_default_cache(
     assert await pending_bob == "primed-Bob"
     assert await loader.load("alice") == "primed-alice"
     assert calls == [["Alice"]]
+
+
+@pytest.mark.asyncio
+async def test_value_cache_preserves_hashable_tuple_subclass_identity():
+    class CaseInsensitiveKey(tuple[str, ...]):
+        __slots__ = ()
+
+        def __new__(cls, value: str):
+            return super().__new__(cls, (value,))
+
+        def __hash__(self) -> int:
+            return hash(self[0].lower())
+
+        def __eq__(self, other: object) -> bool:
+            if isinstance(other, CaseInsensitiveKey):
+                return self[0].lower() == other[0].lower()
+            return NotImplemented
+
+        def __repr__(self) -> str:
+            return f"CaseInsensitiveKey({self[0]!r})"
+
+    class IdentityValueCache(AbstractValueCache[CaseInsensitiveKey, int]):
+        def __init__(self):
+            self.cache: list[tuple[CaseInsensitiveKey, int]] = []
+
+        def get(self, key: CaseInsensitiveKey) -> int | None:
+            for stored_key, value in self.cache:
+                if stored_key == key:
+                    return value
+            return None
+
+        def set(self, key: CaseInsensitiveKey, value: int) -> None:
+            self.cache.append((key, value))
+
+        def delete(self, key: CaseInsensitiveKey) -> None:
+            self.cache = [
+                (stored_key, value)
+                for stored_key, value in self.cache
+                if stored_key != key
+            ]
+
+        def clear(self) -> None:
+            self.cache.clear()
+
+    calls: list[list[CaseInsensitiveKey]] = []
+
+    async def load(keys: list[CaseInsensitiveKey]) -> list[int]:
+        calls.append(keys)
+        return [len(key[0]) for key in keys]
+
+    loader = DataLoader(
+        load_fn=load,
+        cache_map=IdentityValueCache(),
+    )
+
+    first = loader.load(CaseInsensitiveKey("AbC"))
+    second = loader.load(CaseInsensitiveKey("abc"))
+
+    assert await asyncio.gather(first, second) == [3, 3]
+    assert calls == [[CaseInsensitiveKey("abc")]]
+    assert await loader.load(CaseInsensitiveKey("ABC")) == 3
+    assert len(calls) == 1
+
+
+@pytest.mark.asyncio
+async def test_value_cache_preserves_unhashable_object_key_identity():
+    @dataclass
+    class Key:
+        id: int = field(repr=False)
+
+    class EqualityValueCache(AbstractValueCache[Key, int]):
+        def __init__(self):
+            self.cache: list[tuple[Key, int]] = []
+
+        def get(self, key: Key) -> int | None:
+            for stored_key, value in self.cache:
+                if stored_key == key:
+                    return value
+            return None
+
+        def set(self, key: Key, value: int) -> None:
+            self.cache.append((key, value))
+
+        def delete(self, key: Key) -> None:
+            self.cache = [
+                (stored_key, value)
+                for stored_key, value in self.cache
+                if stored_key != key
+            ]
+
+        def clear(self) -> None:
+            self.cache.clear()
+
+    calls: list[list[Key]] = []
+
+    async def load(keys: list[Key]) -> list[int]:
+        calls.append(keys)
+        return [key.id for key in keys]
+
+    loader = DataLoader(load_fn=load, cache_map=EqualityValueCache())
+
+    assert await loader.load_many([Key(1), Key(2), Key(1)]) == [1, 2, 1]
+    assert calls == [[Key(1), Key(2)]]
+    assert await loader.load(Key(1)) == 1
+    assert len(calls) == 1
+
+
+@pytest.mark.asyncio
+async def test_value_cache_clear_matches_equal_list_subclass_and_frozenset():
+    class Key(list):
+        pass
+
+    class EqualityValueCache(AbstractValueCache[Any, str]):
+        def __init__(self):
+            self.cache: list[tuple[Any, str]] = []
+
+        def get(self, key: Any) -> str | None:
+            for stored_key, value in self.cache:
+                if stored_key == key:
+                    return value
+            return None
+
+        def set(self, key: Any, value: str) -> None:
+            self.cache.append((key, value))
+
+        def delete(self, key: Any) -> None:
+            self.cache = [
+                (stored_key, value)
+                for stored_key, value in self.cache
+                if stored_key != key
+            ]
+
+        def clear(self) -> None:
+            self.cache.clear()
+
+    gate = asyncio.Event()
+
+    async def load(keys: list[Any]) -> list[str]:
+        await gate.wait()
+        return ["old" for _ in keys]
+
+    cache = EqualityValueCache()
+    loader = DataLoader(load_fn=load, cache_map=cache)
+    task_list = loader.load([1])
+    task_set = loader.load({1})
+    await asyncio.sleep(0)
+    loader.clear(Key([1]))
+    loader.clear(frozenset({1}))
+    gate.set()
+    assert await task_list == "old"
+    assert await task_set == "old"
+    assert cache.cache == []
