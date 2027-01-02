@@ -3,6 +3,7 @@ from __future__ import annotations
 import abc
 import asyncio
 import contextlib
+import re
 from collections.abc import AsyncGenerator, Callable, Iterable, Mapping
 from typing import TYPE_CHECKING, Any, ClassVar
 
@@ -24,8 +25,19 @@ MultipartDataStream = Callable[[], AsyncGenerator[object, None]]
 MultipartTextStream = Callable[[], AsyncGenerator[str, None]]
 
 
+_MIME_TOKEN = re.compile(r"[!#$%&'*+.^_`|~0-9A-Za-z-]+")
+
+
+def _quote_mime_parameter(value: str) -> str:
+    if _MIME_TOKEN.fullmatch(value):
+        return value
+    escaped = value.replace("\\", "\\\\").replace('"', '\\"')
+    return f'"{escaped}"'
+
+
 def _multipart_subscription_content_type(separator: str) -> str:
-    return f"multipart/mixed;boundary={separator};subscriptionSpec=1.0,application/json"
+    boundary = _quote_mime_parameter(separator)
+    return f"multipart/mixed;boundary={boundary};subscriptionSpec=1.0,application/json"
 
 
 MULTIPART_SUBSCRIPTION_CONTENT_TYPE = _multipart_subscription_content_type(
@@ -106,6 +118,41 @@ class HTTPStreamTransport(abc.ABC):
     def heartbeat_message(self, encode_json: JSONEncoder) -> str: ...
 
 
+def _split_accept_header(accept: str) -> list[str]:
+    """Split an HTTP Accept header into media ranges on commas outside quoted strings."""
+    parts: list[str] = []
+    current: list[str] = []
+    in_quotes = False
+    escaped = False
+
+    for char in accept:
+        if escaped:
+            current.append(char)
+            escaped = False
+        elif char == "\\" and in_quotes:
+            current.append(char)
+            escaped = True
+        elif char == '"':
+            in_quotes = not in_quotes
+            current.append(char)
+        elif char == "," and not in_quotes:
+            parts.append("".join(current))
+            current = []
+        else:
+            current.append(char)
+
+    parts.append("".join(current))
+    return parts
+
+
+def _is_rejected_media_range(params: dict[str, str]) -> bool:
+    """Whether the media range declares `q=0`, meaning the client refuses it."""
+    try:
+        return float(params.get("q", "1").strip("'\"")) == 0
+    except ValueError:
+        return False
+
+
 class MultipartSubscriptionTransport(MultipartTransport, HTTPStreamTransport):
     protocol: ClassVar[GraphQLRequestProtocol] = "multipart-subscription"
     batching_error: ClassVar[str] = (
@@ -129,15 +176,20 @@ class MultipartSubscriptionTransport(MultipartTransport, HTTPStreamTransport):
 
         return (
             content_type == "multipart/mixed"
-            and (
-                "boundary" not in params
-                or params["boundary"] == MULTIPART_SUBSCRIPTION_BOUNDARY
-            )
+            and ("boundary" not in params or params["boundary"] == self.separator)
             and subscription_spec.startswith("1.0")
         )
 
     def accepts(self, accept: str) -> bool:
-        return self.accepts_content_type(*parse_content_type(accept))
+        for part in _split_accept_header(accept):
+            if not (media_range := part.strip()):
+                continue
+            content_type, params = parse_content_type(media_range)
+            if _is_rejected_media_range(params):
+                continue
+            if self.accepts_content_type(content_type, params):
+                return True
+        return False
 
     def allowed_operation_types(
         self, allowed_operation_types: set[OperationType]
