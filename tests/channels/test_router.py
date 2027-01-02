@@ -1,12 +1,16 @@
+import json
+from io import BytesIO
 from unittest import mock
 
 import pytest
+from channels.testing import HttpCommunicator
 
 from strawberry.subscriptions import (
     GRAPHQL_SSE_PROTOCOL,
     GRAPHQL_TRANSPORT_WS_PROTOCOL,
     GRAPHQL_WS_PROTOCOL,
 )
+from tests.http.clients.channels import create_multipart_request_body
 from tests.views.schema import schema
 
 
@@ -40,6 +44,7 @@ def test_included_paths(ws_asgi: mock.Mock, http_asgi: mock.Mock, pattern: str):
     http_asgi.assert_called_once_with(
         schema=schema,
         subscription_protocols=protocols,
+        multipart_uploads_enabled=False,
     )
     ws_asgi.assert_called_once_with(
         schema=schema,
@@ -90,6 +95,7 @@ def test_included_paths_with_django_app(
     http_asgi.assert_called_once_with(
         schema=schema,
         subscription_protocols=protocols,
+        multipart_uploads_enabled=False,
     )
     ws_asgi.assert_called_once_with(
         schema=schema,
@@ -121,3 +127,53 @@ def test_passes_allowed_origins_to_the_websocket_consumer(ws_asgi: mock.Mock):
     GraphQLProtocolTypeRouter(schema, allowed_origins=["https://app.example.com"])
 
     assert ws_asgi.call_args.kwargs["allowed_origins"] == ["https://app.example.com"]
+
+
+@mock.patch("strawberry.channels.router.GraphQLHTTPConsumer.as_asgi")
+def test_passes_multipart_uploads_enabled_to_the_http_consumer(http_asgi: mock.Mock):
+    from strawberry.channels.router import GraphQLProtocolTypeRouter
+
+    http_asgi.return_value = _fake_asgi()
+
+    GraphQLProtocolTypeRouter(schema, multipart_uploads_enabled=True)
+
+    assert http_asgi.call_args.kwargs["multipart_uploads_enabled"] is True
+
+
+@pytest.mark.parametrize("multipart_uploads_enabled", [False, True])
+async def test_multipart_upload_through_router(multipart_uploads_enabled: bool):
+    from strawberry.channels.router import GraphQLProtocolTypeRouter
+
+    router = GraphQLProtocolTypeRouter(
+        schema,
+        multipart_uploads_enabled=multipart_uploads_enabled,
+    )
+
+    query = "mutation($textFile: Upload!) { readText(textFile: $textFile) }"
+    body: dict[str, object] = {
+        "operations": json.dumps({"query": query, "variables": {"textFile": None}}),
+        "map": json.dumps({"textFile": ["variables.textFile"]}),
+    }
+    headers, request_body = create_multipart_request_body(
+        body,
+        {"textFile": BytesIO(b"strawberry")},
+    )
+    header_tuples = [(k.encode(), v.encode()) for k, v in headers]
+
+    communicator = HttpCommunicator(
+        router,
+        "POST",
+        "/graphql",
+        body=request_body,
+        headers=header_tuples,
+    )
+    response = await communicator.get_response()
+
+    if multipart_uploads_enabled:
+        assert response["status"] == 200
+        payload = json.loads(response["body"])
+        assert payload.get("errors") is None
+        assert payload["data"] == {"readText": "strawberry"}
+    else:
+        assert response["status"] == 400
+        assert response["body"] == b"Unsupported content type"
