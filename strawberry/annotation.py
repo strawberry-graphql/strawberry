@@ -164,8 +164,6 @@ class StrawberryAnnotation:
         # If this is a generic field, try to resolve it using its origin's
         # specialized type_var_map
         if type_definition is not None and self._is_type_generic(resolved):
-            from strawberry.types.base import StrawberryType
-
             # the type parameters of the class declaring the field, so that fields
             # of different generic bases get their own arguments, even when their
             # type parameters have the same name
@@ -174,35 +172,92 @@ class StrawberryAnnotation:
                 if origin is not None
                 else None
             )
-            if (
-                base_type_var_map
-                and isinstance(resolved, StrawberryType)
-                and all(
-                    type_param.__name__ in base_type_var_map
-                    for type_param in resolved.type_params
-                )
+            if base_type_var_map and all(
+                type_param.__name__ in base_type_var_map
+                for type_param in self._get_type_params(resolved)
             ):
-                resolved = resolved.copy_with(base_type_var_map)
+                resolved = self._copy_generic_with_type_var_map(
+                    resolved, base_type_var_map
+                )
 
             specialized_type_var_map = type_definition.specialized_type_var_map
-            if (
-                self._is_type_generic(resolved)
-                and specialized_type_var_map
-                and isinstance(resolved, StrawberryType)
-            ):
-                resolved = resolved.copy_with(specialized_type_var_map)
+            if self._is_type_generic(resolved) and specialized_type_var_map:
+                resolved = self._copy_generic_with_type_var_map(
+                    resolved, specialized_type_var_map
+                )
 
             # If the field is still generic, try to resolve it from the type_definition
             # that is asking for it.
-            if (
-                self._is_type_generic(resolved)
-                and type_definition.type_var_map
-                and isinstance(resolved, StrawberryType)
-            ):
-                resolved = resolved.copy_with(type_definition.type_var_map)
+            if self._is_type_generic(resolved) and type_definition.type_var_map:
+                resolved = self._copy_generic_with_type_var_map(
+                    resolved, type_definition.type_var_map
+                )
 
             # Resolve the type again to resolve any `Annotated` types
             resolved = self._resolve_evaled_type(resolved)
+
+        return resolved
+
+    def _get_type_params(self, resolved: Any) -> list[TypeVar]:
+        from strawberry.types.base import StrawberryType
+
+        if isinstance(resolved, StrawberryType):
+            return resolved.type_params
+        if self._is_graphql_generic(resolved):
+            return list(getattr(resolved, "__parameters__", ()))
+        return []
+
+    def _copy_generic_with_type_var_map(
+        self, resolved: Any, type_var_map: abc.Mapping[str, Any]
+    ) -> Any:
+        from strawberry.types.base import StrawberryType
+
+        if isinstance(resolved, StrawberryType):
+            return resolved.copy_with(type_var_map)
+
+        if is_type_var(resolved) and resolved.__name__ in type_var_map:
+            return type_var_map[resolved.__name__]
+
+        origin_type = get_origin(resolved)
+        if origin_type is not None:
+            type_args = get_args(resolved)
+            new_args = [
+                self._copy_generic_with_type_var_map(arg, type_var_map)
+                for arg in type_args
+            ]
+
+            if self._is_graphql_generic(resolved) and has_object_definition(
+                origin_type
+            ):
+                if any(is_type_var(a) for a in new_args):
+                    return (
+                        origin_type[new_args[0]]
+                        if len(new_args) == 1
+                        else origin_type[tuple(new_args)]
+                    )
+                if not any(isinstance(a, StrawberryType) for a in new_args):
+                    specialized = (
+                        origin_type[new_args[0]]
+                        if len(new_args) == 1
+                        else origin_type[tuple(new_args)]
+                    )
+                    return self.create_concrete_type(specialized)
+                declared_params = getattr(origin_type, "__parameters__", ())
+                param_map = dict(
+                    zip(
+                        (p.__name__ for p in declared_params),
+                        new_args,
+                        strict=False,
+                    )
+                )
+                return origin_type.__strawberry_definition__.copy_with(param_map)
+
+            if new_args != list(type_args):
+                return (
+                    origin_type[new_args[0]]
+                    if len(new_args) == 1
+                    else origin_type[tuple(new_args)]
+                )
 
         return resolved
 
