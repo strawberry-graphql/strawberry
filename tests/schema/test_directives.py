@@ -915,3 +915,197 @@ async def test_directives_on_merged_fields(query: str, expected: str, is_async: 
     assert result.errors is None
     assert result.data is not None
     assert list(result.data.values()) == [expected]
+
+
+@pytest.mark.asyncio
+async def test_stream_directive_with_custom_directives():
+    @strawberry.directive(locations=[DirectiveLocation.FIELD])
+    def uppercase(value: DirectiveValue[str]) -> str:
+        return value.upper()
+
+    @strawberry.type
+    class Query:
+        @strawberry.field
+        def greeting(self) -> str:
+            return "hello"
+
+        @strawberry.field
+        async def items(self) -> strawberry.Streamable[str]:
+            for item in ["a", "b", "c"]:
+                yield item
+
+    schema = strawberry.Schema(
+        query=Query,
+        directives=[uppercase],
+        config=StrawberryConfig(enable_experimental_incremental_execution=True),
+    )
+
+    results = [
+        result
+        async for result in await schema.stream(
+            "{ greeting @uppercase items @stream(initialCount: 1) }"
+        )
+    ]
+
+    assert results[0].errors is None
+    assert results[0].data == {"greeting": "HELLO", "items": ["a"]}
+    assert results[0].has_next is True
+
+    streamed_items = [
+        item
+        for result in results[1:]
+        for inc in (result.incremental or [])
+        for item in (inc.items or [])
+    ]
+    assert streamed_items == ["b", "c"]
+    assert results[-1].has_next is False
+
+
+@pytest.mark.asyncio
+async def test_stream_directive_combined_with_custom_directive_on_same_field():
+    @strawberry.directive(locations=[DirectiveLocation.FIELD])
+    def reverse_items(value: DirectiveValue[list[str]]) -> list[str]:
+        return list(reversed(value))
+
+    @strawberry.type
+    class Query:
+        @strawberry.field
+        def items(self) -> strawberry.Streamable[str]:
+            return ["a", "b", "c"]
+
+    schema = strawberry.Schema(
+        query=Query,
+        directives=[reverse_items],
+        config=StrawberryConfig(enable_experimental_incremental_execution=True),
+    )
+
+    results = [
+        result
+        async for result in await schema.stream(
+            "{ items @stream(initialCount: 1) @reverseItems }"
+        )
+    ]
+
+    assert results[0].errors is None
+    assert results[0].data == {"items": ["c"]}
+    streamed_items = [
+        item
+        for result in results[1:]
+        for inc in (result.incremental or [])
+        for item in (inc.items or [])
+    ]
+    assert streamed_items == ["b", "a"]
+
+
+@pytest.mark.asyncio
+async def test_defer_directive_with_custom_directives():
+    @strawberry.directive(locations=[DirectiveLocation.FIELD])
+    def uppercase(value: DirectiveValue[str]) -> str:
+        return value.upper()
+
+    @strawberry.type
+    class Query:
+        @strawberry.field
+        def greeting(self) -> str:
+            return "hello"
+
+    schema = strawberry.Schema(
+        query=Query,
+        directives=[uppercase],
+        config=StrawberryConfig(enable_experimental_incremental_execution=True),
+    )
+
+    results = [
+        result
+        async for result in await schema.stream(
+            "{ ... @defer { greeting @uppercase } }"
+        )
+    ]
+
+    assert results[0].errors is None
+    assert results[0].has_next is True
+    assert results[-1].has_next is False
+    deferred_data = [
+        inc.data for result in results[1:] for inc in (result.incremental or [])
+    ]
+    assert deferred_data == [{"greeting": "HELLO"}]
+
+
+@pytest.mark.asyncio
+async def test_stream_directive_with_if_false_and_custom_directives():
+    @strawberry.directive(locations=[DirectiveLocation.FIELD])
+    def uppercase(value: DirectiveValue[str]) -> str:
+        return value.upper()
+
+    @strawberry.type
+    class Query:
+        @strawberry.field
+        async def items(self) -> strawberry.Streamable[str]:
+            for item in ["a", "b", "c"]:
+                yield item
+
+    schema = strawberry.Schema(
+        query=Query,
+        directives=[uppercase],
+        config=StrawberryConfig(enable_experimental_incremental_execution=True),
+    )
+
+    results = [
+        result
+        async for result in await schema.stream(
+            "{ items @stream(if: false, initialCount: 1) }"
+        )
+    ]
+
+    assert len(results) == 1
+    assert results[0].errors is None
+    assert results[0].data == {"items": ["a", "b", "c"]}
+
+
+@pytest.mark.asyncio
+async def test_stream_directive_in_fragment_with_custom_directives():
+    @strawberry.directive(locations=[DirectiveLocation.FIELD])
+    def uppercase(value: DirectiveValue[str]) -> str:
+        return value.upper()
+
+    @strawberry.type
+    class Query:
+        @strawberry.field
+        def greeting(self) -> str:
+            return "hello"
+
+        @strawberry.field
+        async def items(self) -> strawberry.Streamable[str]:
+            for item in ["a", "b", "c"]:
+                yield item
+
+    schema = strawberry.Schema(
+        query=Query,
+        directives=[uppercase],
+        config=StrawberryConfig(enable_experimental_incremental_execution=True),
+    )
+
+    results = [
+        result
+        async for result in await schema.stream(
+            """
+            query {
+                ...Fields
+            }
+            fragment Fields on Query {
+                greeting @uppercase
+                items @stream(initialCount: 1)
+            }
+            """
+        )
+    ]
+
+    assert results[0].errors is None
+    assert results[0].data == {"greeting": "HELLO", "items": ["a"]}
+    streamed_items = [
+        item
+        for result in results[1:]
+        for inc in (result.incremental or [])
+        for item in (inc.items or [])
+    ]
+    assert streamed_items == ["b", "c"]

@@ -6,6 +6,7 @@ from weakref import WeakKeyDictionary
 from graphql import DirectiveNode, GraphQLResolveInfo, get_argument_values
 
 from strawberry.extensions import SchemaExtension
+from strawberry.schema._graphql_core import incremental_execution_directives
 from strawberry.types.arguments import convert_arguments
 from strawberry.types.base import StrawberryContainer, has_object_definition
 from strawberry.types.lazy_type import LazyType
@@ -22,6 +23,9 @@ if TYPE_CHECKING:
 
 
 SPECIFIED_DIRECTIVES = {"include", "skip"}
+SPECIFIED_AND_INCREMENTAL_DIRECTIVES = SPECIFIED_DIRECTIVES | {
+    directive.name for directive in incremental_execution_directives
+}
 
 
 def _get_field_directives(info: GraphQLResolveInfo) -> list[DirectiveNode]:
@@ -32,11 +36,18 @@ def _get_field_directives(info: GraphQLResolveInfo) -> list[DirectiveNode]:
     selections and lists all of their field nodes in ``info.field_nodes``, so
     the directives of each of them apply to the field.
     """
+    schema: Schema | None = getattr(info.schema, "_strawberry_schema", None)
+    ignored_directives = (
+        SPECIFIED_AND_INCREMENTAL_DIRECTIVES
+        if schema is not None
+        and schema.config.enable_experimental_incremental_execution
+        else SPECIFIED_DIRECTIVES
+    )
     return [
         directive
         for node in info.field_nodes
         for directive in node.directives or ()
-        if directive.name.value not in SPECIFIED_DIRECTIVES
+        if directive.name.value not in ignored_directives
     ]
 
 
