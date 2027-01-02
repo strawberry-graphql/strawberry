@@ -19,54 +19,123 @@ functionality which is exposed through the Strawberry integration.
 
 ---
 
-## Getting Started
+## Tutorial
 
-### Pre-requisites
+In this tutorial we build a small chat server from scratch: a Django project
+where GraphQL clients subscribe to chat rooms over WebSockets and post messages
+with a mutation over HTTP. You don't need to have completed the Channels
+tutorial first; everything you need is on this page.
 
-Make sure you have read the following Channels documentation:
+By the end you will have:
 
-- [Introduction](https://channels.readthedocs.io/en/stable/introduction.html#)
-- [Tutorial](https://channels.readthedocs.io/en/stable/tutorial/index.html)
-- [Consumers](https://channels.readthedocs.io/en/stable/topics/consumers.html)
-- And our [Subscriptions](../general/subscriptions) documentation.
+- a Django project served by Channels,
+- a Strawberry schema with a query, a mutation and a subscription,
+- messages delivered between clients through a Channels layer,
+- an automated test for the subscription.
 
-If you have read the Channels documentation, You should know by now that:
-
-1. ASGI application is a callable that can handle multiple send / receive
-   operations without the need of a new application instance.
-2. Channels is all about making ASGI applications instances (whether in another
-   processes or in another machine) talk to each other seamlessly.
-3. A `scope` is a single connection represented by a dict, whether it would be a
-   websocket or an HTTP request or another protocol.
-4. A `Consumer` is an ASGI application abstraction that helps to handle a single
-   scope.
+Before you start, it helps to have read our
+[Subscriptions](../general/subscriptions.md) documentation. The
+[Channels documentation](https://channels.readthedocs.io/en/stable/introduction.html)
+explains the concepts used here (ASGI applications, consumers, scopes and
+channel layers) in more depth.
 
 ### Installation
 
-Before using Strawberry's Channels support, make sure you install all the
-required dependencies by running:
+Create a virtual environment, then install Strawberry with the Channels extra,
+plus [Daphne](https://github.com/django/daphne), the ASGI server maintained by
+the Channels project:
 
 ```shell
-pip install 'strawberry-graphql[channels]'
+pip install 'strawberry-graphql[channels]' daphne
 ```
 
----
+### Creating the project
 
-## Tutorial
+Create a Django project called `mysite` and an app called `chat` in it:
 
-_The following example will pick up where the Channels tutorials left off._
+```shell
+django-admin startproject mysite .
+python manage.py startapp chat
+```
 
-By the end of this tutorial, You will have a graphql chat subscription that will
-be able to talk with the channels chat consumer from the tutorial.
+You should now have this layout:
 
-### Types setup
+```text
+manage.py
+mysite/
+    __init__.py
+    asgi.py
+    settings.py
+    urls.py
+    wsgi.py
+chat/
+    __init__.py
+    ...
+```
 
-First, let's create some Strawberry-types for the chat.
+### Configuring Django and Channels
+
+Open `mysite/settings.py` and add `daphne` and `chat` to `INSTALLED_APPS`.
+`daphne` must come first: it replaces Django's `runserver` command with one that
+serves the ASGI application.
 
 ```python
-# mysite/gqlchat/subscription.py
+# mysite/settings.py
+
+INSTALLED_APPS = [
+    "daphne",
+    "django.contrib.admin",
+    "django.contrib.auth",
+    "django.contrib.contenttypes",
+    "django.contrib.sessions",
+    "django.contrib.messages",
+    "django.contrib.staticfiles",
+    "chat",
+]
+```
+
+At the bottom of the same file, tell Channels where the ASGI application lives
+and configure a
+[channel layer](https://channels.readthedocs.io/en/stable/topics/channel_layers.html):
+
+```python
+# mysite/settings.py
+
+ASGI_APPLICATION = "mysite.asgi.application"
+
+CHANNEL_LAYERS = {
+    "default": {
+        "BACKEND": "channels.layers.InMemoryChannelLayer",
+    },
+}
+```
+
+The channel layer is what lets different connections talk to each other: a
+mutation running on one connection sends a message to a _group_, and every
+subscription that joined that group receives it.
+
+<Note>
+
+`InMemoryChannelLayer` only works inside a single process, which is fine for
+development and tests. In production, or when you run more than one server
+process, use a shared backend such as
+[`channels_redis`](https://github.com/django/channels_redis). The schema code
+below works unchanged with any layer backend.
+
+</Note>
+
+### Writing the schema
+
+Create `chat/schema.py`. We start with the types: an input to pick a room and
+the message type that subscribers receive.
+
+```python
+# chat/schema.py
+
+from collections.abc import AsyncGenerator
 
 import strawberry
+from channels.layers import get_channel_layer
 
 
 @strawberry.input
@@ -79,38 +148,64 @@ class ChatRoomMessage:
     room_name: str
     current_user: str
     message: str
+
+
+def group_name(room: ChatRoom) -> str:
+    return f"chat_{room.room_name}"
 ```
 
-### Channel Layers
+Every room maps to a channel layer group, `chat_<room name>`, built by
+`group_name`.
 
-The Context for Channels integration includes the consumer, which has an
-instance of the channel layer and the consumer's channel name. This tutorial is
-an example of how this can be used in the schema to provide subscriptions to
-events generated by background tasks or the web server. Even if these are
-executed in other threads, processes, or even other servers, if you are using a
-Layer backend like Redis or RabbitMQ you should receive the events.
-
-To set this up, you'll need to make sure Channel Layers is configured as per the
-[documentation](https://channels.readthedocs.io/en/stable/topics/channel_layers.html).
-
-Then you'll want to add a subscription that accesses the channel layer and joins
-one or more broadcast groups.
-
-Since listening for events and passing them along to the client is a common use
-case, the base consumer provides a high level API for that using a generator
-pattern, as we will see below.
-
-### The chat subscription
-
-Now we will create the chat [subscription](../general/subscriptions.md).
+A Strawberry schema always needs a `Query` type, so add a minimal one:
 
 ```python
-# mysite/gqlchat/subscription.py
+# chat/schema.py
 
-import os
-import threading
 
-from typing import AsyncGenerator, List
+@strawberry.type
+class Query:
+    @strawberry.field
+    def hello(self) -> str:
+        return "Hello from the chat app!"
+```
+
+#### The mutation
+
+The mutation sends a message to a room's group. `get_channel_layer()` returns
+the layer configured in `CHANNEL_LAYERS`, so the mutation works on any
+connection, HTTP or WebSocket. The `type` key of the event decides which
+listeners receive it; we use `chat.message` throughout.
+
+```python
+# chat/schema.py
+
+
+@strawberry.type
+class Mutation:
+    @strawberry.mutation
+    async def send_chat_message(self, room: ChatRoom, user: str, message: str) -> bool:
+        channel_layer = get_channel_layer()
+
+        await channel_layer.group_send(
+            group_name(room),
+            {
+                "type": "chat.message",
+                "room_name": room.room_name,
+                "user": user,
+                "message": message,
+            },
+        )
+
+        return True
+```
+
+#### The subscription
+
+The subscription joins one or more rooms and yields every message sent to them:
+
+```python
+# chat/schema.py
 
 
 @strawberry.type
@@ -119,124 +214,79 @@ class Subscription:
     async def join_chat_rooms(
         self,
         info: strawberry.Info,
-        rooms: List[ChatRoom],
+        rooms: list[ChatRoom],
         user: str,
     ) -> AsyncGenerator[ChatRoomMessage, None]:
-        """Join and subscribe to message sent to the given rooms."""
         ws = info.context["ws"]
-        channel_layer = ws.channel_layer
+        groups = [group_name(room) for room in rooms]
+        room_names = {room.room_name for room in rooms}
 
-        room_ids = [f"chat_{room.room_name}" for room in rooms]
+        async with ws.listen_to_channel("chat.message", groups=groups) as messages:
+            for room in rooms:
+                await ws.channel_layer.group_send(
+                    group_name(room),
+                    {
+                        "type": "chat.message",
+                        "room_name": room.room_name,
+                        "user": user,
+                        "message": f"{user} joined the room",
+                    },
+                )
 
-        for room in room_ids:
-            # Join room group
-            await channel_layer.group_add(room, ws.channel_name)
-
-        for room in room_ids:
-            await channel_layer.group_send(
-                room,
-                {
-                    "type": "chat.message",
-                    "room_id": room,
-                    "message": f"process: {os.getpid()} thread: {threading.current_thread().name}"
-                    f" -> Hello my name is {user}!",
-                },
-            )
-
-        async with ws.listen_to_channel("chat.message", groups=room_ids) as cm:
-            async for message in cm:
-                if message["room_id"] in room_ids:
+            async for message in messages:
+                if message["room_name"] in room_names:
                     yield ChatRoomMessage(
-                        room_name=message["room_id"],
+                        room_name=message["room_name"],
+                        current_user=message["user"],
                         message=message["message"],
-                        current_user=user,
                     )
+
+
+schema = strawberry.Schema(query=Query, mutation=Mutation, subscription=Subscription)
 ```
 
-Explanation: `Info.context["ws"]` or `Info.context["request"]` is a pointer to
-the [`ChannelsConsumer`](#channelsconsumer) instance. Here we have first sent a
-message to all the channel_layer groups (specified in the subscription argument
-`rooms`) that we have joined the chat.
+Here is what happens:
+
+1. `info.context["ws"]` is the [`ChannelsConsumer`](#channelsconsumer) that
+   handles this WebSocket connection. It gives us access to the channel layer.
+2. [`ws.listen_to_channel`](#channelsconsumer) adds the consumer to the given
+   groups and returns an async iterator of every `chat.message` event sent to
+   the consumer. When the subscription ends, it leaves the groups again, so we
+   never need to call `group_add` or `group_discard` ourselves.
+3. Inside the `async with` block we are already listening, so the "joined"
+   announcement we send to each room reaches this subscription too, as well as
+   anyone else in the room.
+4. Each event is turned into a `ChatRoomMessage` and yielded to the client.
 
 <Note>
 
-The `ChannelsConsumer` instance is shared between all subscriptions created in a
-single websocket connection. The `ws.listen_to_channel` context manager will
-return a function to yield all messages sent using the given message `type`
-(`chat.message` in the above example) but does not ensure that the message was
-sent to the same group or groups that it was called with - if another
-subscription using the same `ChannelsConsumer` also uses `ws.listen_to_channel`
-with some other group names, those will be returned as well.
-
-In the example we ensure `message["room_id"] in room_ids` before passing
-messages on to the subscription client to ensure subscriptions only receive
-messages for the chat rooms requested in that subscription.
+One `ChannelsConsumer` instance is shared by all subscriptions on a WebSocket
+connection. `ws.listen_to_channel` returns every message of the given `type`
+sent to the consumer, including messages for groups joined by _other_
+subscriptions on the same connection. That's why we check
+`message["room_name"] in room_names` before yielding: each subscription only
+gets messages for the rooms it asked for.
 
 </Note>
 
-<Note>
+### Routing requests to Strawberry
 
-We do not need to call `await channel_layer.group_add(room, ws.channel_name)` if
-we don't want to send an initial message while instantiating the subscription.
-It is handled by `ws.listen_to_channel`.
-
-</Note>
-
-### Chat message mutation
-
-If you noticed, the subscription client can't send a message willingly. You will
-have to create a mutation for sending messages via the `channel_layer`
+Finally, replace the contents of `mysite/asgi.py` so that requests to `/graphql`
+go to Strawberry and everything else goes to Django:
 
 ```python
-# mysite/gqlchat/subscription.py
+# mysite/asgi.py
 
-from channels.layers import get_channel_layer
-
-
-@strawberry.type
-class Mutation:
-    @strawberry.mutation
-    async def send_chat_message(
-        self,
-        info: strawberry.Info,
-        room: ChatRoom,
-        message: str,
-    ) -> None:
-        channel_layer = get_channel_layer()
-
-        await channel_layer.group_send(
-            f"chat_{room.room_name}",
-            {
-                "type": "chat.message",
-                "room_id": f"chat_{room.room_name}",
-                "message": message,
-            },
-        )
-```
-
-### Creating the consumers
-
-All we did so far is useless without creating an asgi consumer for our schema.
-The easiest way to do that is to use the
-[`GraphQLProtocolTypeRouter`](#graphqlprotocoltyperouter) which will wrap your
-Django application, and route **HTTP and websockets** for `"/graphql"` to
-Strawberry, while sending all other requests to Django. You'll need to modify
-the `myproject.asgi.py` file from the Channels instructions to look something
-like this:
-
-```python
 import os
 
 from django.core.asgi import get_asgi_application
-from strawberry.channels import GraphQLProtocolTypeRouter
 
 os.environ.setdefault("DJANGO_SETTINGS_MODULE", "mysite.settings")
 django_asgi_app = get_asgi_application()
 
-# Import your Strawberry schema after creating the django ASGI application
-# This ensures django.setup() has been called before any ORM models are imported
-# for the schema.
-from mysite.graphql import schema
+# Import the schema after Django is set up, so it can safely use the ORM.
+from chat.schema import schema  # noqa: E402
+from strawberry.channels import GraphQLProtocolTypeRouter  # noqa: E402
 
 application = GraphQLProtocolTypeRouter(
     schema,
@@ -244,138 +294,103 @@ application = GraphQLProtocolTypeRouter(
 )
 ```
 
-This approach is not very flexible, taking away some useful capabilities of
-Channels. For more complex deployments, i.e you want to integrate several ASGI
-applications on different URLs and protocols, like what is described in the
-[Channels documentation](https://channels.readthedocs.io/en/stable/topics/routing.html).
-You will probably craft your own
-[`ProtocolTypeRouter`](https://channels.readthedocs.io/en/stable/topics/routing.html#protocoltyperouter).
+[`GraphQLProtocolTypeRouter`](#graphqlprotocoltyperouter) routes both HTTP and
+WebSocket connections for `/graphql` to Strawberry's consumers. See
+[Custom routing](#custom-routing) if you need more control.
 
-An example of this (continuing from channels tutorial) would be:
+### Running the server
 
-```python
-import os
+Create Django's default database tables, then start the development server:
 
-from channels.auth import AuthMiddlewareStack
-from channels.routing import ProtocolTypeRouter, URLRouter
-from django.core.asgi import get_asgi_application
-from django.urls import re_path
-from strawberry.channels import GraphQLHTTPConsumer, GraphQLWSConsumer
-
-os.environ.setdefault("DJANGO_SETTINGS_MODULE", "berry.settings")
-django_asgi_app = get_asgi_application()
-
-# Import your Strawberry schema after creating the django ASGI application
-# This ensures django.setup() has been called before any ORM models are imported
-# for the schema.
-
-from chat import routing
-from mysite.graphql import schema
-
-gql_http_consumer = AuthMiddlewareStack(GraphQLHTTPConsumer.as_asgi(schema=schema))
-gql_ws_consumer = GraphQLWSConsumer.as_asgi(schema=schema)
-
-websocket_urlpatterns = routing.websocket_urlpatterns + [
-    re_path(r"graphql", gql_ws_consumer),
-]
-
-application = ProtocolTypeRouter(
-    {
-        "http": URLRouter(
-            [
-                re_path("^graphql", gql_http_consumer),
-                re_path(
-                    "^", django_asgi_app
-                ),  # This might be another endpoint in your app
-            ]
-        ),
-        "websocket": AuthMiddlewareStack(URLRouter(websocket_urlpatterns)),
-    }
-)
+```shell
+python manage.py migrate
+python manage.py runserver
 ```
 
-This example demonstrates some ways that Channels can be set up to handle
-routing. A very common scenario will be that you want user and session
-information inside the GraphQL context, which the AuthMiddlewareStack wrapper
-above will provide. It might be apparent by now, there's no reason at all why
-you couldn't run a Channels server without any Django ASGI application at all.
-However, take care to ensure you run `django.setup()` instead of
-`get_asgi_application()`, if you need any Django ORM or other Django features in
-Strawberry.
+Because `daphne` is in `INSTALLED_APPS`, `runserver` now serves the ASGI
+application; the output says
+`Starting ASGI/Daphne version ... development server`.
 
-### Running our example
+Open [http://localhost:8000/graphql/](http://localhost:8000/graphql/) in two
+browser tabs. GraphiQL supports subscriptions over WebSockets out of the box.
 
-First run your asgi application _(The ProtocolTypeRouter)_ using your asgi
-server. If you are coming from the channels tutorial, there is no difference.
-Then open three different tabs on your browser and go to the following URLs:
-
-1. `localhost:8000/graphql`
-2. `localhost:8000/graphql`
-3. `localhost:8000/chat`
-
-If you want, you can run 3 different instances of your application with
-different ports it should work the same!
-
-On tab #1 start the subscription:
+In the first tab, join two rooms:
 
 ```graphql
-subscription SubscribeToChatRooms {
+subscription JoinChatRooms {
   joinChatRooms(
     rooms: [{ roomName: "room1" }, { roomName: "room2" }]
-    user: "foo"
+    user: "alice"
   ) {
     roomName
-    message
     currentUser
+    message
   }
 }
 ```
 
-On tab #2 we will run `sendChatMessage` mutation:
+You'll immediately get one "alice joined the room" message per room:
 
-```graphql
-mutation echo {
-  sendChatMessage(message: "hello room 1", room: { roomName: "room1" })
+```json
+{
+  "data": {
+    "joinChatRooms": {
+      "roomName": "room1",
+      "currentUser": "alice",
+      "message": "alice joined the room"
+    }
+  }
 }
 ```
 
-On tab #3 we will join the room you subscribed to ("room1") and start chatting.
-Before we do that there is a slight change we need to make in the `ChatConsumer`
-you created with channels in order to make it compatible with our
-`ChatRoomMessage` type.
+In the second tab, send a message to `room1`:
 
-```python
-# Send message to room group
-await self.channel_layer.group_send(
-    self.room_group_name,
-    {
-        "type": "chat.message",
-        "room_id": self.room_group_name,  # <<< here is the change
-        "message": f"process is {os.getpid()}, Thread is {threading.current_thread().name}"
-        f" -> {message}",
-    },
-)
+```graphql
+mutation SendMessage {
+  sendChatMessage(
+    room: { roomName: "room1" }
+    user: "bob"
+    message: "hello room 1"
+  )
+}
 ```
 
-Look here for some more complete examples:
+The first tab now shows the message:
 
-1. The
-   [Strawberry Examples repo](https://github.com/strawberry-graphql/examples)
-   contains a basic example app demonstrating subscriptions with Channels.
+```json
+{
+  "data": {
+    "joinChatRooms": {
+      "roomName": "room1",
+      "currentUser": "bob",
+      "message": "hello room 1"
+    }
+  }
+}
+```
 
----
+The mutation also works from any HTTP client:
+
+```shell
+curl http://localhost:8000/graphql/ \
+  -H 'Content-Type: application/json' \
+  -d '{"query": "mutation { sendChatMessage(room: {roomName: \"room1\"}, user: \"bob\", message: \"hi\") }"}'
+```
+
+For another example, the
+[Strawberry Examples repo](https://github.com/strawberry-graphql/examples)
+contains an app demonstrating subscriptions with Channels.
 
 ### Confirming GraphQL Subscriptions
 
-By default no confirmation message is sent to the GraphQL client once the
-subscription has started. However, this is useful to be able to synchronize
-actions and detect communication errors. The code below shows how the above
-example can be adapted to send a null from the server to the client to confirm
-that the subscription has successfully started. This includes confirming that
-the Channels layer subscription has started.
+By default no message is sent to the GraphQL client once the subscription has
+started. Sending one is useful to synchronize actions and detect communication
+errors. The version below yields `None` as soon as the subscription has joined
+its channel layer groups, which tells the client that the subscription is ready
+to receive messages:
 
 ```python
-# mysite/gqlchat/subscription.py
+# chat/schema.py
 
 
 @strawberry.type
@@ -384,115 +399,108 @@ class Subscription:
     async def join_chat_rooms(
         self,
         info: strawberry.Info,
-        rooms: List[ChatRoom],
+        rooms: list[ChatRoom],
         user: str,
     ) -> AsyncGenerator[ChatRoomMessage | None, None]:
         ...
-        async with ws.listen_to_channel("chat.message", groups=room_ids) as cm:
+        async with ws.listen_to_channel("chat.message", groups=groups) as messages:
             yield None
-            async for message in cm:
-                if message["room_id"] in room_ids:
-                    yield ChatRoomMessage(
-                        room_name=message["room_id"],
-                        message=message["message"],
-                        current_user=user,
-                    )
+            ...
 ```
 
-Note the change in return signature for `join_chat_rooms` and the `yield None`
-after entering the `listen_to_channel` context manager.
+Note the change in the return type and the `yield None` right after entering the
+`listen_to_channel` context manager.
 
 ## Testing
 
-We provide a minimal application communicator (`GraphQLWebsocketCommunicator`)
-for subscribing. Here is an example based on the tutorial above: _Make sure you
-have pytest-async installed_
+Strawberry provides `GraphQLWebsocketCommunicator`, a minimal client that runs
+your ASGI application in-process, so you can test subscriptions without starting
+a server. The test below uses [pytest](https://docs.pytest.org/) and
+[pytest-asyncio](https://pytest-asyncio.readthedocs.io/):
+
+```shell
+pip install pytest pytest-asyncio
+```
+
+It connects two clients: Alice subscribes to a room and Bob posts a message to
+it.
 
 ```python
-from channels.testing import WebsocketCommunicator
+# chat/tests.py
+
 import pytest
-from myapp.asgi import application  # your channels asgi
 from strawberry.channels.testing import GraphQLWebsocketCommunicator
 
+from mysite.asgi import application
 
-@pytest.fixture
-async def gql_communicator() -> GraphQLWebsocketCommunicator:
-    client = GraphQLWebsocketCommunicator(application=application, path="/graphql")
-    await client.gql_init()
-    yield client
-    await client.disconnect()
+SUBSCRIPTION = """
+subscription JoinChatRooms {
+  joinChatRooms(rooms: [{ roomName: "lobby" }], user: "alice") {
+    roomName
+    currentUser
+    message
+  }
+}
+"""
 
-
-chat_subscription_query = """
-                subscription fooChat {
-                joinChatRooms(
-                    rooms: [{ roomName: "room1" }, { roomName: "room2" }]
-                    user: "foo"){
-                        roomName
-                        message
-                        currentUser
-                    }
-                }
+SEND_MESSAGE = """
+mutation SendMessage {
+  sendChatMessage(room: { roomName: "lobby" }, user: "bob", message: "Hi Alice!")
+}
 """
 
 
 @pytest.mark.asyncio
-async def test_joinChatRooms_sends_welcome_message(gql_communicator):
-    async for result in gql_communicator.subscribe(query=chat_subscription_query):
-        data = result.data
-        assert data["currentUser"] == "foo"
-        assert "room1" in data["roomName"]
-        assert "hello" in data["message"]
+async def test_chat_messages_reach_subscribers():
+    alice = GraphQLWebsocketCommunicator(application=application, path="/graphql/")
+    bob = GraphQLWebsocketCommunicator(application=application, path="/graphql/")
+
+    async with alice, bob:
+        subscription = alice.subscribe(SUBSCRIPTION)
+
+        result = await anext(subscription)
+        assert result.data == {
+            "joinChatRooms": {
+                "roomName": "lobby",
+                "currentUser": "alice",
+                "message": "alice joined the room",
+            }
+        }
+
+        async for result in bob.subscribe(SEND_MESSAGE):
+            assert result.data == {"sendChatMessage": True}
+
+        result = await anext(subscription)
+        assert result.data == {
+            "joinChatRooms": {
+                "roomName": "lobby",
+                "currentUser": "bob",
+                "message": "Hi Alice!",
+            }
+        }
+
+        await subscription.aclose()
 ```
 
-In order to test a real server connection we can use python
-[gql client](https://github.com/graphql-python/gql) and channels
-[`ChannelsLiveServerTestCase`](https://channels.readthedocs.io/en/latest/topics/testing.html#channelsliveservertestcase).
+Run it with:
+
+```shell
+python -m pytest chat/tests.py
+```
+
+Importing `mysite.asgi` sets `DJANGO_SETTINGS_MODULE` and sets up Django, so no
+extra pytest configuration is needed. `subscribe()` works for queries and
+mutations too, which is how Bob sends the message above.
 
 <Note>
 
-This example is based on the extended `ChannelsLiveServerTestCase` class from
-channels tutorial part 4. **You cannot run this test with a pytest session.**
+The test expects the subscription from [The subscription](#the-subscription). If
+you added the `yield None` from
+[Confirming GraphQL Subscriptions](#confirming-graphql-subscriptions), the first
+result is `{"joinChatRooms": None}`. Consume it with an extra
+`await anext(subscription)` before checking the "joined" message.
 
 </Note>
-
-Add this test in your `ChannelsLiveServerTestCase` extended class:
-
-```python
-from gql import Client, gql
-from gql.transport.websockets import WebsocketsTransport
-
-
-def test_send_message_via_channels_chat_joinChatRooms_recieves(self):
-    transport = WebsocketsTransport(url=self.live_server_ws_url + "/graphql")
-
-    client = Client(
-        transport=transport,
-        fetch_schema_from_transport=False,
-    )
-
-    query = gql(chat_subscription_query)
-    for index, result in enumerate(client.subscribe(query)):
-        if index == 0 or 1:
-            print(result)
-        # because we subscribed to 2 rooms we received two welcome messages.
-        elif index == 2:
-            print(result)
-            assert "hello from web browser" in result["joinChatRooms"]["message"]
-            break
-
-        try:
-            self._enter_chat_room("room1")
-            self._post_message("hello from web browser")
-        finally:
-            self._close_all_new_windows()
-```
-
----
-
-The HTTP and WebSockets protocol are handled by different base classes. HTTP
-uses `GraphQLHTTPConsumer` and WebSockets uses `GraphQLWSConsumer`. Both of them
-can be extended:
 
 ### Passing connection params
 
@@ -503,10 +511,67 @@ websocket authentication.
 ```python
 GraphQLWebsocketCommunicator(
     application=application,
-    path="/graphql",
+    path="/graphql/",
     connection_params={"token": "strawberry"},
 )
 ```
+
+## Custom routing
+
+`GraphQLProtocolTypeRouter` covers the common case, but it takes away some of
+Channels' flexibility. If you want to serve several ASGI applications on
+different URLs and protocols, as described in the
+[Channels routing documentation](https://channels.readthedocs.io/en/stable/topics/routing.html),
+build your own
+[`ProtocolTypeRouter`](https://channels.readthedocs.io/en/stable/topics/routing.html#protocoltyperouter)
+with Strawberry's consumers.
+
+This version of `mysite/asgi.py` serves the same chat schema, and also wraps
+both consumers in Channels' `AuthMiddlewareStack`, so the logged-in Django user
+and session are available in the GraphQL context:
+
+```python
+# mysite/asgi.py
+
+import os
+
+from channels.auth import AuthMiddlewareStack
+from channels.routing import ProtocolTypeRouter, URLRouter
+from django.core.asgi import get_asgi_application
+from django.urls import re_path
+
+os.environ.setdefault("DJANGO_SETTINGS_MODULE", "mysite.settings")
+django_asgi_app = get_asgi_application()
+
+# Import the schema after Django is set up, so it can safely use the ORM.
+from chat.schema import schema  # noqa: E402
+from strawberry.channels import GraphQLHTTPConsumer, GraphQLWSConsumer  # noqa: E402
+
+gql_http_consumer = AuthMiddlewareStack(GraphQLHTTPConsumer.as_asgi(schema=schema))
+gql_ws_consumer = AuthMiddlewareStack(GraphQLWSConsumer.as_asgi(schema=schema))
+
+application = ProtocolTypeRouter(
+    {
+        "http": URLRouter(
+            [
+                re_path(r"^graphql", gql_http_consumer),
+                re_path(r"^", django_asgi_app),
+            ]
+        ),
+        "websocket": URLRouter(
+            [
+                re_path(r"^graphql", gql_ws_consumer),
+            ]
+        ),
+    }
+)
+```
+
+You could also add other WebSocket consumers to the `"websocket"` router next to
+the GraphQL one. There's no reason you couldn't run a Channels server without a
+Django ASGI application at all; in that case call `django.setup()` instead of
+`get_asgi_application()` if you need the Django ORM or other Django features in
+Strawberry.
 
 ## GraphQLHTTPConsumer (HTTP)
 
