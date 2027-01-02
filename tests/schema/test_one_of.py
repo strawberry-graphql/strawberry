@@ -504,3 +504,70 @@ def test_one_of_field_with_an_unresolvable_type_raises_unresolved_error():
 
     with pytest.raises(UnresolvedFieldTypeError):
         _schema_with(SearchBy)
+
+
+def test_one_of_variable_in_fragment_and_undefined_variable():
+    @strawberry.input(one_of=True)
+    class FindUserInput:
+        id: strawberry.ID | None = strawberry.UNSET
+        email: str | None = strawberry.UNSET
+
+    @strawberry.type
+    class Query:
+        @strawberry.field
+        def user(self, where: FindUserInput) -> str:
+            return "ok"
+
+        @strawberry.field
+        def ping(self, email: str | None = None) -> str:
+            return "pong"
+
+    schema = strawberry.Schema(query=Query)
+
+    # Fragment defined before the operation (valid GraphQL)
+    q_fragment_first = """
+        fragment UserField on Query {
+          user(where: { email: $email })
+        }
+        query Find($email: String!) {
+          ...UserField
+        }
+    """
+    res_fragment_first = schema.execute_sync(
+        q_fragment_first, variable_values={"email": "a@example.com"}
+    )
+    assert not res_fragment_first.errors
+    assert res_fragment_first.data == {"user": "ok"}
+
+    # Undefined variable should fall through to NoUndefinedVariablesRule without KeyError
+    q_undefined = """
+        query Find {
+          user(where: { email: $missingVar })
+        }
+    """
+    res_undefined = schema.execute_sync(q_undefined)
+    assert res_undefined.errors
+    assert "Variable '$missingVar' is not defined" in res_undefined.errors[0].message
+
+    # Multi-operation document with nullable OpA before fragment and non-null OpB
+    q_multi_op = """
+        query OpA($email: String) { ping(email: $email) }
+        fragment UserField on Query { user(where: { email: $email }) }
+        query OpB($email: String!) { ...UserField }
+    """
+    res_multi_op = schema.execute_sync(
+        q_multi_op, operation_name="OpB", variable_values={"email": "a@example.com"}
+    )
+    assert not res_multi_op.errors
+    assert res_multi_op.data == {"user": "ok"}
+
+    # Nullable variable in operation spreading fragment should still fail validation
+    q_nullable_in_fragment = """
+        fragment UserField on Query { user(where: { email: $email }) }
+        query Op($email: String) { ...UserField }
+    """
+    res_nullable = schema.execute_sync(
+        q_nullable_in_fragment, variable_values={"email": "a@example.com"}
+    )
+    assert res_nullable.errors
+    assert isinstance(res_nullable.errors[0], StrawberryInputCoercionError)
