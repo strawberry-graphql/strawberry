@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import dataclasses
 from abc import ABC, abstractmethod
+from collections.abc import AsyncIterable, AsyncIterator, Iterable, Iterator, Mapping
+from inspect import isawaitable
 from typing import (
     TYPE_CHECKING,
     Annotated,
@@ -12,11 +14,17 @@ from typing import (
     Self,
     TypeGuard,
     TypeVar,
+    cast,
+    get_args,
     get_origin,
     overload,
 )
 from typing_extensions import Protocol
+from uuid import UUID
 
+from strawberry.scalars import ID, JSON
+from strawberry.types.lazy_type import LazyType
+from strawberry.utils.await_maybe import AwaitableOrValue, await_maybe
 from strawberry.utils.inspect import (
     get_generic_arguments,
     get_specialized_type_var_map,
@@ -25,10 +33,11 @@ from strawberry.utils.typing import is_concrete_generic
 from strawberry.utils.typing import is_generic as is_type_generic
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Mapping, Sequence
+    from collections.abc import Awaitable, Callable, Sequence
 
-    from graphql import GraphQLAbstractType, GraphQLResolveInfo
+    from graphql import GraphQLAbstractType, GraphQLObjectType, GraphQLResolveInfo
 
+    from strawberry.schema.types.concrete_type import ConcreteType
     from strawberry.types.arguments import InputContext
     from strawberry.types.field import StrawberryField
 
@@ -102,7 +111,7 @@ class StrawberryContainer(StrawberryType):
     def __eq__(self, other: object) -> bool:
         if isinstance(other, StrawberryType):
             if isinstance(other, StrawberryContainer):
-                return self.of_type == other.of_type
+                return type(self) is type(other) and self.of_type == other.of_type
             return False
 
         return super().__eq__(other)
@@ -131,7 +140,7 @@ class StrawberryContainer(StrawberryType):
             type_definition = self.of_type.__strawberry_definition__
 
             if type_definition.is_graphql_generic:
-                of_type_copy = type_definition.copy_with(type_var_map)
+                of_type_copy = copy_object_type_with(self.of_type, type_var_map)
 
         elif (
             isinstance(self.of_type, StrawberryType) and self.of_type.is_graphql_generic
@@ -269,6 +278,32 @@ def get_object_definition(
     return definition
 
 
+def _check_type_argument_has_no_field(
+    cls: type, generic: type, parameter: TypeVar, argument: object
+) -> None:
+    from strawberry.exceptions import InvalidStrawberryFieldAnnotationError
+    from strawberry.types.field import _contains_strawberry_field
+
+    if _contains_strawberry_field(argument, at_field_annotation_root=False):
+        raise InvalidStrawberryFieldAnnotationError(
+            parameter.__name__, cls, generic=generic
+        )
+
+
+def copy_object_type_with(
+    type_: type[WithStrawberryObjectDefinition],
+    type_var_map: Mapping[str, StrawberryType | type],
+) -> type[WithStrawberryObjectDefinition]:
+    """Bind the variables of an alias such as Edge[U] in the enclosing type."""
+    definition = get_object_definition(type_, strict=True)
+    if get_origin(type_) is None:
+        return definition.copy_with(type_var_map)
+
+    alias: Any = type_
+    args = tuple(type_var_map[p.__name__] for p in alias.__parameters__)
+    return definition.resolve_generic(alias[args])
+
+
 def check_is_not_undecorated_subclass(type_: object) -> None:
     """Raise if `type_` only inherits its object definition from a base class.
 
@@ -292,6 +327,190 @@ def check_is_not_undecorated_subclass(type_: object) -> None:
     from strawberry.exceptions import UndecoratedSubclassError
 
     raise UndecoratedSubclassError(type_, definition.origin, definition)
+
+
+@dataclasses.dataclass(order=True, frozen=True)
+class _Match:
+    """Prefer named specializations, then known values, then closer classes."""
+
+    fallback: bool = False
+    unmatched_aliases: int = 0
+    undecided: int = 0
+    distance: int = 0
+    unknown_fields: tuple[tuple[str, object], ...] = dataclasses.field(
+        default=(), compare=False
+    )
+
+
+_EXACT = _Match()
+_UNKNOWN = _Match(undecided=1)
+_FALLBACK = _Match(fallback=True)
+
+
+def _is_untyped_object(value: object) -> bool:
+    """An untyped row can stand in for an object, unlike a scalar or collection."""
+    return value is not None and not isinstance(
+        value,
+        (str, bytes, int, float, UUID, Mapping, list, tuple, Iterator, AsyncIterator),
+    )
+
+
+def _holds_object(expected: StrawberryType | type, value: object) -> bool:
+    """Whether inferring a scalar would treat an object as its serialized value."""
+    from strawberry.types.cast import get_strawberry_type_cast
+
+    if has_object_definition(value) or get_strawberry_type_cast(value) is not None:
+        return True
+
+    if isinstance(value, (list, tuple)):
+        return any(_holds_object(expected, item) for item in value)
+
+    # ID and JSON also accept untyped rows, which may have guarded fields.
+    return (expected is ID or expected is JSON) and _is_untyped_object(value)
+
+
+def _match_type_argument(
+    expected: StrawberryType | type, value: object
+) -> _Match | None:
+    """None rules out a type. An unknown value leaves it possible."""
+    from strawberry.types.cast import get_strawberry_type_cast
+    from strawberry.types.enum import StrawberryEnumDefinition
+    from strawberry.types.union import StrawberryUnion
+
+    if isinstance(expected, LazyType):
+        expected = expected.resolve_type()
+
+    if isinstance(expected, StrawberryOptional):
+        return (
+            _UNKNOWN if value is None else _match_type_argument(expected.of_type, value)
+        )
+
+    if isinstance(expected, StrawberryList):
+        if isinstance(value, (str, bytes, bytearray, memoryview, Mapping)):
+            return None
+        if not isinstance(value, (list, tuple)):
+            # Don't consume iterators to choose a type.
+            return _FALLBACK if isinstance(value, (Iterable, AsyncIterable)) else None
+
+        # All items must fit, regardless of their order.
+        weakest = None
+        for item in value:
+            match = _match_type_argument(expected.of_type, item)
+            if match is None:
+                return None
+            if match != _UNKNOWN:
+                weakest = max(weakest or _EXACT, match)
+        return weakest or _UNKNOWN
+
+    if isinstance(expected, StrawberryUnion):
+        matches = (_match_type_argument(member, value) for member in expected.types)
+        return min((match for match in matches if match is not None), default=None)
+
+    if isinstance(expected, StrawberryEnumDefinition):
+        return _EXACT if isinstance(value, expected.wrapped_cls) else None
+
+    actual = type(value)
+    if definition := get_object_definition(expected):
+        if cast_type := get_strawberry_type_cast(value):
+            if (
+                cast_type is definition.origin
+                or cast_type == definition._specialization
+            ):
+                return _EXACT
+            if definition.concrete_of and cast_type is definition.concrete_of.origin:
+                return _FALLBACK
+            if not definition.is_interface:
+                return None
+            actual = get_origin(cast_type) or cast_type
+        elif not has_object_definition(value):
+            return _FALLBACK if _is_untyped_object(value) else None
+        elif definition.concrete_of:
+            return definition._match(value)
+
+        expected = definition.origin
+
+    if not isinstance(expected, type):
+        return None if value is None or _holds_object(expected, value) else _UNKNOWN
+
+    if actual is expected:
+        return _EXACT
+    if expected is float and actual is int:
+        return _Match(distance=1)
+    if not issubclass(actual, expected):
+        return None
+
+    # Virtual subclasses of an ABC have no entry in the MRO.
+    mro = actual.__mro__
+    return _Match(distance=mro.index(expected) if expected in mro else len(mro))
+
+
+def _type_argument_key(type_: object) -> object:
+    if isinstance(type_, StrawberryContainer):
+        return type(type_), _type_argument_key(type_.of_type)
+    if definition := get_object_definition(type_):
+        return definition._specialization or definition.origin
+    return type_
+
+
+def resolve_specialization(
+    root: Any, candidates: Sequence[ConcreteType], info: GraphQLResolveInfo
+) -> AwaitableOrValue[str | None]:
+    """Pick the best match, requiring a unique candidate for untyped rows."""
+    from strawberry.exceptions import AmbiguousSpecializationError
+
+    definition = get_object_definition(root, strict=True)
+    best: _Match | None = None
+    best_name: str | None = None
+    custom = []
+    uncertain: list[tuple[str, tuple[tuple[str, object], ...]]] = []
+
+    for candidate in candidates:
+        target = candidate.definition
+        if not isinstance(target, StrawberryObjectDefinition):
+            continue
+
+        implementation = cast("GraphQLObjectType", candidate.implementation)
+        if target.concrete_of is not definition:
+            if target.is_type_of is not None:
+                custom.append(implementation)
+            continue
+
+        match = target._match(root)
+        if match is None:
+            continue
+        if match == _EXACT:
+            return implementation.name
+        if match.fallback:
+            uncertain.append((implementation.name, match.unknown_fields))
+        if best is None or match < best:
+            best, best_name = match, implementation.name
+
+    if best is not None:
+        # Rank known fields only when every unresolved field has the same type.
+        if best.fallback and any(fields != uncertain[0][1] for _, fields in uncertain):
+            raise AmbiguousSpecializationError(
+                info.field_name, type(root), [name for name, _ in uncertain]
+            )
+        return best_name
+
+    predicates = (
+        (obj.name, obj.is_type_of(root, info)) for obj in custom if obj.is_type_of
+    )
+
+    async def finish(name: str, result: Awaitable[bool]) -> str | None:
+        if await result:
+            return name
+        for other_name, other in predicates:
+            if await await_maybe(other):
+                return other_name
+        return None
+
+    for name, result in predicates:
+        if isawaitable(result):
+            return finish(name, result)
+        if result:
+            return name
+    return None
 
 
 @dataclasses.dataclass(eq=False)
@@ -368,6 +587,9 @@ class StrawberryObjectDefinition(StrawberryType):
     """Whether the type is printed in the SDL. It stays part of the schema,
     available to introspection and execution, when it is False."""
 
+    # Keep the original alias to compare against the instance's __orig_class__.
+    _specialization: type | None = dataclasses.field(default=None, init=False)
+
     def __post_init__(self) -> None:
         # resolve `Self` annotation with the origin type
         for index, field in enumerate(self.fields):
@@ -377,20 +599,16 @@ class StrawberryObjectDefinition(StrawberryType):
     def resolve_generic(self, wrapped_cls: type) -> type:
         from strawberry.annotation import StrawberryAnnotation
 
-        passed_types = wrapped_cls.__args__  # type: ignore
-        params = wrapped_cls.__origin__.__parameters__  # type: ignore
+        arguments = {}
+        for param, arg in zip(
+            self.origin.__parameters__, get_args(wrapped_cls), strict=True
+        ):
+            _check_type_argument_has_no_field(self.origin, self.origin, param, arg)
+            arguments[param.__name__] = StrawberryAnnotation(arg).resolve()
 
-        # Make sure all passed_types are turned into StrawberryTypes
-        resolved_types = []
-        for passed_type in passed_types:
-            resolved_type = StrawberryAnnotation(passed_type).resolve()
-            resolved_types.append(resolved_type)
-
-        type_var_map = dict(
-            zip((param.__name__ for param in params), resolved_types, strict=True)
-        )
-
-        return self.copy_with(type_var_map)
+        result = self.copy_with(arguments)
+        get_object_definition(result, strict=True)._specialization = wrapped_cls
+        return result
 
     def copy_with(
         self, type_var_map: Mapping[str, StrawberryType | type]
@@ -472,6 +690,9 @@ class StrawberryObjectDefinition(StrawberryType):
         if not arguments:
             return None
 
+        for parameter, argument in arguments.items():
+            _check_type_argument_has_no_field(self.origin, base, parameter, argument)
+
         return {
             parameter.__name__: StrawberryAnnotation(argument).resolve()
             for parameter, argument in arguments.items()
@@ -491,91 +712,55 @@ class StrawberryObjectDefinition(StrawberryType):
         return type_params
 
     def is_implemented_by(self, root: type[WithStrawberryObjectDefinition]) -> bool:
-        # TODO: Support dicts
-        if isinstance(root, dict):
-            raise NotImplementedError
+        match = self._match(root)
+        return match is not None and not match.fallback
 
-        type_definition = root.__strawberry_definition__
+    def _match(self, root: type[WithStrawberryObjectDefinition]) -> _Match | None:
+        definition = get_object_definition(root, strict=True)
+        if definition is self:
+            return _EXACT
+        if definition is not self.concrete_of:
+            return None
 
-        if type_definition is self:
-            # No generics involved. Exact type match
-            return True
+        alias = getattr(root, "__orig_class__", None)
+        if alias is not None:
+            from strawberry.annotation import StrawberryAnnotation
 
-        if type_definition is not self.concrete_of:
-            # Either completely different type, or concrete type of a different generic
-            return False
-
-        # Check the mapping of all fields' TypeVars
-        for field in type_definition.fields:
-            if not field.is_graphql_generic:
-                continue
-
-            value = getattr(root, field.name)
-            generic_field_type = field.type
-
-            while isinstance(generic_field_type, StrawberryList):
-                generic_field_type = generic_field_type.of_type
-
-                assert isinstance(value, (list, tuple))
-
-                if len(value) == 0:
-                    # We can't infer the type of an empty list, so we just
-                    # return the first one we find
-                    return True
-
-                value = value[0]
-
-            if isinstance(generic_field_type, StrawberryTypeVar):
-                type_var = generic_field_type.type_var
-            # TODO: I don't think we support nested types properly
-            # if there's a union that has two nested types that
-            # are have the same field with different types, we might
-            # not be able to differentiate them
-            else:
-                continue
-
-            # For each TypeVar found, get the expected type from the copy's type map
-            expected_concrete_type = self.type_var_map.get(type_var.__name__)
-
-            # this shouldn't happen, but we do a defensive check just in case
-            if expected_concrete_type is None:
-                continue
-
-            # Check if the expected type matches the type found on the type_map
-            from strawberry.types.enum import (
-                StrawberryEnumDefinition,
-                has_enum_definition,
-            )
-
-            real_concrete_type: type | StrawberryEnumDefinition = type(value)
-
-            # TODO: uniform type var map, at the moment we map object types
-            # to their class (not to TypeDefinition) while we map enum to
-            # the StrawberryEnumDefinition class. This is why we do this check here:
-
-            if has_enum_definition(real_concrete_type):
-                real_concrete_type = real_concrete_type.__strawberry_definition__
-
+            # Evaluate lazy references the same way as the field annotation.
             if (
-                isinstance(expected_concrete_type, type)
-                and isinstance(real_concrete_type, type)
-                and issubclass(real_concrete_type, expected_concrete_type)
+                alias == self._specialization
+                or StrawberryAnnotation(alias).annotation == self._specialization
             ):
-                return True
+                return _EXACT
 
-            from strawberry.types.union import StrawberryUnion
+        # Only stored generic fields tell us anything about the type arguments.
+        matches = []
+        unknown_fields = []
+        has_resolver = False
+        for generic, field in zip(definition.fields, self.fields, strict=True):
+            if not generic.is_graphql_generic:
+                continue
+            if generic.base_resolver:
+                has_resolver = True
+                unknown_fields.append((generic.name, _type_argument_key(field.type)))
+                continue
 
-            if (
-                isinstance(expected_concrete_type, StrawberryUnion)
-                and real_concrete_type in expected_concrete_type.types
-            ):
-                return True
+            match = _match_type_argument(field.type, getattr(root, generic.name))
+            if match is None:
+                return None
+            matches.append(match)
+            if match.fallback:
+                unknown_fields.append((generic.name, _type_argument_key(field.type)))
 
-            if real_concrete_type is not expected_concrete_type:
-                return False
-
-        # All field mappings succeeded. This is a match
-        return True
+        return _Match(
+            fallback=any(m.fallback for m in matches)
+            or (has_resolver and all(m.undecided for m in matches)),
+            unknown_fields=tuple(unknown_fields),
+            unmatched_aliases=int(alias is not None)
+            + sum(m.unmatched_aliases for m in matches),
+            undecided=sum(m.undecided for m in matches),
+            distance=sum(m.distance for m in matches),
+        )
 
     @property
     def is_one_of(self) -> bool:
@@ -596,6 +781,8 @@ __all__ = [
     "StrawberryTypeVar",
     "WithStrawberryObjectDefinition",
     "check_is_not_undecorated_subclass",
+    "copy_object_type_with",
     "get_object_definition",
     "has_object_definition",
+    "resolve_specialization",
 ]

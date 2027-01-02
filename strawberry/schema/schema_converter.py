@@ -6,7 +6,9 @@ import inspect
 import sys
 import typing
 from collections.abc import Mapping
+from enum import Enum
 from functools import partial, reduce
+from types import FunctionType
 from typing import (
     TYPE_CHECKING,
     Annotated,
@@ -30,11 +32,9 @@ from graphql import (
     GraphQLInputObjectType,
     GraphQLInterfaceType,
     GraphQLList,
-    GraphQLNamedType,
     GraphQLNonNull,
     GraphQLObjectType,
     GraphQLScalarType,
-    GraphQLType,
     GraphQLUnionType,
     Undefined,
     ValueNode,
@@ -50,11 +50,16 @@ from strawberry.exceptions import (
     InvalidUnionTypeError,
     MaybeFieldOnOutputTypeError,
     MissingTypesForGenericError,
+    RequiredPrivateInputFieldError,
     ScalarAlreadyRegisteredError,
     StrawberryInputCoercionError,
     UnresolvedFieldTypeError,
 )
-from strawberry.extensions.field_extension import build_field_extension_resolvers
+from strawberry.extensions.field_extension import (
+    FieldExtension,
+    build_field_extension_resolvers,
+)
+from strawberry.permission import BasePermission, PermissionExtension
 from strawberry.relay.types import GlobalID
 from strawberry.schema.exception_handlers import (
     get_error_type,
@@ -66,6 +71,7 @@ from strawberry.schema.types.scalar import (
 )
 from strawberry.types.arguments import StrawberryArgument, convert_arguments
 from strawberry.types.base import (
+    StrawberryContainer,
     StrawberryList,
     StrawberryMaybe,
     StrawberryObjectDefinition,
@@ -74,6 +80,7 @@ from strawberry.types.base import (
     check_is_not_undecorated_subclass,
     get_object_definition,
     has_object_definition,
+    resolve_specialization,
 )
 from strawberry.types.cast import get_cast_type_name, get_strawberry_type_cast
 from strawberry.types.enum import StrawberryEnumDefinition, has_enum_definition
@@ -81,7 +88,7 @@ from strawberry.types.field import UNRESOLVED
 from strawberry.types.lazy_type import LazyType
 from strawberry.types.maybe import Some
 from strawberry.types.private import is_private
-from strawberry.types.scalar import ScalarWrapper, scalar
+from strawberry.types.scalar import ScalarDefinition, ScalarWrapper, scalar
 from strawberry.types.union import StrawberryUnion
 from strawberry.types.unset import UNSET
 from strawberry.utils.await_maybe import await_maybe
@@ -108,10 +115,12 @@ if TYPE_CHECKING:
     from strawberry.types.field import StrawberryField
     from strawberry.types.fields.resolver import StrawberryResolver
     from strawberry.types.info import Info
-    from strawberry.types.scalar import ScalarDefinition
 
 
 UNHANDLED = object()
+
+# `Py_TPFLAGS_HEAPTYPE`, set on the classes created by a `class` statement
+_HEAP_TYPE = 1 << 9
 
 
 def resolve_lazy_type(type_: object) -> object:
@@ -125,19 +134,320 @@ def resolve_lazy_type(type_: object) -> object:
 
 
 def is_same_type(left: object, right: object) -> bool:
+    """Compare field type references, including types from reimported modules."""
     left = resolve_lazy_type(left)
     right = resolve_lazy_type(right)
-
     if left is right:
         return True
 
-    left_definition = get_object_definition(left)
-    right_definition = get_object_definition(right)
+    if isinstance(left, ScalarWrapper):
+        left = left._scalar_definition
+    if isinstance(right, ScalarWrapper):
+        right = right._scalar_definition
 
-    if left_definition is None or right_definition is None:
+    if type(left) is not type(right):
         return False
 
-    return is_same_type_definition(left_definition, right_definition)
+    if isinstance(left, StrawberryContainer):
+        assert isinstance(right, StrawberryContainer)
+        return is_same_type(left.of_type, right.of_type)
+
+    if isinstance(left, StrawberryUnion):
+        assert isinstance(right, StrawberryUnion)
+        return (
+            left.graphql_name == right.graphql_name
+            and len(left.types) == len(right.types)
+            and all(
+                is_same_type(a, b) for a, b in zip(left.types, right.types, strict=True)
+            )
+        )
+
+    if isinstance(left, StrawberryEnumDefinition):
+        assert isinstance(right, StrawberryEnumDefinition)
+        return left.name == right.name and [v.name for v in left.values] == [
+            v.name for v in right.values
+        ]
+
+    if isinstance(left, ScalarDefinition):
+        assert isinstance(right, ScalarDefinition)
+        return left.name == right.name
+
+    left_definition = get_object_definition(left)
+    right_definition = get_object_definition(right)
+    if left_definition is not None or right_definition is not None:
+        if left_definition is None or right_definition is None:
+            return False
+        if left_definition.type_var_map.keys() != right_definition.type_var_map.keys():
+            return False
+        if not all(
+            is_same_type(argument, right_definition.type_var_map[name])
+            for name, argument in left_definition.type_var_map.items()
+        ):
+            return False
+        left, right = left_definition.origin, right_definition.origin
+
+    if isinstance(left, type):
+        assert isinstance(right, type)
+        return (
+            left.__module__ == right.__module__
+            and left.__qualname__ == right.__qualname__
+        )
+
+    return left == right
+
+
+def _is_same_default(first: object, second: object) -> bool:
+    """Whether two default values are the same, even from reimported modules.
+
+    Enum members and instances of reimported classes don't compare equal to
+    the originals, so they're compared by name and field by field.
+    """
+    if first is second:
+        return True
+
+    if not is_same_type(type(first), type(second)):
+        return False
+
+    if isinstance(first, type):
+        return is_same_type(first, second)
+
+    if isinstance(first, FunctionType):
+        assert isinstance(second, FunctionType)
+        # Distinct captured functions can have identical code but different state.
+        return (
+            not (first.__closure__ or second.__closure__)
+            and first.__code__ == second.__code__
+            and _is_same_default(first.__defaults__, second.__defaults__)
+            and _is_same_default(first.__kwdefaults__, second.__kwdefaults__)
+        )
+
+    if isinstance(first, Enum):
+        return first.name == second.name  # type: ignore[attr-defined]
+
+    if dataclasses.is_dataclass(first) and not isinstance(first, type):
+        return all(
+            _is_same_default(getattr(first, field.name), getattr(second, field.name))
+            for field in dataclasses.fields(first)
+        )
+
+    if isinstance(first, (list, tuple)):
+        assert isinstance(second, (list, tuple))
+        return len(first) == len(second) and all(
+            _is_same_default(a, b) for a, b in zip(first, second, strict=True)
+        )
+
+    if isinstance(first, dict):
+        assert isinstance(second, dict)
+        return first.keys() == second.keys() and all(
+            _is_same_default(value, second[key]) for key, value in first.items()
+        )
+
+    try:
+        if first == second:
+            return True
+    except Exception:  # noqa: BLE001
+        return False
+
+    # instances of a class that doesn't define `__eq__` are only equal to
+    # themselves, and each type gets its own from a `default_factory`
+    if _keeps_state_in_dict(type(first)) and _keeps_state_in_dict(type(second)):
+        return _is_same_default(vars(first), vars(second))
+
+    return False
+
+
+def _keeps_state_in_dict(cls: type) -> bool:
+    """Whether the `__dict__` of the instances of `cls` says all they hold.
+
+    It does for classes written in Python that don't use `__slots__` and
+    leave `__eq__` to `object`, unlike built-in ones, like `functools.partial`,
+    which keep their values elsewhere.
+    """
+    if cls is object:
+        return False
+
+    return cls.__eq__ is object.__eq__ and all(
+        base is object
+        or (base.__flags__ & _HEAP_TYPE and "__slots__" not in vars(base))
+        for base in cls.__mro__
+    )
+
+
+def _is_same_function(first: object, second: object) -> bool:
+    """Whether two functions run the same code over the same values.
+
+    The functions of a reimported module are new objects with equal code, and
+    the ones a function creates on every call, like the resolvers of the types
+    it returns, share their code but can close over different values.
+    """
+    # static and class methods, as they're declared or bound to a type
+    first = getattr(first, "__func__", first)
+    second = getattr(second, "__func__", second)
+
+    if first is second:
+        return True
+
+    if not isinstance(first, FunctionType) or not isinstance(second, FunctionType):
+        return _is_same_default(first, second)
+
+    return (
+        first.__code__ == second.__code__
+        and _is_same_default(first.__defaults__, second.__defaults__)
+        and _is_same_default(first.__kwdefaults__, second.__kwdefaults__)
+        and _is_same_default(_get_closure(first), _get_closure(second))
+    )
+
+
+def _get_closure(function: FunctionType) -> list[object]:
+    """The values `function` closes over."""
+    values: list[object] = []
+
+    for cell in function.__closure__ or ():
+        try:
+            values.append(cell.cell_contents)
+        except ValueError:
+            # a name that isn't assigned yet
+            values.append(UNSET)
+
+    return values
+
+
+def _is_same_guard(first: object, second: object) -> bool:
+    """Whether two permissions or extensions guard a field in the same way.
+
+    They do when they have the same class and were set up with the same
+    values: `HasRole("viewer")` isn't `HasRole("admin")`. Only the values both
+    have are compared, as extensions can keep more of them once a schema
+    uses them, like what they cache or what `apply` finds on the field.
+    """
+    if isinstance(first, (list, tuple)):
+        return (
+            isinstance(second, (list, tuple))
+            and len(first) == len(second)
+            and all(_is_same_guard(a, b) for a, b in zip(first, second, strict=True))
+        )
+
+    if isinstance(first, FunctionType):
+        return _is_same_function(first, second)
+
+    if not isinstance(first, (BasePermission, FieldExtension)):
+        return _is_same_default(first, second)
+
+    # A factory can create distinct guards with identical qualified names
+    # but different class attributes or closures. Only share the same class.
+    if type(first) is not type(second) and "<locals>" in type(first).__qualname__:
+        return False
+
+    if not is_same_type(type(first), type(second)):
+        return False
+
+    first_state = getattr(first, "__dict__", None)
+    second_state = getattr(second, "__dict__", None)
+
+    if first_state is None or second_state is None:
+        return _is_same_default(first, second)
+
+    return all(
+        _is_same_guard(value, second_state[name])
+        for name, value in first_state.items()
+        if name in second_state
+    )
+
+
+def _get_declared_directives(field: StrawberryField) -> list[object]:
+    """The directives of `field`, without the ones its permissions add.
+
+    `PermissionExtension` adds them when the schema converts the field, so one
+    of two fields declared in the same way can have them and the other not.
+    They're compared with the extensions.
+    """
+    added = [
+        permission.schema_directive
+        for extension in field.extensions
+        if isinstance(extension, PermissionExtension) and extension.use_directives
+        for permission in extension.permissions
+    ]
+
+    return [
+        directive
+        for directive in field.directives
+        if not any(directive is added_directive for added_directive in added)
+    ]
+
+
+def _have_same_guards(first: StrawberryField, second: StrawberryField) -> bool:
+    """Whether two fields are guarded in the same way.
+
+    They are when they have the same permissions, extensions, directives and
+    resolver, so that serving one as the other changes nothing.
+    """
+    if (
+        len(first.permission_classes) != len(second.permission_classes)
+        or not all(
+            is_same_type(a, b)
+            for a, b in zip(
+                first.permission_classes, second.permission_classes, strict=True
+            )
+        )
+        or not _is_same_guard(first.extensions, second.extensions)
+        or not _is_same_default(
+            _get_declared_directives(first), _get_declared_directives(second)
+        )
+    ):
+        return False
+
+    if first.base_resolver is None or second.base_resolver is None:
+        # an extension can give a field its resolver when the schema converts
+        # it, like the one of `relay.node()`, and only one of the two fields
+        # may have been converted
+        return (
+            first.base_resolver is second.base_resolver
+            or first._resolver_from_extension
+            or second._resolver_from_extension
+        )
+
+    return _is_same_function(
+        first.base_resolver.wrapped_func, second.base_resolver.wrapped_func
+    )
+
+
+def _have_same_fields(
+    first_type_definition: StrawberryObjectDefinition,
+    second_type_definition: StrawberryObjectDefinition,
+) -> bool:
+    """Whether two definitions have the same fields.
+
+    The fields have the same names, types and defaults, and are guarded in the
+    same way: merging a type whose field has permission classes into one whose
+    field has none would serve the field without them.
+    """
+    if len(first_type_definition.fields) != len(second_type_definition.fields):
+        return False
+
+    try:
+        return all(
+            first.python_name == second.python_name
+            and first.graphql_name == second.graphql_name
+            and is_same_type(first.type, second.type)
+            and (
+                _is_same_default(first.default_value, second.default_value)
+                # Factories like uuid4 produce a new value for each field.
+                or (
+                    callable(first.default_factory)
+                    and callable(second.default_factory)
+                    and _is_same_function(first.default_factory, second.default_factory)
+                )
+            )
+            and _have_same_guards(first, second)
+            for first, second in zip(
+                first_type_definition.fields,
+                second_type_definition.fields,
+                strict=True,
+            )
+        )
+    except RecursionError:
+        # values referring to themselves can't be compared
+        return False
 
 
 def is_same_type_definition(
@@ -156,12 +466,18 @@ def is_same_type_definition(
     # When sys.modules is cleared (e.g. by test runners or Django reloaders)
     # and a module is reimported, Python creates brand-new class objects.
     # The identity check above fails, so fall back to comparing the
-    # fully-qualified class name which survives reimports.
+    # fully-qualified class name which survives reimports. The name alone
+    # isn't enough: classes created dynamically, by `InputMutationExtension`,
+    # `create_type` or inside a function, share it even when they're
+    # unrelated, so the fields have to be the same too. Otherwise the second
+    # type would silently be replaced by the first one, and its values
+    # validated against the wrong fields
     first_origin = first_type_definition.origin
     second_origin = second_type_definition.origin
     if (
         first_origin.__qualname__ == second_origin.__qualname__
         and first_origin.__module__ == second_origin.__module__
+        and _have_same_fields(first_type_definition, second_type_definition)
     ):
         return True
 
@@ -223,7 +539,13 @@ def field_contains_type(field: StrawberryField, type_: Any) -> bool:
     if typing.get_origin(target_type) is not None:
         target_type = StrawberryAnnotation(target_type).resolve()
 
-    return any(is_same_type(union_type, target_type) for union_type in field_type.types)
+    target_definition = get_object_definition(target_type)
+    return target_definition is not None and any(
+        is_same_type_definition(definition, target_definition)
+        for union_type in field_type.types
+        if (definition := get_object_definition(resolve_lazy_type(union_type)))
+        is not None
+    )
 
 
 FieldType = TypeVar(
@@ -553,7 +875,7 @@ class GraphQLCoreConverter:
         args: dict[str, GraphQLArgument] = {}
         for field in strawberry_directive.fields:
             default = field.default
-            if default == dataclasses.MISSING:
+            if default is dataclasses.MISSING:
                 default = UNSET
 
             # Attached schema directives are now converted during schema
@@ -848,6 +1170,9 @@ class GraphQLCoreConverter:
             assert isinstance(graphql_object_type, GraphQLInputObjectType)  # For mypy
             return graphql_object_type
 
+        if type_definition.from_input is None and dataclasses.is_dataclass(object_type):
+            self.validate_private_input_fields(type_definition)
+
         if type_definition.is_input and type_definition.is_one_of:
             self.validate_one_of_fields(type_definition, type_name)
 
@@ -887,6 +1212,32 @@ class GraphQLCoreConverter:
         )
 
         return graphql_object_type
+
+    @staticmethod
+    def validate_private_input_fields(
+        type_definition: StrawberryObjectDefinition,
+    ) -> None:
+        """Check that the input can be constructed without its private fields."""
+        cls = type_definition.origin
+        public_fields = {
+            field.python_name
+            for field in type_definition.fields
+            if not is_private(field.type)
+        }
+        for field in dataclasses.fields(cls):
+            if field.name in public_fields or not field.init:
+                continue
+
+            # A custom constructor may supply the value itself. The signature
+            # also accounts for dataclass defaults and default factories.
+            parameter = inspect.signature(cls).parameters.get(field.name)
+            if (
+                parameter is not None
+                and parameter.kind
+                not in (inspect.Parameter.VAR_KEYWORD, inspect.Parameter.VAR_POSITIONAL)
+                and parameter.default is inspect.Parameter.empty
+            ):
+                raise RequiredPrivateInputFieldError(cls, field.name)
 
     def validate_one_of_fields(
         self, type_definition: StrawberryObjectDefinition, type_name: str
@@ -949,50 +1300,21 @@ class GraphQLCoreConverter:
             def resolve_type(
                 obj: Any, info: GraphQLResolveInfo, abstract_type: GraphQLAbstractType
             ) -> Awaitable[str | None] | str | None:
-                # like in unions, objects cast with `strawberry.cast` resolve to
-                # the type they're cast to
-                if (
-                    cast_type_name := get_cast_type_name(
-                        obj,
-                        info.schema.get_possible_types(abstract_type),
-                        self.type_map,
-                        info.field_name,
-                    )
-                ) is not None:
+                possible_types = info.schema.get_possible_types(abstract_type)
+                cast_type_name = get_cast_type_name(
+                    obj, possible_types, self.type_map, info.field_name
+                )
+                if cast_type_name is not None:
                     return cast_type_name
 
                 if isinstance(obj, interface.origin):
-                    type_definition = get_object_definition(obj, strict=True)
+                    definition = get_object_definition(obj, strict=True)
+                    if not definition.is_graphql_generic:
+                        return self.config.name_converter.from_type(definition)
 
-                    # TODO: we should find the correct type here from the
-                    # generic
-                    if not type_definition.is_graphql_generic:
-                        return self.config.name_converter.from_type(type_definition)
-
-                    # here we don't all the implementations of the generic
-                    # we need to find a way to find them, for now maybe
-                    # we can follow the union's approach and iterate over
-                    # all the types in the schema, but we should probably
-                    # optimize this
-
-                    return_type: GraphQLType | None = None
-
-                    for possible_concrete_type in self.type_map.values():
-                        possible_type = possible_concrete_type.definition
-
-                        if not isinstance(
-                            possible_type, StrawberryObjectDefinition
-                        ):  # pragma: no cover
-                            continue
-
-                        if possible_type.is_implemented_by(obj):
-                            return_type = possible_concrete_type.implementation
-                            break
-
-                    if return_type:
-                        assert isinstance(return_type, GraphQLNamedType)
-
-                        return return_type.name
+                    return resolve_specialization(
+                        obj, [self.type_map[t.name] for t in possible_types], info
+                    )
 
                 # Revert to calling is_type_of for cases where a direct subclass
                 # of the interface is not returned (i.e. an ORM object)
@@ -1053,14 +1375,26 @@ class GraphQLCoreConverter:
             # objects can be cast to a generic type, like `strawberry.cast(Edge, row)`,
             # to return them as one of its specializations
             possible_cast_types = (
-                (*possible_types, object_type.concrete_of.origin)
+                (
+                    object_type.origin,
+                    object_type.concrete_of.origin,
+                    object_type._specialization,
+                )
                 if object_type.concrete_of
-                else possible_types
+                else (object_type.origin,)
             )
+            interface_origins = possible_types[:-1]
 
             def is_type_of(obj: Any, _info: GraphQLResolveInfo) -> bool:
                 if (type_cast := get_strawberry_type_cast(obj)) is not None:
-                    return type_cast in possible_cast_types
+                    if type_cast in possible_cast_types:
+                        return True
+
+                    # a cast to one of the type's interfaces names no object
+                    # type, so the object is checked like one that isn't cast,
+                    # instead of matching every type implementing the interface
+                    if type_cast not in interface_origins:
+                        return False
 
                 if object_type.concrete_of and (
                     has_object_definition(obj)
@@ -1119,8 +1453,12 @@ class GraphQLCoreConverter:
         # exception-handler matching below and the SDL type resolved by
         # ``from_field`` must see that final type — otherwise a handler whose
         # error type the extension just added would be silently skipped.
+        had_resolver = field.base_resolver is not None
         for extension in field.extensions:
             extension.apply(field)
+
+        if not had_resolver and field.base_resolver is not None:
+            field._resolver_from_extension = True
 
         # Handlers whose ``error_type`` is part of this field's return union,
         # computed once at schema-build time. ``field_contains_type`` only

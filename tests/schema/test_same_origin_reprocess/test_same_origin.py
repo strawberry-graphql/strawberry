@@ -75,3 +75,45 @@ def test_no_false_positive_duplicate_after_module_reimport():
         for k in evict:
             sys.modules.pop(k, None)
         sys.modules.update(saved)
+
+
+def test_no_false_positive_duplicate_after_reimporting_guarded_fields():
+    """Reimported types with permissions, extensions and resolvers still match.
+
+    The fields of the original `Account` are converted before the reimported
+    one is compared with it, so the extensions have been applied to the
+    former only.
+    """
+
+    if TYPE_CHECKING:
+        from tests.schema.test_same_origin_reprocess.reprocess_account import Vault
+
+    from tests.schema.test_same_origin_reprocess.type_account import Account
+
+    original_account = Account
+
+    evict = [
+        "tests.schema.test_same_origin_reprocess.type_account",
+        "tests.schema.test_same_origin_reprocess.reprocess_account",
+    ]
+    saved = {k: sys.modules.pop(k) for k in evict if k in sys.modules}
+
+    try:
+
+        @strawberry.type
+        class Query:
+            account: original_account
+            vault: Annotated[
+                "Vault",
+                strawberry.lazy(
+                    "tests.schema.test_same_origin_reprocess.reprocess_account"
+                ),
+            ]
+
+        schema = strawberry.Schema(query=Query)
+    finally:
+        for k in evict:
+            sys.modules.pop(k, None)
+        sys.modules.update(saved)
+
+    assert str(schema).count("type Account implements Node") == 1

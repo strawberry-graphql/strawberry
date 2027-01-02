@@ -23,6 +23,7 @@ from strawberry.subscriptions.protocols.graphql_ws.types import (
     StartMessage,
 )
 from tests.views.schema import MyExtension, Schema, Subscription, schema
+from tests.websockets.utils import wait_until
 
 if TYPE_CHECKING:
     from tests.http.clients.base import HttpClient, WebSocketClient
@@ -893,16 +894,13 @@ async def test_resolving_enums(ws: WebSocketClient):
     assert complete_message["id"] == "demo"
 
 
-@pytest.mark.xfail(reason="flaky test")
 async def test_task_cancellation_separation(http_client: HttpClient):
-    # Note Python 3.7 does not support Task.get_name/get_coro so we have to use
-    # repr(Task) to check whether expected tasks are running.
-    # This only works for aiohttp, where we are using the same event loop
-    # on the client side and server.
+    # The tasks of the server are only visible when it runs in the event loop of
+    # the test, as it does with aiohttp.
     try:
         from tests.http.clients.aiohttp import AioHttpClient
 
-        aio = http_client == AioHttpClient  # type: ignore
+        aio = isinstance(http_client, AioHttpClient)
     except ImportError:
         aio = False
 
@@ -920,7 +918,7 @@ async def test_task_cancellation_separation(http_client: HttpClient):
         start_message: StartMessage = {
             "type": "start",
             "id": "demo",
-            "payload": {"query": 'subscription { infinity(message: "Hi") }'},
+            "payload": {"query": 'subscription { yieldOnceAndWait(message: "Hi") }'},
         }
 
         # 0 active result handler tasks
@@ -948,16 +946,16 @@ async def test_task_cancellation_separation(http_client: HttpClient):
         await ws1.send_legacy_message({"type": "stop", "id": "demo"})
         await ws1.receive_json()  # complete
 
-        # 1 active result handler tasks
+        # 1 active result handler tasks, once the stopped one finishes
         if aio:
-            assert len(get_result_handler_tasks()) == 1
+            await wait_until(lambda: len(get_result_handler_tasks()) == 1)
 
         await ws2.send_legacy_message({"type": "stop", "id": "demo"})
         await ws2.receive_json()  # complete
 
-        # 0 active result handler tasks
+        # 0 active result handler tasks, once the stopped one finishes
         if aio:
-            assert len(get_result_handler_tasks()) == 0
+            await wait_until(lambda: len(get_result_handler_tasks()) == 0)
 
         await ws1.send_legacy_message(
             {
@@ -1102,10 +1100,9 @@ async def test_unexpected_client_disconnects_are_gracefully_handled(
         assert Subscription.active_infinity_subscriptions == 1
 
         await ws.close()
-        await asyncio.sleep(1)
+        await wait_until(lambda: Subscription.active_infinity_subscriptions == 0)
 
         assert not process_errors.called
-        assert Subscription.active_infinity_subscriptions == 0
 
 
 async def test_max_subscriptions_per_connection(http_client_class: type[HttpClient]):

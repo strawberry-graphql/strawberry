@@ -376,8 +376,8 @@ def _process_type(
         for field_ in fields:
             # a field with a resolver isn't an argument of the input's `__init__`,
             # so requests using the input would fail, and the resolver would never
-            # run. An inherited field hidden with `strawberry.Private` isn't one of
-            # the class's fields anymore, so it's left alone
+            # run. An inherited field hidden with `strawberry.Private` is removed
+            # from the fields, so this only checks the ones the dataclass has
             if (
                 field_.base_resolver is not None
                 and dataclass_fields.get(field_.python_name) is field_

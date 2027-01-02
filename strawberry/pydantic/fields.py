@@ -131,56 +131,74 @@ def _get_declarations(
 ) -> list[tuple[type, StrawberryField]]:
     """The fields named `field_name` that the classes in `bases` declare.
 
-    These are the Strawberry types, and the pydantic models that aren't
-    decorated, whose `Annotated` fields can have a `strawberry.field()` too.
+    These include undecorated models and mixins, whose resolver, computed and
+    `Annotated` fields can have permissions and extensions too.
     Only the declarations no other one overrides are returned, in the order of
     `bases`, which is an MRO. A class only declares the fields it annotates or
     defines a resolver for, not the ones it inherits.
-    """
-    declared = []
 
-    for base in bases:
+    Normalize each class's declaration once within this lookup. Repeated
+    overrides otherwise resolve the same ancestors exponentially many times.
+    The cache stays local so schemas don't share normalized fields.
+    """
+
+    def collect(bases: Sequence[type]) -> list[tuple[type, StrawberryField]]:
+        declared = [
+            (base, field)
+            for base in bases
+            if (field := get_declaration(base)) is not None
+        ]
+
+        return _get_nearest_declarations(declared, bases)
+
+    @functools.cache
+    def get_declaration(base: type) -> StrawberryField | None:
         if field_name not in vars(base) and field_name not in get_annotations(
             base, format=Format.FORWARDREF
         ):
-            continue
+            return None
 
         definition = vars(base).get("__strawberry_definition__")
-        field: StrawberryField | None = None
 
         if isinstance(definition, StrawberryObjectDefinition):
-            field = definition.get_field(field_name)
-        elif issubclass(base, BaseModel) and (
-            field_info := base.model_fields.get(field_name)
-        ):
-            annotation = (
-                Annotated[(field_info.annotation, *field_info.metadata)]
-                if field_info.metadata
-                else field_info.annotation
-            )
-            _, annotated_field = get_annotated_field(
-                annotation, cls=base, field_name=field_name
-            )
-            # the model isn't checked when it's decorated, so its field is
-            # checked against the ones it overrides here, like a decorated
-            # model's: a plain field raises, and a `strawberry.field()` keeps
-            # their guards
-            field = (
-                copy.copy(annotated_field)
-                if annotated_field is not None
-                else StrawberryField()
-            )
-            _inherit_guards(
-                None if annotated_field is None else field,
-                field_name,
-                base,
-                _get_declarations(base.__mro__[1:], field_name),
-            )
+            return definition.get_field(field_name)
 
-        if field is not None:
-            declared.append((base, field))
+        value = vars(base).get(field_name)
+        field = get_resolver_field(value)
 
-    return _get_nearest_declarations(declared, bases)
+        if field is None:
+            if not issubclass(base, BaseModel):
+                return None
+
+            if field_info := base.model_fields.get(field_name):
+                annotation = (
+                    Annotated[(field_info.annotation, *field_info.metadata)]
+                    if field_info.metadata
+                    else field_info.annotation
+                )
+                _, field = get_annotated_field(
+                    annotation, cls=base, field_name=field_name
+                )
+            elif _is_computed_field(base, field_name, value):
+                _, field = _get_computed_field_annotation(base, base, field_name)
+            else:
+                return None
+
+        # Undecorated declarations haven't inherited their guards yet.
+        # Work on a copy so resolving one subclass doesn't change its bases
+        # or siblings, including the identity used to compare extensions.
+        plain = field is None
+        field = copy.copy(field) if field is not None else StrawberryField()
+        _inherit_guards(
+            None if plain else field,
+            field_name,
+            base,
+            collect(base.__mro__[1:]),
+        )
+
+        return field
+
+    return collect(bases)
 
 
 def _inherit_base_guards(
@@ -193,12 +211,14 @@ def _inherit_base_guards(
 ) -> None:
     """Give a field the guards of the fields it overrides, like `_get_fields`.
 
-    `origin` is the class declaring the field, and `plain` whether it's
-    declared without `strawberry.field()`. Fields declared by regular
-    Strawberry types already have them. A field can't be inherited from
+    `origin` is the model or mixin declaring the field, and `plain` whether
+    it's declared without `strawberry.field()`. Fields declared by regular
+    Strawberry types already have their guards. A field can't be inherited from
     parents that don't override each other and guard it differently.
     """
-    if issubclass(origin, BaseModel):
+    if issubclass(origin, BaseModel) or not isinstance(
+        vars(origin).get("__strawberry_definition__"), StrawberryObjectDefinition
+    ):
         _inherit_guards(
             None if plain else field,
             field_name,

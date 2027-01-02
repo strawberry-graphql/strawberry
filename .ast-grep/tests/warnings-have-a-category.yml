@@ -1,0 +1,38 @@
+id: warnings-have-a-category
+valid:
+  - |
+    warnings.warn("old", DeprecationWarning, stacklevel=2)
+  - |
+    warnings.warn("old", DeprecationWarning, 2)
+  - |
+    warnings.warn(DeprecationWarning("old"), stacklevel=2)
+  - |
+    warnings.warn("old", category=module.CustomWarning, stacklevel=2)
+  - |
+    self.warn()
+  - |
+    warnings.warn(message=DeprecationWarning("old"), stacklevel=2)
+invalid:
+  - |
+    warnings.warn("old")
+  - |
+    warnings.warn("old", stacklevel=2)
+  - |
+    warnings.warn(
+        "old",
+        stacklevel=2,
+    )
+  - |
+    warnings.warn("FooWarning() is old", stacklevel=2)
+  - |
+    warn("old", stacklevel=2)
+  - |
+    warnings.warn("old", source=None)
+  - |
+    warnings.warn("old", stacklevel=2, source=None)
+  - |
+    warnings.warn("old", None, 2)
+  - |
+    warnings.warn("old", category=None)
+  - |
+    warnings.warn(message="old")

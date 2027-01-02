@@ -410,6 +410,32 @@ async def test_extension_no_yield(default_query_types_and_query):
     SyncExt.assert_expected()
 
 
+@pytest.mark.asyncio
+async def test_get_results_can_read_metadata_from_on_execute(
+    default_query_types_and_query: SchemaHelper, exec_type: ExecType
+):
+    class MetadataExtension(SchemaExtension):
+        def on_execute(self):
+            yield
+            self.execution_context.result.extensions = {"cost": 42}
+
+        def get_results(self):
+            return self.execution_context.result.extensions or {}
+
+    schema = strawberry.Schema(
+        query=default_query_types_and_query.query_type, extensions=[MetadataExtension]
+    )
+    query = default_query_types_and_query.query
+
+    if exec_type.is_async():
+        result = await schema.execute(query)
+    else:
+        result = schema.execute_sync(query)
+
+    assert result.errors is None
+    assert result.extensions == {"cost": 42}
+
+
 def test_warning_about_async_get_results_hooks_in_sync_context():
     class MyExtension(SchemaExtension):
         async def get_results(self):

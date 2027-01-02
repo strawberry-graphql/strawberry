@@ -913,9 +913,13 @@ class Schema(BaseSchema):
         ):
             raise
         except Exception as exc:  # noqa: BLE001
+            # A failing operation hook can leave a stale resolver result in context.
+            execution_context.result = PreExecutionError(
+                data=None, errors=[_coerce_error(exc)]
+            )
             return await self._handle_execution_result(
                 execution_context,
-                PreExecutionError(data=None, errors=[_coerce_error(exc)]),
+                execution_context.result,
                 extensions_runner,
             )
         # return results after all the operation completed.
@@ -1028,11 +1032,7 @@ class Schema(BaseSchema):
             errors = [_coerce_error(exc)]
             execution_context.pre_execution_errors = errors
             self._process_errors(errors, execution_context)
-            return ExecutionResult(
-                data=None,
-                errors=errors,
-                extensions=extensions_runner.get_extensions_results_sync(),
-            )
+            execution_context.result = ExecutionResult(data=None, errors=errors)
         return ExecutionResult(
             data=execution_context.result.data,
             errors=execution_context.result.errors,

@@ -1,6 +1,6 @@
 [project]
 name = "strawberry-graphql"
-version = "0.350.5"
+version = "0.351.2"
 description = "A library for creating GraphQL APIs"
 authors = [{ name = "Patrick Arminio", email = "patrick.arminio@gmail.com" }]
 license = "MIT"
@@ -107,6 +107,7 @@ dev = [
   "codeflash>=0.19.1; python_version < '3.15'",
   "pre-commit",
   "protobuf (>=7.34.1,<8.0.0)",
+  "ty>=1.5.0",
 ]
 integrations = [
   "aiohttp>=3.7.4.post0,<4.0.0",
@@ -132,6 +133,7 @@ default-groups = ["dev", "integrations"]
 [tool.uv.build-backend]
 module-name = "strawberry"
 module-root = ""
+wheel-exclude = ["ruff.toml"]
 
 [tool.pytest.ini_options]
 addopts = "--emoji"
@@ -148,7 +150,6 @@ markers = [
   "django_db",
   "django",
   "fastapi",
-  "flaky",
   "flask",
   "litestar",
   "pydantic",
@@ -338,11 +339,34 @@ ignore = [
 ]
 
 [tool.ruff.lint.per-file-ignores]
+"!strawberry/**" = ["TID251", "TID253"]
 ".github/*" = ["INP001"]
 "federation-compatibility/*" = ["INP001"]
-"strawberry/cli/*" = ["B008"]
+# The development server runs on the ASGI integration
+"strawberry/cli/dev_server.py" = ["TID251"]
+# These need an optional package, so core must not import them when it loads
+"strawberry/cli/*" = ["B008", "TID253"]
+"strawberry/codegen/*" = ["TID253"]
+"strawberry/codemods/*" = ["TID253"]
+"strawberry/exceptions/syntax.py" = ["TID253"]
+"strawberry/experimental/pydantic/*" = ["TID253"]
+"strawberry/ext/*" = ["TID253"]
+"strawberry/extensions/pyinstrument.py" = ["TID253"]
+"strawberry/extensions/tracing/datadog.py" = ["TID253"]
+"strawberry/extensions/tracing/opentelemetry.py" = ["TID253"]
+"strawberry/pydantic/*" = ["TID253"]
+"strawberry/schema_codegen/*" = ["TID253"]
+"strawberry/aiohttp/*" = ["TID253"]
+"strawberry/asgi/*" = ["TID253"]
+"strawberry/chalice/*" = ["TID253"]
+"strawberry/channels/*" = ["TID253"]
+"strawberry/django/*" = ["TID253"]
+"strawberry/fastapi/*" = ["B008", "TID253"]
+"strawberry/flask/*" = ["TID253"]
+"strawberry/litestar/*" = ["TID253"]
+"strawberry/quart/*" = ["TID253"]
+"strawberry/sanic/*" = ["TID253"]
 "strawberry/extensions/tracing/__init__.py" = ["TCH004"]
-"strawberry/fastapi/*" = ["B008"]
 "strawberry/annotation.py" = ["RET505"]
 "tests/*" = [
   "ANN001",
@@ -372,6 +396,48 @@ ignore = [
   "UP007",
   "UP045",
 ]
+
+[tool.ruff.lint.flake8-tidy-imports]
+# The packages that aren't base dependencies
+banned-module-level-imports = [
+  "aiohttp",
+  "asgiref",
+  "chalice",
+  "channels",
+  "ddtrace",
+  "django",
+  "fastapi",
+  "flask",
+  "google",
+  "libcst",
+  "litestar",
+  "multipart",
+  "mypy",
+  "opentelemetry",
+  "pydantic",
+  "pygments",
+  "pyinstrument",
+  "python_multipart",
+  "quart",
+  "rich",
+  "sanic",
+  "starlette",
+  "typer",
+  "uvicorn",
+  "websockets",
+]
+
+[tool.ruff.lint.flake8-tidy-imports.banned-api]
+"strawberry.aiohttp".msg = "Core must not import a framework integration"
+"strawberry.asgi".msg = "Core must not import a framework integration"
+"strawberry.chalice".msg = "Core must not import a framework integration"
+"strawberry.channels".msg = "Core must not import a framework integration"
+"strawberry.django".msg = "Core must not import a framework integration"
+"strawberry.fastapi".msg = "Core must not import a framework integration"
+"strawberry.flask".msg = "Core must not import a framework integration"
+"strawberry.litestar".msg = "Core must not import a framework integration"
+"strawberry.quart".msg = "Core must not import a framework integration"
+"strawberry.sanic".msg = "Core must not import a framework integration"
 
 [tool.ruff.lint.isort]
 known-first-party = ["strawberry"]

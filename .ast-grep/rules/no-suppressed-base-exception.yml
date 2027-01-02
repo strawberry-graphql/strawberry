@@ -1,0 +1,33 @@
+id: no-suppressed-base-exception
+language: python
+severity: error
+message: Don't suppress BaseException, also not with a bare except
+note: See AGENTS.md
+files:
+  - "strawberry/**/*.py"
+rule:
+  any:
+    - kind: call
+      all:
+        - has: {field: function, regex: '^(contextlib\.)?suppress$'}
+        - has: {field: arguments, has: {regex: '^(builtins\.)?BaseException$'}}
+    - kind: except_clause
+      regex: '^except\*?(\s*:|[^:]*\bBaseException\b)'
+      not:
+        has:
+          kind: block
+          not: {has: {kind: return_statement, stopBy: {kind: function_definition}}}
+          any:
+            - has: {kind: raise_statement}
+            - has:
+                kind: if_statement
+                all:
+                  - has: {field: consequence, has: {kind: raise_statement}}
+                  - has: {kind: else_clause, has: {kind: block, has: {kind: raise_statement}}}
+                  - not:
+                      has:
+                        kind: elif_clause
+                        not: {has: {kind: block, has: {kind: raise_statement}}}
+            - has:
+                kind: try_statement
+                has: {kind: finally_clause, has: {kind: block, has: {kind: raise_statement}}}

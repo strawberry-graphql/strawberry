@@ -168,7 +168,6 @@ class PermissionExtension(FieldExtension):
         """
         self.permissions = permissions
         self.fail_silently = fail_silently
-        self.return_empty_list = False
         self.use_directives = use_directives
 
     def apply(self, field: StrawberryField) -> None:
@@ -186,18 +185,23 @@ class PermissionExtension(FieldExtension):
                     continue
                 field.directives.append(perm_directive)
         # We can only fail silently if the field is optional or a list
-        if self.fail_silently:
-            if isinstance(field.type, StrawberryOptional):
-                if isinstance(field.type.of_type, StrawberryList):
-                    self.return_empty_list = True
-            elif isinstance(field.type, StrawberryList):
-                self.return_empty_list = True
-            else:
-                raise PermissionFailSilentlyRequiresOptionalError(field)
+        if self.fail_silently and not isinstance(
+            field.type, (StrawberryOptional, StrawberryList)
+        ):
+            raise PermissionFailSilentlyRequiresOptionalError(field)
 
-    def _on_unauthorized(self, permission: BasePermission) -> Any:
+    def _on_unauthorized(self, permission: BasePermission, info: Info) -> Any:
         if self.fail_silently:
-            return [] if self.return_empty_list else None
+            # the value depends on the field being resolved, not on the
+            # extension, as one instance can be applied to several fields,
+            # e.g. through a generic type or an `Annotated` alias
+            return_type = info.return_type
+
+            if isinstance(return_type, StrawberryOptional):
+                return_type = return_type.of_type
+
+            return [] if isinstance(return_type, StrawberryList) else None
+
         return permission.on_unauthorized()
 
     def resolve(
@@ -232,7 +236,7 @@ class PermissionExtension(FieldExtension):
                 raise PermissionReturnedNonBooleanError(permission, has_permission)
 
             if not has_permission:
-                return self._on_unauthorized(permission)
+                return self._on_unauthorized(permission, info)
 
         return next_(source, info, **kwargs)
 
@@ -257,7 +261,7 @@ class PermissionExtension(FieldExtension):
                 raise PermissionReturnedNonBooleanError(permission, has_permission)
 
             if not has_permission:
-                return self._on_unauthorized(permission)
+                return self._on_unauthorized(permission, info)
         next = next_(source, info, **kwargs)
         if inspect.isasyncgen(next):
             return next

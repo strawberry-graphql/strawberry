@@ -56,13 +56,24 @@ def connect(app: GraphQL, origin: str) -> None:
         assert ws.receive_json() == {"type": "connection_ack"}
 
 
-def test_rejects_before_calling_application_hooks():
+@pytest.mark.parametrize(
+    "origin",
+    [
+        "https://evil.example",
+        "//api.example.com",
+        "https://@api.example.com",
+        "https://api.example.com/",
+        "https://api.example.com?",
+        "https://api.exa\tmple.com",
+    ],
+)
+def test_rejects_before_calling_application_hooks(origin: str):
     from starlette.websockets import WebSocketDisconnect
 
     app, calls = make_recording_app()
 
     with pytest.raises(WebSocketDisconnect) as exc_info:
-        connect(app, origin="https://evil.example")
+        connect(app, origin=origin)
 
     assert exc_info.value.code == 1008
     assert calls == []

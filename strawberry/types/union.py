@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import itertools
 import sys
-from itertools import chain
 from typing import (
     TYPE_CHECKING,
     Annotated,
@@ -13,7 +12,7 @@ from typing import (
     get_origin,
 )
 
-from graphql import GraphQLNamedType, GraphQLUnionType
+from graphql import GraphQLUnionType
 
 from strawberry.annotation import StrawberryAnnotation
 from strawberry.exceptions import (
@@ -23,10 +22,12 @@ from strawberry.exceptions import (
 )
 from strawberry.exceptions.handler import should_use_rich_exceptions
 from strawberry.types.base import (
-    StrawberryObjectDefinition,
     StrawberryOptional,
     StrawberryType,
+    copy_object_type_with,
+    get_object_definition,
     has_object_definition,
+    resolve_specialization,
 )
 from strawberry.types.cast import get_cast_type_name
 from strawberry.types.lazy_type import LazyType
@@ -37,11 +38,11 @@ if TYPE_CHECKING:
     from graphql import (
         GraphQLAbstractType,
         GraphQLResolveInfo,
-        GraphQLType,
         GraphQLTypeResolver,
     )
 
     from strawberry.schema.types.concrete_type import TypeMap
+    from strawberry.utils.await_maybe import AwaitableOrValue
 
 
 class StrawberryUnion(StrawberryType):
@@ -153,7 +154,7 @@ class StrawberryUnion(StrawberryType):
                 type_definition = type_.__strawberry_definition__
 
                 if type_definition.is_graphql_generic:
-                    new_type = type_definition.copy_with(type_var_map)
+                    new_type = copy_object_type_with(type_, type_var_map)
             elif isinstance(type_, StrawberryType) and type_.is_graphql_generic:
                 new_type = type_.copy_with(type_var_map)
 
@@ -180,7 +181,7 @@ class StrawberryUnion(StrawberryType):
     def get_type_resolver(self, type_map: TypeMap) -> GraphQLTypeResolver:
         def _resolve_union_type(
             root: Any, info: GraphQLResolveInfo, type_: GraphQLAbstractType
-        ) -> str:
+        ) -> AwaitableOrValue[str | None]:
             assert isinstance(type_, GraphQLUnionType)
 
             # objects cast with `strawberry.cast` resolve to the type they're cast
@@ -193,54 +194,32 @@ class StrawberryUnion(StrawberryType):
             ) is not None:
                 return cast_type_name
 
-            # If the type given is not an Object type, try resolving using `is_type_of`
-            # defined on the union's inner types
-            if not has_object_definition(root):
-                for inner_type in type_.types:
-                    if inner_type.is_type_of is not None and inner_type.is_type_of(
-                        root, info
-                    ):
-                        return inner_type.name
+            definition = get_object_definition(root)
+            if definition is not None and definition.is_graphql_generic:
+                name = resolve_specialization(
+                    root, [type_map[t.name] for t in type_.types], info
+                )
+                if name is not None:
+                    return name
+            else:
+                for member in type_.types:
+                    if type_map[member.name].definition is definition:
+                        return member.name
 
-                # Couldn't resolve using `is_type_of`
+                if definition is None or not any(
+                    candidate.definition is definition
+                    for candidate in type_map.values()
+                ):
+                    for member in type_.types:
+                        if member.is_type_of and member.is_type_of(root, info):
+                            return member.name
+
+            if definition is None:
                 raise WrongReturnTypeForUnion(info.field_name, str(type(root)))
 
-            return_type: GraphQLType | None
-
-            # Iterate over all of our known types and find the first concrete
-            # type that implements the type. We prioritise checking types named in the
-            # Union in case a nested generic object matches against more than one type.
-            concrete_types_for_union = (type_map[x.name] for x in type_.types)
-
-            for possible_concrete_type in chain(
-                concrete_types_for_union, type_map.values()
-            ):
-                possible_type = possible_concrete_type.definition
-                if not isinstance(possible_type, StrawberryObjectDefinition):
-                    continue
-                if possible_type.is_implemented_by(root):
-                    return_type = possible_concrete_type.implementation
-                    break
-            else:
-                return_type = None
-
-            # If we couldn't resolve from type matching, try using is_type_of
-            if return_type is None:
-                for inner_type in type_.types:
-                    if inner_type.is_type_of is not None and inner_type.is_type_of(
-                        root, info
-                    ):
-                        return inner_type.name
-
-            # Make sure the found type is expected by the Union
-            if return_type is None or return_type not in type_.types:
-                raise UnallowedReturnTypeForUnion(
-                    info.field_name, str(type(root)), set(type_.types)
-                )
-
-            assert isinstance(return_type, GraphQLNamedType)
-
-            return return_type.name
+            raise UnallowedReturnTypeForUnion(
+                info.field_name, str(type(root)), set(type_.types)
+            )
 
         return _resolve_union_type
 

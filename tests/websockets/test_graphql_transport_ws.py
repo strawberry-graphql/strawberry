@@ -3,7 +3,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import json
-import time
+import threading
 from collections.abc import AsyncGenerator
 from datetime import timedelta
 from typing import TYPE_CHECKING
@@ -14,6 +14,7 @@ import pytest_asyncio
 from graphql import parse
 from pytest_mock import MockerFixture
 
+import strawberry
 from strawberry.extensions import ParserCache
 from strawberry.extensions import parser_cache as parser_cache_module
 from strawberry.subscriptions import GRAPHQL_TRANSPORT_WS_PROTOCOL
@@ -32,6 +33,7 @@ from strawberry.subscriptions.protocols.graphql_transport_ws.types import (
 )
 from tests.http.clients.base import DebuggableGraphQLTransportWSHandler
 from tests.views.schema import MyExtension, Query, Schema, Subscription, schema
+from tests.websockets.utils import wait_until
 
 if TYPE_CHECKING:
     from tests.http.clients.base import HttpClient, WebSocketClient
@@ -254,7 +256,6 @@ async def test_connection_init_timeout(http_client_class: type[HttpClient]):
         assert ws.close_reason == "Connection initialisation timeout"
 
 
-@pytest.mark.flaky
 async def test_connection_init_timeout_cancellation(
     ws_raw: WebSocketClient,
 ):
@@ -282,38 +283,30 @@ async def test_connection_init_timeout_cancellation(
     )
 
 
-@pytest.mark.xfail(reason="This test is flaky")
-async def test_close_twice(mocker: MockerFixture, http_client_class: type[HttpClient]):
-    test_client = http_client_class(
-        schema, connection_init_wait_timeout=timedelta(seconds=0.25)
-    )
+async def test_close_twice(http_client: HttpClient):
+    """An invalid init payload cancels the timeout that would close it again."""
+    handler = None
 
-    async with test_client.ws_connect(
-        "/graphql", protocols=[GRAPHQL_TRANSPORT_WS_PROTOCOL]
-    ) as ws:
-        transport_close = mocker.patch.object(ws, "close")
+    def on_init(_handler):
+        nonlocal handler
+        handler = _handler
 
-        # We set payload is set to "invalid value" to force a invalid payload error
-        # which will close the connection
-        await ws.send_json({"type": "connection_init", "payload": "invalid value"})
+    with patch.object(DebuggableGraphQLTransportWSHandler, "on_init", on_init):
+        async with http_client.ws_connect(
+            "/graphql", protocols=[GRAPHQL_TRANSPORT_WS_PROTOCOL]
+        ) as ws:
+            await ws.send_json({"type": "connection_init", "payload": "invalid value"})
 
-        # Yield control so that ._close can be called
-        await asyncio.sleep(0)
+            await ws.receive(timeout=2)
+            assert ws.closed
+            assert ws.close_code == 4400
+            assert ws.close_reason == "Invalid connection init payload"
 
-        for t in asyncio.all_tasks():
-            if (
-                t.get_coro().__qualname__
-                == "BaseGraphQLTransportWSHandler.handle_connection_init_timeout"
-            ):
-                # The init timeout task should be cancelled
-                with pytest.raises(asyncio.CancelledError):
-                    await t
-
-        await ws.receive(timeout=0.5)
-        assert ws.closed
-        assert ws.close_code == 4400
-        assert ws.close_reason == "Invalid connection init payload"
-        transport_close.assert_not_called()
+            assert handler is not None
+            timeout_task = handler.connection_init_timeout_task
+            assert timeout_task is not None
+            await wait_until(timeout_task.done)
+            assert timeout_task.cancelled()
 
 
 async def test_too_many_initialisation_requests(ws: WebSocketClient):
@@ -760,7 +753,7 @@ async def test_incremental_delivery_frames_are_rejected(ws: WebSocketClient):
         has_next = True
         incremental = ()
 
-    stream_closed = asyncio.Event()
+    stream_closed = threading.Event()
 
     async def fake_stream(
         self, *args: object, **kwargs: object
@@ -791,7 +784,7 @@ async def test_incremental_delivery_frames_are_rejected(ws: WebSocketClient):
             "Incremental delivery is not supported"
             in error_message["payload"][0]["message"]
         )
-        await asyncio.wait_for(stream_closed.wait(), timeout=2)
+        await wait_until(stream_closed.is_set)
 
 
 async def test_subscription_cancellation(ws: WebSocketClient):
@@ -1250,50 +1243,65 @@ async def test_rejects_connection_params_with_wrong_type(
     assert ws.close_reason == "Invalid connection init payload"
 
 
-# timings can sometimes fail currently.  Until this test is rewritten when
-# generator based subscriptions are implemented, mark it as flaky
-@pytest.mark.xfail(reason="This test is flaky, see comment above")
-async def test_subsciption_cancel_finalization_delay(ws: WebSocketClient):
-    # Test that when we cancel a subscription, the websocket isn't blocked
-    # while some complex finalization takes place.
-    delay = 0.1
+async def test_subsciption_cancel_finalization_delay(
+    http_client_class: type[HttpClient],
+):
+    """A cancelled subscription's slow finalizer doesn't block the websocket."""
+    finalizing = threading.Event()
+    release_finalizer = threading.Event()
+    finalized = threading.Event()
 
-    await ws.send_message(
-        {
-            "id": "sub1",
-            "type": "subscribe",
-            "payload": {"query": f"subscription {{ longFinalizer(delay: {delay}) }}"},
-        }
+    @strawberry.type
+    class SlowFinalizerSubscription:
+        @strawberry.subscription
+        async def slow_finalizer(self) -> AsyncGenerator[str, None]:
+            try:
+                yield "hello"
+                await asyncio.Event().wait()
+            finally:
+                finalizing.set()
+                # Bounded, so a blocked websocket fails the test instead of hanging
+                with contextlib.suppress(AssertionError):
+                    await wait_until(release_finalizer.is_set, timeout=5)
+                finalized.set()
+
+    test_client = http_client_class(
+        Schema(query=Query, subscription=SlowFinalizerSubscription)
     )
 
-    next_message: NextMessage = await ws.receive_json()
-    assert_next(next_message, "sub1", {"longFinalizer": "hello"})
+    async with test_client.ws_connect(
+        "/graphql", protocols=[GRAPHQL_TRANSPORT_WS_PROTOCOL]
+    ) as ws:
+        await ws.send_message({"type": "connection_init"})
+        connection_ack_message: ConnectionAckMessage = await ws.receive_json()
+        assert connection_ack_message == {"type": "connection_ack"}
 
-    # now cancel the stubscription and send a new query. We expect the message
-    # to the new query to arrive immediately, without waiting for the finalizer
-    start = time.time()
-    await ws.send_message({"id": "sub1", "type": "complete"})
-    await ws.send_message(
-        {
-            "id": "sub2",
-            "type": "subscribe",
-            "payload": {"query": "query { hello }"},
-        }
-    )
+        await ws.send_message(
+            {
+                "id": "sub1",
+                "type": "subscribe",
+                "payload": {"query": "subscription { slowFinalizer }"},
+            }
+        )
+        next_message: NextMessage = await ws.receive_json()
+        assert_next(next_message, "sub1", {"slowFinalizer": "hello"})
 
-    while True:
-        next_or_complete_message: (
-            NextMessage | CompleteMessage
-        ) = await ws.receive_json()
+        await ws.send_message({"id": "sub1", "type": "complete"})
+        await wait_until(finalizing.is_set)
 
-        assert next_or_complete_message["type"] in ("next", "complete")
+        await ws.send_message(
+            {
+                "id": "sub2",
+                "type": "subscribe",
+                "payload": {"query": "query { hello }"},
+            }
+        )
+        next_message = await ws.receive_json()
+        assert_next(next_message, "sub2", {"hello": "Hello world"})
+        assert not finalized.is_set()
 
-        if next_or_complete_message["id"] == "sub2":
-            break
-
-    end = time.time()
-    elapsed = end - start
-    assert elapsed < delay
+        release_finalizer.set()
+        await ws.close()
 
 
 async def test_error_handler_for_timeout(http_client: HttpClient):
@@ -1327,7 +1335,7 @@ async def test_error_handler_for_timeout(http_client: HttpClient):
         async with http_client.ws_connect(
             "/graphql", protocols=[GRAPHQL_TRANSPORT_WS_PROTOCOL]
         ) as ws:
-            await asyncio.sleep(0.01)  # wait for the timeout task to start
+            await wait_until(lambda: errorhandler.called)
             await ws.send_message({"type": "connection_init"})
             connection_ack_message: ConnectionAckMessage = await ws.receive_json()
             assert connection_ack_message == {"type": "connection_ack"}
@@ -1418,10 +1426,9 @@ async def test_unexpected_client_disconnects_are_gracefully_handled(
         assert Subscription.active_infinity_subscriptions == 1
 
         await ws.close()
-        await asyncio.sleep(1)
+        await wait_until(lambda: Subscription.active_infinity_subscriptions == 0)
 
         assert not process_errors.called
-        assert Subscription.active_infinity_subscriptions == 0
 
 
 async def test_max_subscriptions_per_connection(http_client_class: type[HttpClient]):
@@ -1537,7 +1544,7 @@ async def test_task_done_callback_fires_for_completed_operations(
     """The done callback fires for each completed operation task."""
     handler = None
     callback_count = 0
-    all_callbacks_fired = asyncio.Event()
+    all_callbacks_fired = threading.Event()
     expected_callbacks = 6  # 1 timeout task + 5 operations
 
     def on_init(_handler):
@@ -1576,7 +1583,7 @@ async def test_task_done_callback_fires_for_completed_operations(
                 complete = await ws.receive_json()  # complete
                 assert complete["type"] == "complete"
 
-            await asyncio.wait_for(all_callbacks_fired.wait(), timeout=2)
+            await wait_until(all_callbacks_fired.is_set)
             await ws.close()
 
     assert callback_count == expected_callbacks
@@ -1587,7 +1594,7 @@ async def test_done_callback_fires_for_cancelled_subscription(
 ):
     """The done callback fires for a cancelled subscription task."""
     handler = None
-    cancelled_callback_fired = asyncio.Event()
+    cancelled_callback_fired = threading.Event()
 
     def on_init(_handler):
         nonlocal handler
@@ -1620,7 +1627,7 @@ async def test_done_callback_fires_for_cancelled_subscription(
 
             await ws.send_message({"id": "sub1", "type": "complete"})
 
-            await asyncio.wait_for(cancelled_callback_fired.wait(), timeout=2)
+            await wait_until(cancelled_callback_fired.is_set)
             await ws.close()
 
 
@@ -1630,7 +1637,7 @@ async def test_shutdown_with_multiple_in_flight_operations(
     """Closing a connection with in-flight subscriptions cancels all tasks cleanly."""
     handler = None
     shutdown_callbacks = 0
-    all_shutdown = asyncio.Event()
+    all_shutdown = threading.Event()
 
     def on_init(_handler):
         nonlocal handler
@@ -1673,7 +1680,7 @@ async def test_shutdown_with_multiple_in_flight_operations(
 
             await ws.close()
 
-        await asyncio.wait_for(all_shutdown.wait(), timeout=2)
+        await wait_until(all_shutdown.is_set)
         # 3 operation tasks + possibly the connection_init_timeout_task
         assert shutdown_callbacks >= 3
 
@@ -1687,7 +1694,7 @@ async def test_task_done_callback_retrieves_exception(
     coroutine's except block, then verifies the callback retrieved it.
     """
     handler = None
-    callback_fired = asyncio.Event()
+    callback_fired = threading.Event()
 
     def on_init(_handler):
         nonlocal handler
@@ -1714,7 +1721,7 @@ async def test_task_done_callback_retrieves_exception(
             "/graphql", protocols=[GRAPHQL_TRANSPORT_WS_PROTOCOL]
         ) as ws:
             # Wait for the timeout task to fail and the callback to fire
-            await asyncio.wait_for(callback_fired.wait(), timeout=2)
+            await wait_until(callback_fired.is_set)
 
             assert handler is not None
             assert handler.connection_init_timeout_task is not None
@@ -1745,7 +1752,7 @@ async def test_task_done_callback_on_unhandled_operation_exception(
     """
     handler = None
     failed_task_exception: list[BaseException] = []
-    callback_fired = asyncio.Event()
+    callback_fired = threading.Event()
 
     def on_init(_handler):
         nonlocal handler
@@ -1782,7 +1789,7 @@ async def test_task_done_callback_on_unhandled_operation_exception(
                 }
             )
 
-            await asyncio.wait_for(callback_fired.wait(), timeout=2)
+            await wait_until(callback_fired.is_set)
             await ws.close()
 
     assert len(failed_task_exception) == 1
@@ -1798,7 +1805,7 @@ async def test_shutdown_awaits_cancelled_subscription_tasks(
     Regression test for https://github.com/strawberry-graphql/strawberry/issues/4284
     """
     cleanup_done_at_shutdown_end: bool = False
-    shutdown_done = asyncio.Event()
+    shutdown_done = threading.Event()
 
     def on_init(_handler):
         original_shutdown = _handler.shutdown
@@ -1834,7 +1841,7 @@ async def test_shutdown_awaits_cancelled_subscription_tasks(
                 assert Subscription.active_infinity_subscriptions == 1
 
                 await ws.close()
-                await asyncio.wait_for(shutdown_done.wait(), timeout=5)
+                await wait_until(shutdown_done.is_set)
 
         assert cleanup_done_at_shutdown_end is True
     except AttributeError:

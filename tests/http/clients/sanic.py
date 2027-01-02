@@ -1,9 +1,9 @@
 from __future__ import annotations
 
+import itertools
 from collections.abc import Sequence
 from io import BytesIO
 from json import dumps
-from random import randint
 from typing import Any, Literal
 
 from sanic import Sanic
@@ -52,6 +52,10 @@ class GraphQLView(BaseGraphQLView[object, Query]):
         return await super().process_result(request, result)
 
 
+# Sanic rejects duplicate app names
+app_ids = itertools.count()
+
+
 class SanicHttpClient(HttpClient):
     def __init__(  # noqa: PLR0917
         self,
@@ -65,9 +69,7 @@ class SanicHttpClient(HttpClient):
             GRAPHQL_WS_PROTOCOL,
         ),
     ):
-        self.app = Sanic(
-            f"test_{int(randint(0, 1000))}",  # noqa: S311
-        )
+        self.app = Sanic(f"test_{next(app_ids)}")
         view = GraphQLView.as_view(
             schema=schema,
             graphql_ide=graphql_ide,

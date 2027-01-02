@@ -238,6 +238,82 @@ input IntPoint2D {
 
 </CodeGrid>
 
+## Returning specializations from unions and interfaces
+
+When a union or interface can return several specializations, Strawberry
+compares the values of the generic fields with their type arguments. For
+example, `search` returns a page whose items identify the specialization. For an
+empty page, `empty_page` makes the choice explicit.
+
+```python
+from typing import Generic, TypeVar
+
+import strawberry
+
+T = TypeVar("T")
+
+
+@strawberry.type
+class Article:
+    title: str
+
+
+@strawberry.type
+class Draft:
+    title: str
+
+
+@strawberry.type
+class Page(Generic[T]):
+    items: list[T]
+
+
+@strawberry.type
+class Query:
+    @strawberry.field
+    def search(self, drafts: bool) -> Page[Article] | Page[Draft]:
+        if drafts:
+            return Page(items=[Draft(title="WIP")])  # a `DraftPage`
+
+        return Page(items=[Article(title="Hello")])  # an `ArticlePage`
+
+    @strawberry.field
+    def empty_page(self, drafts: bool) -> Page[Article] | Page[Draft]:
+        if drafts:
+            return Page[Draft](items=[])
+
+        return Page[Article](items=[])
+
+
+schema = strawberry.Schema(query=Query)
+```
+
+Some values give no information about the type. These include `None`, an empty
+list, a field with a resolver, and values of unchecked scalars. If several
+specializations match equally well, Strawberry picks the first. If Strawberry
+cannot distinguish between several possible specializations of an untyped row or
+a value cast to a generic class, it raises `AmbiguousSpecializationError`.
+
+Strawberry checks every item in a list or tuple. If `Draft` extends `Article`, a
+page containing a draft followed by a regular article matches `Page[Article]`.
+Strawberry leaves iterators untouched. When matching candidates require
+different item types, use an explicit specialization to avoid
+`AmbiguousSpecializationError`. When they require the same item type, Strawberry
+can use the other fields to choose the specialization.
+
+An ORM row can stand in for an object type. Strawberry avoids inferring
+`strawberry.ID` or `JSON` from the row itself. If more than one object
+specialization is possible, use the explicit specialization as above.
+
+When a value names a specialization available in the union or interface,
+Strawberry uses it. This applies inside other generic types too. For example, a
+`Page[Article]` of drafts keeps the fields and permissions of `Article` even
+when it appears inside a list.
+
+For values without a matching declaration, Strawberry prefers types it can
+check, then exact matches over parent classes. If no specialization fits, an
+unrelated type can explicitly accept the object through `is_type_of`.
+
 # Variadic Generics
 
 Variadic Generics, introduced in [PEP-646][pep-646], are currently unsupported.

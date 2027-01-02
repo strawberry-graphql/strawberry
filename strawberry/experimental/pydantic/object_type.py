@@ -8,6 +8,8 @@ from typing import (
     cast,
 )
 
+from graphql import get_named_type, is_abstract_type
+
 from strawberry.annotation import StrawberryAnnotation
 from strawberry.experimental.pydantic._compat import (
     CompatModelField,
@@ -26,17 +28,17 @@ from strawberry.experimental.pydantic.utils import (
     get_private_fields,
 )
 from strawberry.types.auto import StrawberryAuto
+from strawberry.types.base import StrawberryObjectDefinition
 from strawberry.types.cast import get_strawberry_type_cast
 from strawberry.types.field import StrawberryField
 from strawberry.types.object_type import _process_type, _wrap_dataclass
-from strawberry.types.private import is_private
 from strawberry.types.type_resolver import _get_fields
 
 if TYPE_CHECKING:
     import builtins
     from collections.abc import Callable, Sequence
 
-    from graphql import GraphQLResolveInfo
+    from graphql import GraphQLAbstractType, GraphQLResolveInfo
 
 
 def get_type_for_field(field: CompatModelField, is_input: bool, compat: PydanticCompat):  # noqa: ANN201
@@ -113,6 +115,47 @@ if TYPE_CHECKING:
     )
 
 
+def _has_more_specific_type(
+    cls: builtins.type,
+    model: builtins.type,
+    obj: object,
+    abstract_type: GraphQLAbstractType,
+    info: GraphQLResolveInfo,
+) -> bool:
+    """Check only the model mappings available on this union or interface."""
+    from strawberry.schema.schema_converter import GraphQLCoreConverter
+
+    # A custom interface resolver has already chosen the mapping. Here
+    # GraphQL is validating that choice, not searching for a better one.
+    interface = abstract_type.extensions.get(GraphQLCoreConverter.DEFINITION_BACKREF)
+    if isinstance(interface, StrawberryObjectDefinition) and interface.resolve_type:
+        return False
+
+    for possible in info.schema.get_possible_types(abstract_type):
+        definition = possible.extensions.get(GraphQLCoreConverter.DEFINITION_BACKREF)
+        if not isinstance(definition, StrawberryObjectDefinition):
+            continue
+
+        candidate = definition.origin
+        candidate_model = getattr(candidate, "_pydantic_type", None)
+        if candidate_model is None:
+            continue
+
+        if candidate_model is model:
+            # A plain Strawberry subclass inherits this method. Prefer the
+            # decorated type for its model whenever both are available.
+            if (
+                "_pydantic_type" not in vars(cls)
+                and "_pydantic_type" in vars(candidate)
+                and issubclass(cls, candidate)
+            ):
+                return True
+        elif issubclass(candidate_model, model) and isinstance(obj, candidate_model):
+            return True
+
+    return False
+
+
 def type(
     model: builtins.type[PydanticModel],
     *,
@@ -131,11 +174,15 @@ def type(
 
         existing_fields = getattr(cls, "__annotations__", {})
 
-        # Fields explicitly marked as Private should be excluded from pydantic
-        # field processing - they should be handled as private fields instead
-        private_field_names = {
-            name for name, type_ in existing_fields.items() if is_private(type_)
-        }
+        wrapped = _wrap_dataclass(cls)
+        private_fields = get_private_fields(wrapped)
+
+        # Fields explicitly marked as Private, on the class or on a parent type,
+        # should be excluded from pydantic field processing - they should be
+        # handled as private fields instead. The dataclass fields include the
+        # inherited ones, so `all_fields=True` on a subclass doesn't expose a
+        # field a parent hid
+        private_field_names = {field.name for field in private_fields}
 
         # Fields with explicit (non-auto) type annotations should use their
         # explicit type rather than auto-deriving from pydantic
@@ -181,10 +228,14 @@ def type(
             include_computed=include_computed,
         )
 
-        wrapped = _wrap_dataclass(cls)
-        extra_strawberry_fields = _get_fields(wrapped, {}, is_input=is_input)
+        # a private field with a string annotation isn't recognized by
+        # `_get_fields`, which keeps it as a field until the schema is built
+        extra_strawberry_fields = [
+            field
+            for field in _get_fields(wrapped, {}, is_input=is_input)
+            if field.name not in private_field_names
+        ]
         extra_fields = cast("list[dataclasses.Field]", extra_strawberry_fields)
-        private_fields = get_private_fields(wrapped)
 
         extra_fields_dict = {field.name: field for field in extra_strawberry_fields}
 
@@ -214,11 +265,26 @@ def type(
         # Implicitly define `is_type_of` to support interfaces/unions that use
         # pydantic objects (not the corresponding strawberry type)
         @classmethod  # type: ignore
-        def is_type_of(cls: builtins.type, obj: Any, _info: GraphQLResolveInfo) -> bool:
+        def is_type_of(cls: builtins.type, obj: Any, info: GraphQLResolveInfo) -> bool:
             if (type_cast := get_strawberry_type_cast(obj)) is not None:
                 return type_cast is cls
 
-            return isinstance(obj, (cls, model))
+            if isinstance(obj, cls):
+                return True
+
+            if not isinstance(obj, model):
+                return False
+
+            # a field declared with this type can return any instance of `model`,
+            # including instances of models extending it
+            abstract_type = get_named_type(info.return_type)
+
+            if not is_abstract_type(abstract_type):
+                return True
+
+            # Registering another type for this model can replace its
+            # _strawberry_type even after this schema has been built.
+            return not _has_more_specific_type(cls, model, obj, abstract_type, info)
 
         namespace = {"is_type_of": is_type_of}
         # We need to tell the difference between a from_pydantic method that is

@@ -1,0 +1,56 @@
+id: utils-only-load-utils
+language: python
+severity: error
+message: utils must not import other strawberry packages when they load
+note: See AGENTS.md
+files:
+  - "strawberry/utils/**"
+rule:
+  matches: loads-strawberry-package
+  not: {regex: '^(strawberry\.)?utils(\.|$)'}
+---
+id: exceptions-only-load-utils
+language: python
+severity: error
+message: exceptions may only import utils when they load
+note: See AGENTS.md
+files:
+  - "strawberry/exceptions/**"
+rule:
+  matches: loads-strawberry-package
+  not: {regex: '^(strawberry\.)?(exceptions|utils)(\.|$)'}
+---
+id: types-do-not-load-higher-layers
+language: python
+severity: error
+message: types and annotation must not import higher layers when they load
+note: See AGENTS.md
+files:
+  - "strawberry/types/**"
+  - "strawberry/annotation.py"
+rule:
+  matches: loads-strawberry-package
+  regex: '^(strawberry\.)?(schema|Schema|ExceptionHandler|http|extensions|relay|federation|pydantic)(\.|$)'
+---
+id: annotation-does-not-load-higher-layers
+language: python
+severity: error
+message: annotation must not import higher layers when it loads
+note: See AGENTS.md
+files:
+  - "strawberry/annotation.py"
+rule:
+  kind: import_from_statement
+  any:
+    - has: {field: module_name, regex: '^\.(schema|http|extensions|relay|federation|pydantic)(\.|$)'}
+    - all:
+        - has: {field: module_name, regex: '^\.$'}
+        - has: {field: name, regex: '^(schema|Schema|ExceptionHandler|http|extensions|relay|federation|pydantic)(\s|$)'}
+  not:
+    any:
+      - inside: {kind: function_definition, stopBy: end}
+      - inside:
+          kind: if_statement
+          stopBy: end
+          field: consequence
+          has: {field: condition, regex: '^(\w+\.)?TYPE_CHECKING$'}

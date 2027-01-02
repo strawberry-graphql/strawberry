@@ -259,9 +259,10 @@ async def test_sse_subscription_sends_heartbeat_while_idle():
     asgi = pytest.importorskip("tests.http.clients.asgi")
     view = asgi.GraphQLView(schema)
     transport = SSETransport(heartbeat_interval=0.01)
+    ping_received = asyncio.Event()
 
     async def result():
-        await asyncio.sleep(0.03)
+        await ping_received.wait()
         yield ExecutionResult(
             data={"echo": "Hello world"},
             errors=None,
@@ -269,10 +270,14 @@ async def test_sse_subscription_sends_heartbeat_while_idle():
         )
 
     stream = view._stream_result(None, result(), transport)
-    chunks = [chunk async for chunk in stream()]
+    chunks = []
+    async with asyncio.timeout(10):
+        async for chunk in stream():
+            chunks.append(chunk)
+            if ": ping\r\n\r\n" in chunk:
+                ping_received.set()
     body = "".join(chunks)
 
-    assert ": ping\r\n\r\n" in body
     assert parse_sse_events(body) == [
         (
             "next",

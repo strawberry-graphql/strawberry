@@ -76,8 +76,7 @@ from .utils import should_skip_tracing
 if TYPE_CHECKING:
     from collections.abc import Callable, Generator
 
-    from graphql import GraphQLResolveInfo
-    from graphql.pyutils import Path
+    from graphql import GraphQLError, GraphQLResolveInfo
 
     from strawberry.types.execution import ExecutionContext
 
@@ -292,6 +291,9 @@ class ApolloFederationTracingExtension(SchemaExtension):
     This extension checks for the 'apollo-federation-include-trace: ftv1' header
     and, when present, records timing information for each resolver and includes
     it in the response as a base64-encoded protobuf under extensions.ftv1.
+
+    Trace errors use the response messages after extensions such as MaskErrors
+    have rewritten them.
     """
 
     def __init__(self, *, execution_context: ExecutionContext | None = None) -> None:
@@ -345,7 +347,7 @@ class ApolloFederationTracingExtension(SchemaExtension):
 
                 # Create root node
                 self._root_node = _SimpleNode()
-                self._nodes[""] = self._root_node
+                self._nodes = {"": self._root_node}
             except ImportError:
                 # protobuf not installed, disable tracing
                 self._should_trace = False
@@ -380,10 +382,6 @@ class ApolloFederationTracingExtension(SchemaExtension):
             result = _next(root, info, *args, **kwargs)
             if isawaitable(result):
                 result = await result
-        except Exception as e:
-            node.errors.append(self._make_error(e, info))
-            raise
-        else:
             return result
         finally:
             node.end_time = time.perf_counter_ns() - self._start_time_ns
@@ -457,33 +455,46 @@ class ApolloFederationTracingExtension(SchemaExtension):
 
         return ".".join(reversed(parts))
 
-    def _make_error(self, e: Exception, info: GraphQLResolveInfo) -> _SimpleError:
-        """Create an error object for FTV1 trace from an exception."""
+    def _record_errors(self) -> None:
+        """Record response errors after operation hooks such as MaskErrors run."""
+        for node in self._nodes.values():
+            node.errors.clear()
+
+        result = self.execution_context.result
+
+        if not result or not result.errors:
+            return
+
+        for error in result.errors:
+            # The error belongs to the node of its response path, or to the
+            # closest traced ancestor (the root for errors without a path).
+            parts = [str(key) for key in error.path or ()]
+
+            while parts and ".".join(parts) not in self._nodes:
+                parts.pop()
+
+            self._nodes[".".join(parts)].errors.append(self._make_error(error))
+
+    def _make_error(self, error: GraphQLError) -> _SimpleError:
+        """Create an error object for FTV1 trace from a GraphQL error."""
         location_line = 0
         location_column = 0
-        if info.field_nodes:
-            loc = info.field_nodes[0].loc
-            if loc:
-                location_line = loc.start_token.line
-                location_column = loc.start_token.column
+        if error.locations:
+            location_line = error.locations[0].line
+            location_column = error.locations[0].column
 
         # Build JSON representation of the error
-        error_dict: dict[str, Any] = {"message": str(e)}
+        error_dict: dict[str, Any] = {"message": error.message}
         if location_line or location_column:
             error_dict["locations"] = [
                 {"line": location_line, "column": location_column}
             ]
         # Include path if available
-        if info.path:
-            path_parts = []
-            current: Path | None = info.path
-            while current is not None:
-                path_parts.append(current.key)
-                current = current.prev
-            error_dict["path"] = list(reversed(path_parts))
+        if error.path:
+            error_dict["path"] = error.path
 
         return _SimpleError(
-            message=str(e),
+            message=error.message,
             location_line=location_line,
             location_column=location_column,
             json_error=json.dumps(error_dict),
@@ -492,6 +503,11 @@ class ApolloFederationTracingExtension(SchemaExtension):
     def get_results(self) -> dict[str, Any]:
         if not self._should_trace or not self._trace:
             return {}
+
+        # Stream frames are serialized before masking. Only a completed
+        # operation has a root and can safely include errors.
+        if self._trace.root:
+            self._record_errors()
 
         trace_bytes = self._trace.SerializeToString()
         ftv1 = b64encode(trace_bytes).decode("utf-8")
@@ -519,9 +535,6 @@ class ApolloFederationTracingExtensionSync(ApolloFederationTracingExtension):
 
         try:
             return _next(root, info, *args, **kwargs)
-        except Exception as e:
-            node.errors.append(self._make_error(e, info))
-            raise
         finally:
             node.end_time = time.perf_counter_ns() - self._start_time_ns
 
