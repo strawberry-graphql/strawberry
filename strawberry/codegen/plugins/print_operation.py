@@ -3,18 +3,22 @@ from __future__ import annotations
 import textwrap
 from typing import TYPE_CHECKING
 
+from graphql.language.print_string import print_string
+
 from strawberry.codegen import CodegenFile, QueryCodegenPlugin
 from strawberry.codegen.types import (
     GraphQLBoolValue,
     GraphQLEnumValue,
     GraphQLField,
     GraphQLFieldSelection,
+    GraphQLFloatValue,
     GraphQLFragmentSpread,
     GraphQLFragmentType,
     GraphQLInlineFragment,
     GraphQLIntValue,
     GraphQLList,
     GraphQLListValue,
+    GraphQLNullValue,
     GraphQLObjectType,
     GraphQLObjectValue,
     GraphQLOptional,
@@ -110,10 +114,13 @@ class PrintOperationPlugin(QueryCodegenPlugin):
 
     def _print_argument_value(self, value: GraphQLArgumentValue) -> str:
         if isinstance(value, GraphQLStringValue):
-            return f'"{value.value}"'
+            return print_string(value.value)
 
-        if isinstance(value, GraphQLIntValue):
+        if isinstance(value, (GraphQLIntValue, GraphQLFloatValue)):
             return str(value.value)
+
+        if isinstance(value, GraphQLNullValue):
+            return "null"
 
         if isinstance(value, GraphQLVariableReference):
             return f"${value.value}"
