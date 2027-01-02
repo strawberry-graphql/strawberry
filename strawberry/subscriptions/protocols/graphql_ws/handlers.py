@@ -103,6 +103,12 @@ class BaseGraphQLWSHandler(Generic[Context, RootValue]):
         self,
         message: OperationMessage,
     ) -> None:
+        # This protocol ignores messages it does not understand (non-JSON
+        # ones are already dropped by iter_json), including JSON values that
+        # are not objects or have no string type, instead of crashing.
+        if not isinstance(message, dict) or not isinstance(message.get("type"), str):
+            return
+
         if message["type"] == "connection_init":
             await self.handle_connection_init(message)
         elif message["type"] == "connection_terminate":
@@ -185,11 +191,25 @@ class BaseGraphQLWSHandler(Generic[Context, RootValue]):
         await self.websocket.close(code=1000, reason="")
 
     async def handle_start(self, message: StartMessage) -> None:
+        # Validate before the acknowledgement gate, so a malformed start is
+        # ignored (as promised for this protocol) instead of closing with 4401.
+        operation_id = message.get("id")
+        payload = message.get("payload")
+        if (
+            not isinstance(operation_id, str)
+            or not isinstance(payload, dict)
+            or not isinstance(payload.get("query"), str)
+            # Every field is validated before any state changes below: a
+            # malformed start must not cancel an active subscription with the
+            # same id or answer with the subscription limit.
+            or not isinstance(payload.get("operationName"), (str, type(None)))
+            or not isinstance(payload.get("variables"), (dict, type(None)))
+        ):
+            return
+
         if not self.connection_acknowledged:
             await self.websocket.close(code=4401, reason="Unauthorized")
             return
-
-        operation_id = message["id"]
 
         # Clean up existing operation with same ID to prevent task leaks
         if operation_id in self.tasks:
@@ -208,10 +228,9 @@ class BaseGraphQLWSHandler(Generic[Context, RootValue]):
             )
             return
 
-        payload = message["payload"]
         query = payload["query"]
         operation_name = payload.get("operationName")
-        variables = payload.get("variables")
+        variables = payload.get("variables") or {}
 
         result_handler = self.handle_async_results(
             operation_id, query, operation_name, variables
@@ -219,7 +238,10 @@ class BaseGraphQLWSHandler(Generic[Context, RootValue]):
         self.tasks[operation_id] = asyncio.create_task(result_handler)
 
     async def handle_stop(self, message: StopMessage) -> None:
-        operation_id = message["id"]
+        operation_id = message.get("id")
+        if not isinstance(operation_id, str):
+            return
+
         await self.cleanup_operation(operation_id)
 
     async def handle_keep_alive(self) -> None:

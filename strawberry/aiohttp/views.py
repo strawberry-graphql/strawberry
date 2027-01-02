@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import asyncio
 from datetime import timedelta
-from json.decoder import JSONDecodeError
 from typing import (
     TYPE_CHECKING,
     TypeGuard,
@@ -49,10 +48,10 @@ class AiohttpWebSocketAdapter(AsyncWebSocketAdapter):
         async for ws_message in self.ws:
             if ws_message.type == http.WSMsgType.TEXT:
                 try:
-                    yield self.view.decode_json(ws_message.data)
-                except JSONDecodeError as e:
+                    yield self._decode_json(ws_message.data)
+                except NonJsonMessageReceived:
                     if not ignore_parsing_errors:
-                        raise NonJsonMessageReceived from e
+                        raise
 
             elif ws_message.type == http.WSMsgType.BINARY:
                 raise NonTextMessageReceived

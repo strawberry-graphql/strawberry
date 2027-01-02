@@ -17,6 +17,7 @@ from pytest_mock import MockerFixture
 import strawberry
 from strawberry.extensions import ParserCache
 from strawberry.extensions import parser_cache as parser_cache_module
+from strawberry.http.async_base_view import AsyncBaseHTTPView
 from strawberry.subscriptions import GRAPHQL_TRANSPORT_WS_PROTOCOL
 from strawberry.subscriptions.protocols.graphql_transport_ws import (
     handlers as transport_handlers,
@@ -107,6 +108,202 @@ async def test_parsing_an_invalid_message(ws: WebSocketClient):
     assert ws.closed
     assert ws.close_code == 4400
     assert ws.close_reason == "Failed to parse message"
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        [],
+        "hello",
+        1,
+        True,
+        None,
+        {"type": None},
+        {"type": 1},
+        {"type": ["subscribe"]},
+        {"type": "complete"},
+        {"type": "complete", "id": None},
+        {"type": "complete", "id": False},
+        {"type": "complete", "id": ["1"]},
+    ],
+)
+@pytest.mark.parametrize("initialized", [False, True])
+async def test_malformed_messages_close_the_socket(
+    ws_raw: WebSocketClient, message: object, initialized: bool
+):
+    ws = ws_raw
+    if initialized:
+        await ws.send_json({"type": "connection_init"})
+        assert await ws.receive_json(timeout=2) == {"type": "connection_ack"}
+
+    await ws.send_text(json.dumps(message))
+
+    await ws.receive(timeout=2)
+    assert ws.closed
+    assert ws.close_code == 4400
+    assert ws.close_reason == "Failed to parse message"
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        "{ hello }",
+        ["{ hello }"],
+        None,
+        {},
+        {"query": None},
+        {"query": ["{ hello }"]},
+        {"query": "{ hello }", "variables": ["nope"]},
+        {"query": "{ hello }", "variables": "nope"},
+        {"query": "{ hello }", "variables": 1},
+        {"query": "{ hello }", "variables": False},
+        {"query": "{ hello }", "operationName": ["nope"]},
+        {"query": "{ hello }", "operationName": 0},
+        {"query": "{ hello }", "extensions": []},
+    ],
+)
+@pytest.mark.parametrize("initialized", [False, True])
+async def test_subscribe_with_a_malformed_payload_closes_the_socket(
+    ws_raw: WebSocketClient, payload: object, initialized: bool
+):
+    ws = ws_raw
+    if initialized:
+        await ws.send_json({"type": "connection_init"})
+        assert await ws.receive_json(timeout=2) == {"type": "connection_ack"}
+    await ws.send_json({"type": "subscribe", "id": "1", "payload": payload})
+
+    await ws.receive(timeout=2)
+    assert ws.closed
+    assert ws.close_code == 4400
+    assert ws.close_reason == "Failed to parse message"
+
+
+@pytest.mark.parametrize("id", [None, False, 1, {}, ["1"]])
+async def test_subscribe_with_a_non_string_id_closes_the_socket(
+    ws: WebSocketClient, id: object
+):
+    await ws.send_json(
+        {"type": "subscribe", "id": id, "payload": {"query": "{ hello }"}}
+    )
+
+    await ws.receive(timeout=2)
+    assert ws.closed
+    assert ws.close_code == 4400
+    assert ws.close_reason == "Failed to parse message"
+
+
+@pytest.mark.parametrize("initialized", [False, True])
+@pytest.mark.parametrize("message_type", ["ping", "pong"])
+@pytest.mark.parametrize("payload", [[], "invalid", 1, False])
+async def test_malformed_heartbeat_payload(
+    ws_raw: WebSocketClient, initialized: bool, message_type: str, payload: object
+):
+    if initialized:
+        await ws_raw.send_json({"type": "connection_init"})
+        assert await ws_raw.receive_json(timeout=2) == {"type": "connection_ack"}
+
+    await ws_raw.send_json({"type": message_type, "payload": payload})
+    await ws_raw.receive(timeout=2)
+    assert ws_raw.closed
+    assert ws_raw.close_code == 4400
+    assert ws_raw.close_reason == "Failed to parse message"
+
+
+@pytest.mark.parametrize("initialized", [False, True])
+@pytest.mark.parametrize("payload", [{}, {"payload": None}, {"payload": {"value": 1}}])
+async def test_optional_heartbeat_payloads(
+    ws_raw: WebSocketClient, initialized: bool, payload: dict[str, object]
+):
+    if initialized:
+        await ws_raw.send_json({"type": "connection_init"})
+        assert await ws_raw.receive_json(timeout=2) == {"type": "connection_ack"}
+
+    await ws_raw.send_json({"type": "pong", **payload})
+    await ws_raw.send_json({"type": "ping", **payload})
+    assert await ws_raw.receive_json(timeout=2) == {"type": "pong"}
+
+
+async def test_null_connection_init_payload(ws_raw: WebSocketClient):
+    await ws_raw.send_json({"type": "connection_init", "payload": None})
+    assert await ws_raw.receive_json(timeout=2) == {"type": "connection_ack"}
+
+
+async def test_malformed_subscribe_before_init_closes_with_4400(
+    ws_raw: WebSocketClient,
+):
+    await ws_raw.send_json({"type": "subscribe", "id": "a", "payload": []})
+    await ws_raw.receive(timeout=2)
+    assert ws_raw.closed
+    assert ws_raw.close_code == 4400
+    assert ws_raw.close_reason == "Failed to parse message"
+
+
+@pytest.mark.parametrize(
+    "invalid_message",
+    [[], {"type": "complete"}, {"type": "connection_init", "payload": []}],
+)
+async def test_malformed_message_stops_queued_channels_operations(
+    http_client_class: type[HttpClient], invalid_message: object, mocker: MockerFixture
+):
+    if http_client_class.__name__ != "ChannelsHttpClient":
+        pytest.skip("Channels can buffer frames after a close")
+
+    executed = False
+
+    @strawberry.type
+    class Mutation:
+        @strawberry.mutation
+        def action(self) -> bool:
+            nonlocal executed
+            executed = True
+            return True
+
+    test_client = http_client_class(strawberry.Schema(query=Query, mutation=Mutation))
+    decode = mocker.spy(AsyncBaseHTTPView, "decode_json")
+    queued_message = json.dumps(
+        {
+            "type": "subscribe",
+            "id": "queued",
+            "payload": {"query": "mutation { action }"},
+        }
+    )
+    async with test_client.ws_connect(
+        "/graphql", protocols=[GRAPHQL_TRANSPORT_WS_PROTOCOL]
+    ) as ws:
+        await ws.send_json({"type": "connection_init"})
+        assert await ws.receive_json(timeout=2) == {"type": "connection_ack"}
+        await ws.send_text(json.dumps(invalid_message))
+        await ws.send_text(queued_message)
+        await ws.receive(timeout=2)
+        assert ws.closed
+        assert ws.close_code == 4400
+
+    # Disconnect waits for the handler and operation tasks to finish. The queued
+    # frame must not even be decoded, regardless of when its resolver could run.
+    assert queued_message not in [call.args[1] for call in decode.call_args_list]
+    assert not executed
+
+
+@pytest.mark.parametrize("payload", [{}, {"variables": None}])
+async def test_subscribe_without_variables_for_a_declared_variable_errors(
+    ws: WebSocketClient, payload
+):
+    await ws.send_json(
+        {
+            "type": "subscribe",
+            "id": "1",
+            "payload": {
+                "query": "subscription ($message: String!) { echo(message: $message) }",
+                **payload,
+            },
+        }
+    )
+
+    # Absent/null variables are normalised to {} before execution, so a
+    # missing required variable is a GraphQL error, not a closed socket.
+    message = await ws.receive_json()
+    assert message["type"] == "error"
+    assert not ws.closed
 
 
 async def test_non_text_ws_messages_result_in_socket_closure(ws_raw: WebSocketClient):

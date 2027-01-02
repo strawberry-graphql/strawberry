@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 from datetime import timedelta
 from typing import (
     TYPE_CHECKING,
@@ -175,10 +174,10 @@ class LitestarWebSocketAdapter(AsyncWebSocketAdapter):
                     raise NonTextMessageReceived
 
                 try:
-                    yield self.view.decode_json(text)
-                except json.JSONDecodeError as e:
+                    yield self._decode_json(text)
+                except NonJsonMessageReceived:
                     if not ignore_parsing_errors:
-                        raise NonJsonMessageReceived from e
+                        raise
         except WebSocketDisconnect:
             pass
 

@@ -1,15 +1,199 @@
+import asyncio
+import json
 import math
+import sys
+import threading
+from collections.abc import AsyncGenerator
 from unittest.mock import AsyncMock
 
 import pytest
 
+import strawberry
 from strawberry.http.async_base_view import AsyncBaseHTTPView
 from strawberry.subscriptions import GRAPHQL_TRANSPORT_WS_PROTOCOL, GRAPHQL_WS_PROTOCOL
 from strawberry.subscriptions.protocols.graphql_transport_ws.types import (
     ConnectionAckMessage,
 )
 from tests.http.clients.base import HttpClient
-from tests.views.schema import schema
+from tests.views.schema import Query, schema
+
+
+@pytest.fixture
+def deeply_nested_message() -> str:
+    # C decoder limits differ from Python's recursion limit and between threads.
+    # Keep the payload bounded (2,000,001 bytes) while exceeding both limits.
+    depth = 1_000_000
+    return "[" * depth + "0" + "]" * depth
+
+
+@pytest.mark.parametrize("in_worker_thread", [False, True])
+async def test_nested_message_reaches_decoder_limit(
+    deeply_nested_message: str, in_worker_thread: bool
+):
+    # This runs in the core Python matrix too, without an optional integration.
+    def decode() -> None:
+        with pytest.raises(RecursionError):
+            json.loads(deeply_nested_message)
+
+    if in_worker_thread:
+        await asyncio.wait_for(asyncio.to_thread(decode), timeout=5)
+    else:
+        decode()
+
+
+@pytest.fixture(
+    params=["integer", "nesting", "custom-value-error", "custom-recursion-error"]
+)
+def undecodable_message(
+    request, monkeypatch: pytest.MonkeyPatch, deeply_nested_message: str
+) -> str:
+    if request.param == "integer":
+        limit = sys.get_int_max_str_digits()
+        if limit == 0 or limit > 10_000:
+            pytest.skip("Integer digit limit disabled or too high for a bounded test")
+        return '{"ignored":' + "1" * (limit + 1) + "}"
+    if request.param == "nesting":
+        return deeply_nested_message
+
+    error = ValueError if request.param == "custom-value-error" else RecursionError
+    original_decode_json = AsyncBaseHTTPView.decode_json
+
+    def decode_json(self: AsyncBaseHTTPView, data: str | bytes) -> object:
+        if data == "custom decoder rejection":
+            raise error("Cannot decode this frame")
+        return original_decode_json(self, data)
+
+    monkeypatch.setattr(AsyncBaseHTTPView, "decode_json", decode_json)
+    return "custom decoder rejection"
+
+
+@pytest.mark.parametrize(
+    "protocol", [GRAPHQL_TRANSPORT_WS_PROTOCOL, GRAPHQL_WS_PROTOCOL]
+)
+@pytest.mark.parametrize("initialized", [False, True])
+async def test_decoder_failures_follow_the_protocol(
+    http_client_class: type[HttpClient],
+    undecodable_message: str,
+    protocol: str,
+    initialized: bool,
+):
+    stopped = [threading.Event(), threading.Event()]
+
+    @strawberry.type
+    class Subscription:
+        @strawberry.subscription
+        async def value(self, index: int) -> AsyncGenerator[int, None]:
+            try:
+                yield index
+                if index < 2:
+                    await asyncio.Event().wait()
+            finally:
+                if index < 2:
+                    stopped[index].set()
+
+    test_client = http_client_class(
+        strawberry.Schema(query=Query, subscription=Subscription)
+    )
+    legacy = protocol == GRAPHQL_WS_PROTOCOL
+    start_type = "start" if legacy else "subscribe"
+
+    async with test_client.ws_connect("/graphql", protocols=[protocol]) as ws:
+        if initialized:
+            await ws.send_json({"type": "connection_init"})
+            assert await ws.receive_json(timeout=2) == {"type": "connection_ack"}
+            for index in range(2):
+                await ws.send_json(
+                    {
+                        "type": start_type,
+                        "id": str(index),
+                        "payload": {
+                            "query": f"subscription {{ value(index: {index}) }}"
+                        },
+                    }
+                )
+                message = await ws.receive_json(timeout=2)
+                assert message["payload"]["data"] == {"value": index}
+
+        await ws.send_text(undecodable_message)
+
+        if not legacy:
+            await ws.receive(timeout=2)
+            assert ws.closed
+            assert ws.close_code == 4400
+            assert ws.close_reason == "WebSocket message must be valid JSON"
+        else:
+            if not initialized:
+                await ws.send_json({"type": "connection_init"})
+                assert await ws.receive_json(timeout=2) == {"type": "connection_ack"}
+
+            # A valid operation is also a barrier: the malformed frame was ignored.
+            await ws.send_json(
+                {
+                    "type": "start",
+                    "id": "control",
+                    "payload": {"query": "subscription { value(index: 2) }"},
+                }
+            )
+            message = await ws.receive_json(timeout=2)
+            assert message["id"] == "control"
+            assert message["payload"]["data"] == {"value": 2}
+            assert await ws.receive_json(timeout=2) == {
+                "type": "complete",
+                "id": "control",
+            }
+            assert not any(event.is_set() for event in stopped)
+
+            if initialized:
+                for index in range(2):
+                    await ws.send_json({"type": "stop", "id": str(index)})
+                    assert await ws.receive_json(timeout=2) == {
+                        "type": "complete",
+                        "id": str(index),
+                    }
+
+        if initialized:
+            for event in stopped:
+                assert await asyncio.to_thread(event.wait, 5)
+
+
+@pytest.mark.parametrize(
+    "protocol", [GRAPHQL_TRANSPORT_WS_PROTOCOL, GRAPHQL_WS_PROTOCOL]
+)
+@pytest.mark.parametrize("initialized", [False, True])
+async def test_unknown_and_completed_operation_ids_are_ignored(
+    http_client: HttpClient, protocol: str, initialized: bool
+):
+    legacy = protocol == GRAPHQL_WS_PROTOCOL
+    stop_type = "stop" if legacy else "complete"
+    async with http_client.ws_connect("/graphql", protocols=[protocol]) as ws:
+        if initialized:
+            await ws.send_json({"type": "connection_init"})
+            assert await ws.receive_json(timeout=2) == {"type": "connection_ack"}
+
+        await ws.send_json({"type": stop_type, "id": "unknown"})
+        if not initialized:
+            await ws.send_json({"type": "connection_init"})
+            assert await ws.receive_json(timeout=2) == {"type": "connection_ack"}
+
+        for variables in (None, {}):
+            # Unknown or already completed IDs are harmless; an ID can be reused.
+            await ws.send_json({"type": stop_type, "id": ""})
+            await ws.send_json(
+                {
+                    "type": "start" if legacy else "subscribe",
+                    "id": "",
+                    "payload": {
+                        "query": 'subscription { echo(message: "control") }',
+                        "variables": variables,
+                        "operationName": None,
+                        "extensions": None,
+                    },
+                }
+            )
+            message = await ws.receive_json(timeout=2)
+            assert message["id"] == ""
+            assert message["payload"]["data"] == {"echo": "control"}
+            assert await ws.receive_json(timeout=2) == {"type": "complete", "id": ""}
 
 
 @pytest.mark.quart

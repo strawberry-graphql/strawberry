@@ -1,7 +1,6 @@
 import asyncio
 from collections.abc import AsyncGenerator, Callable, Mapping, Sequence
 from datetime import timedelta
-from json.decoder import JSONDecodeError
 from typing import TYPE_CHECKING, ClassVar, TypeGuard, Union
 
 from cross_web import HTTPException, QuartHTTPRequestAdapter
@@ -50,10 +49,10 @@ class QuartWebSocketAdapter(AsyncWebSocketAdapter):
                     raise NonTextMessageReceived
 
                 try:
-                    yield self.view.decode_json(message)
-                except JSONDecodeError as e:
+                    yield self._decode_json(message)
+                except NonJsonMessageReceived:
                     if not ignore_parsing_errors:
-                        raise NonJsonMessageReceived from e
+                        raise
         except asyncio.CancelledError:
             pass
 

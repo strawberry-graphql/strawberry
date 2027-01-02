@@ -177,28 +177,37 @@ class BaseGraphQLTransportWSHandler(Generic[Context, RootValue]):
         self.task_logger.exception("Exception in worker task", exc_info=error)  # noqa: LOG004
 
     async def handle_message(self, message: Message) -> None:
-        try:
-            if message["type"] == "connection_init":
-                await self.handle_connection_init(message)
-
-            elif message["type"] == "ping":
-                await self.handle_ping(message)
-
-            elif message["type"] == "pong":
-                await self.handle_pong(message)
-
-            elif message["type"] == "subscribe":
-                await self.handle_subscribe(message)
-
-            elif message["type"] == "complete":
-                await self.handle_complete(message)
-
-            else:
-                error_message = f"Unknown message type: {message['type']}"
-                await self.handle_invalid_message(error_message)
-
-        except KeyError:
+        # A client can send any JSON value: a list, a string or an object
+        # with wrongly typed fields. The protocol closes on invalid
+        # messages (4400) instead of crashing the handler with a TypeError.
+        if not isinstance(message, dict) or not isinstance(message.get("type"), str):
             await self.handle_invalid_message("Failed to parse message")
+            return
+
+        if message["type"] in {"ping", "pong"}:
+            payload = message.get("payload")
+            if payload is not None and not isinstance(payload, dict):
+                await self.handle_invalid_message("Failed to parse message")
+                return
+
+        if message["type"] == "connection_init":
+            await self.handle_connection_init(message)
+
+        elif message["type"] == "ping":
+            await self.handle_ping(message)
+
+        elif message["type"] == "pong":
+            await self.handle_pong(message)
+
+        elif message["type"] == "subscribe":
+            await self.handle_subscribe(message)
+
+        elif message["type"] == "complete":
+            await self.handle_complete(message)
+
+        else:
+            error_message = f"Unknown message type: {message['type']}"
+            await self.handle_invalid_message(error_message)
 
     async def handle_connection_init(self, message: ConnectionInitMessage) -> None:
         if self.connection_timed_out:
@@ -208,12 +217,12 @@ class BaseGraphQLTransportWSHandler(Generic[Context, RootValue]):
         if self.connection_init_timeout_task:
             self.connection_init_timeout_task.cancel()
 
-        payload = message.get("payload", {})
+        payload = message.get("payload")
+        if payload is None:
+            payload = {}
 
         if not isinstance(payload, dict):
-            await self.websocket.close(
-                code=4400, reason="Invalid connection init payload"
-            )
+            await self.handle_invalid_message("Invalid connection init payload")
             return
 
         if self.connection_init_received:
@@ -250,12 +259,35 @@ class BaseGraphQLTransportWSHandler(Generic[Context, RootValue]):
         pass
 
     async def handle_subscribe(self, message: SubscribeMessage) -> None:
+        operation_id = message.get("id")
+        payload = message.get("payload")
+        if (
+            not isinstance(operation_id, str)
+            or not isinstance(payload, dict)
+            or not isinstance(payload.get("query"), str)
+            or not isinstance(payload.get("extensions"), (dict, type(None)))
+        ):
+            await self.handle_invalid_message("Failed to parse message")
+            return
+
+        variables = payload.get("variables")
+        if variables is None:
+            variables = {}
+        elif not isinstance(variables, dict):
+            await self.handle_invalid_message("Failed to parse message")
+            return
+
+        operation_name = payload.get("operationName")
+        if operation_name is not None and not isinstance(operation_name, str):
+            await self.handle_invalid_message("Failed to parse message")
+            return
+
         if not self.connection_acknowledged:
             await self.websocket.close(code=4401, reason="Unauthorized")
             return
 
-        if message["id"] in self.operations:
-            reason = f"Subscriber for {message['id']} already exists"
+        if operation_id in self.operations:
+            reason = f"Subscriber for {operation_id} already exists"
             await self.websocket.close(code=4409, reason=reason)
             return
 
@@ -265,7 +297,7 @@ class BaseGraphQLTransportWSHandler(Generic[Context, RootValue]):
             error = GraphQLError("Subscription limit reached")
             await self.send_message(
                 {
-                    "id": message["id"],
+                    "id": operation_id,
                     "type": "error",
                     "payload": [error.formatted],
                 }
@@ -274,10 +306,10 @@ class BaseGraphQLTransportWSHandler(Generic[Context, RootValue]):
 
         operation = Operation(
             self,
-            message["id"],
-            message["payload"]["query"],
-            message["payload"].get("variables"),
-            message["payload"].get("operationName"),
+            operation_id,
+            payload["query"],
+            variables,
+            operation_name,
         )
 
         self.operations[operation.id] = operation
@@ -393,10 +425,16 @@ class BaseGraphQLTransportWSHandler(Generic[Context, RootValue]):
         del self.operations[id]
 
     async def handle_complete(self, message: CompleteMessage) -> None:
-        await self.cleanup_operation(operation_id=message["id"])
+        operation_id = message.get("id")
+        if not isinstance(operation_id, str):
+            await self.handle_invalid_message("Failed to parse message")
+            return
+
+        await self.cleanup_operation(operation_id=operation_id)
 
     async def handle_invalid_message(self, error_message: str) -> None:
         await self.websocket.close(code=4400, reason=error_message)
+        raise WebSocketDisconnected
 
     @staticmethod
     def _get_pre_execution_close_reason(error: GraphQLError) -> str | None:
