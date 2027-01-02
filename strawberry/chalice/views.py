@@ -59,15 +59,36 @@ class GraphQLView(
         encoded_data = self.encode_json(response_data)
         if isinstance(encoded_data, bytes):
             encoded_data = encoded_data.decode()
+        response_headers: dict[str, str | list[str]] = {
+            "Content-Type": "application/json",
+            **sub_response.headers,
+        }
+        if sub_response.cookies:
+            existing_cookies = [
+                value
+                for key, value in response_headers.items()
+                if key.lower() == "set-cookie"
+            ]
+            response_headers = {
+                key: value
+                for key, value in response_headers.items()
+                if key.lower() != "set-cookie"
+            }
+            all_cookies = [
+                cookie
+                for item in existing_cookies
+                for cookie in (item if isinstance(item, list) else [item])
+            ] + sub_response.cookies
+            response_headers["Set-Cookie"] = (
+                all_cookies[0] if len(all_cookies) == 1 else all_cookies
+            )
+
         # Chalice expects str or objects for body unless the content type has been added to the chalice app
         # list of binary content types
         return Response(
             body=encoded_data,
             status_code=status_code,
-            headers={
-                "Content-Type": "application/json",
-                **sub_response.headers,
-            },
+            headers=response_headers,
         )
 
     def execute_request(self, request: Request) -> Response:

@@ -112,6 +112,21 @@ called "example".
 Then we use the context in a resolver, the resolver will return "1" in this
 case.
 
+You can also use the `response` (`TemporalResponse`) parameter to set one or
+more `Set-Cookie` headers with `response.set_cookie(...)`:
+
+```python
+from chalice.app import Request
+from strawberry.chalice.views import GraphQLView
+from strawberry.http.temporal_response import TemporalResponse
+
+
+class CookieGraphQLView(GraphQLView):
+    def get_context(self, request: Request, response: TemporalResponse):
+        response.set_cookie("session", "abc", httponly=True, secure=True)
+        return {"request": request, "response": response}
+```
+
 ### get_root_value
 
 `get_root_value` allows to provide a custom root value for your schema, this is
