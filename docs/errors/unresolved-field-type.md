@@ -28,7 +28,9 @@ Note that we are using the forward reference syntax to define the type of the
 field. This is because the `User` type is not yet defined when the `Query` type
 is defined.
 
-This would also happen when using `from __future__ import annotations`.
+This would also happen when using `from __future__ import annotations`, or on
+Python 3.14 and newer with a plain `user: User`, as annotations are evaluated
+lazily there.
 
 </Note>
 
