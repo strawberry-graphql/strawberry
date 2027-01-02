@@ -350,3 +350,49 @@ def test_optional_list():
 
     assert asdict(Input()) == {"items": None}
     assert asdict(Input(items=["a", "b"])) == {"items": ["a", "b"]}
+
+
+def test_namedtuple_value_is_kept_as_namedtuple():
+    from typing import Any, NamedTuple, cast
+
+    class Point(NamedTuple):
+        x: int
+        y: int
+
+    @strawberry.type
+    class Shape:
+        data: Any
+        points: list[Any]
+
+    result = asdict(
+        Shape(
+            data=Point(1, 2),
+            points=[Point(3, 4), (7, 8)],
+        )
+    )
+    points = cast("list[Any]", result["points"])
+
+    assert result == {
+        "data": Point(1, 2),
+        "points": [Point(3, 4), (7, 8)],
+    }
+    assert type(result["data"]) is Point
+    assert type(points[0]) is Point
+    assert type(points[1]) is tuple
+
+
+def test_namedtuple_value_unwraps_some():
+    from typing import Any, NamedTuple
+
+    class Pair(NamedTuple):
+        first: Any
+        second: str
+
+    @strawberry.type
+    class Shape:
+        data: Any
+
+    result = asdict(Shape(data=Pair(first=Some("a"), second="b")))
+
+    assert result == {"data": Pair(first="a", second="b")}
+    assert type(result["data"]) is Pair
