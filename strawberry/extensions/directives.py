@@ -1,22 +1,18 @@
 from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
-from weakref import WeakKeyDictionary
 
 from graphql import DirectiveNode, GraphQLResolveInfo, get_argument_values
 
 from strawberry.extensions import SchemaExtension
-from strawberry.types.arguments import convert_arguments
-from strawberry.types.base import StrawberryContainer, has_object_definition
-from strawberry.types.lazy_type import LazyType
+from strawberry.types.arguments import _has_input_object_arguments, convert_arguments
 from strawberry.utils.await_maybe import await_maybe
 
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-    from strawberry.directive import StrawberryDirective, StrawberryDirectiveResolver
+    from strawberry.directive import StrawberryDirective
     from strawberry.schema.schema import Schema
-    from strawberry.types.base import StrawberryType
     from strawberry.types.field import StrawberryField
     from strawberry.utils.await_maybe import AwaitableOrValue
 
@@ -128,33 +124,6 @@ def process_directive(
     if value_parameter:
         arguments[value_parameter.name] = value
     return strawberry_directive, arguments
-
-
-# the answer never changes for a directive, and checking it on every use of the
-# directive would slow down queries that use many directives
-_input_object_arguments: WeakKeyDictionary[StrawberryDirectiveResolver[Any], bool] = (
-    WeakKeyDictionary()
-)
-
-
-def _has_input_object_arguments(directive: StrawberryDirective) -> bool:
-    if (cached := _input_object_arguments.get(directive.resolver)) is not None:
-        return cached
-
-    result = any(_is_input_object(argument.type) for argument in directive.arguments)
-    _input_object_arguments[directive.resolver] = result
-
-    return result
-
-
-def _is_input_object(type_: StrawberryType | type) -> bool:
-    while isinstance(type_, StrawberryContainer):
-        type_ = type_.of_type
-
-    if isinstance(type_, LazyType):
-        return _is_input_object(type_.resolve_type())
-
-    return has_object_definition(type_)
 
 
 __all__ = ["DirectivesExtension", "DirectivesExtensionSync"]
